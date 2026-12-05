@@ -1,0 +1,112 @@
+export type BookStatus = 'reading' | 'completed' | 'planned' | 'paused' | 'abandoned';
+
+export interface Quote {
+  id: string;
+  text: string;
+  page?: number | string;
+  note?: string;
+  createdAt: number;
+}
+
+export type HighlightColor = 'yellow' | 'green' | 'blue' | 'pink' | 'purple';
+
+export interface BookHighlight {
+  id: string;
+  text: string;
+  color: HighlightColor;
+  note?: string;
+  page?: number | string;
+  chapterTitle?: string;
+  createdAt: number;
+}
+
+export interface VocabWord {
+  id: string;
+  word: string;
+  definition: string;
+  phonetic?: string;
+  partOfSpeech?: string;
+  contextSentence?: string;
+  bookTitle?: string;
+  createdAt: number;
+  updatedAt?: string;
+  deletedAt?: string | null;
+}
+
+export interface ReadingLogEntry {
+  id: string;
+  bookId: string;
+  date: string; // YYYY-MM-DD
+  pagesReadDelta: number;
+  minutesSpent?: number;
+}
+
+export interface Book {
+  id: string;
+  title: string;
+  author: string;
+  genre: string;
+  totalPages: number;
+  pagesRead: number;
+  status: BookStatus;
+  startDate?: string;
+  finishDate?: string;
+  notes: string;
+  rating: number; // 0 to 5
+  globalRating?: number;
+  ratingsCount?: number;
+  ratingSource?: string;
+  ratingEstimate?: boolean;
+  addedAt: number;
+  updatedAt?: string;
+  deletedAt?: string | null;
+  conflictOf?: string;
+  coverUrl?: string | null;
+  fileName?: string | null;
+  fileId?: string | null;
+  synopsis?: string;
+  fileContent?: string | null;
+  fileUrl?: string | null;
+  hasFile?: boolean;
+  fileType?: string | null;
+  quotes?: Quote[];
+  highlights?: BookHighlight[];
+  vocabWords?: VocabWord[];
+  shelves?: string[];
+  tags?: string[];
+  publishedYear?: number;
+  format?: 'epub' | 'pdf' | 'cbz' | 'txt' | 'audio' | 'paperback';
+  publisher?: string;
+  isbn?: string;
+  // Calibre-Web & BookFusion extensions
+  series?: string;
+  seriesIndex?: number;
+  readingTimeMinutes?: number;
+  // External Cloud & Storage Links
+  tgLink?: string;
+  gdriveUrl?: string;
+  pdfDriveUrl?: string;
+}
+
+export interface Shelf {
+  id: string;
+  name: string;
+  icon?: string;
+  description?: string;
+  isSmart?: boolean;
+  rule?: 'quick' | 'top' | 'tomes' | 'backlog';
+  createdAt?: number;
+  updatedAt?: string;
+  deletedAt?: string | null;
+}
+
+export interface ReadingGoal {
+  year: number;
+  targetBooks: number;
+  targetPages: number;
+  updatedAt?: string;
+}
+
+export type ThemeMode = 'dark' | 'amoled' | 'parchment' | 'sage' | 'espresso' | 'light' | 'white';
+
+

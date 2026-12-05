@@ -1,0 +1,398 @@
+@import "tailwindcss";
+
+@layer base {
+  /* Navy Dark */
+  :root, [data-theme="dark"] {
+    --bg: #0D1520;
+    --surface: #131E2E;
+    --surface2: #1A2740;
+    --surface3: #223050;
+    --border: #2A3A54;
+    --border2: #3C5070;
+    --parchment: #F0E4C8;
+    --parchment2: #E8D8B0;
+    --amber: #D8983A;
+    --amber-light: #F0B050;
+    --amber-dim: #AC742C;
+    --amber-contrast: #0D1520;
+    --sage: #6B9E7B;
+    --sage-light: #8EBE9E;
+    --text: #F5EFE6;
+    --text2: #D0C8BF;
+    --text3: #A0988F;
+    --red: #E06A5A;
+    --blue: #5C8EC9;
+    --purple: #9575C8;
+  }
+
+  /* AMOLED Pure Dark */
+  [data-theme="amoled"] {
+    --bg: #000000;
+    --surface: #0A0A0A;
+    --surface2: #141414;
+    --surface3: #202020;
+    --border: #2A2A2A;
+    --border2: #3E3E3E;
+    --parchment: #F0E4C8;
+    --parchment2: #E8D8B0;
+    --amber: #E5A83B;
+    --amber-light: #F5B84B;
+    --amber-dim: #B88028;
+    --amber-contrast: #000000;
+    --sage: #6B9E7B;
+    --sage-light: #8EBE9E;
+    --text: #FFFFFF;
+    --text2: #D0D0D0;
+    --text3: #9E9E9E;
+    --red: #E06A5A;
+    --blue: #5C8EC9;
+    --purple: #9575C8;
+  }
+
+  /* Warm Parchment */
+  [data-theme="parchment"] {
+    --bg: #EAE3CD;
+    --surface: #F4EEDD;
+    --surface2: #E6DCBF;
+    --surface3: #D8CBAA;
+    --border: #C8B896;
+    --border2: #B0A07A;
+    --parchment: #3D2B13;
+    --parchment2: #5C4321;
+    --amber: #8C5311;
+    --amber-light: #A86A1D;
+    --amber-dim: #C79854;
+    --amber-contrast: #FFFFFF;
+    --sage: #3B6B48;
+    --sage-light: #4D825B;
+    --text: #281D13;
+    --text2: #5C4F42;
+    --text3: #685848;
+    --red: #9B3929;
+    --blue: #2B527E;
+    --purple: #533979;
+  }
+
+  /* Forest Sage */
+  [data-theme="sage"] {
+    --bg: #0B1612;
+    --surface: #11221C;
+    --surface2: #192E27;
+    --surface3: #223B32;
+    --border: #2A4A3E;
+    --border2: #385E50;
+    --parchment: #D8EADF;
+    --parchment2: #B8D8C4;
+    --amber: #7BB88F;
+    --amber-light: #98D0AA;
+    --amber-dim: #5A8F6C;
+    --amber-contrast: #0B1612;
+    --sage: #6B9E7B;
+    --sage-light: #8EBE9E;
+    --text: #EBF5F0;
+    --text2: #B8C8BF;
+    --text3: #889C91;
+    --red: #E06A5A;
+    --blue: #5C8EC9;
+    --purple: #9575C8;
+  }
+
+  /* Espresso Roast */
+  [data-theme="espresso"] {
+    --bg: #140F0D;
+    --surface: #1C1714;
+    --surface2: #26201C;
+    --surface3: #332B26;
+    --border: #443B35;
+    --border2: #594D46;
+    --parchment: #F5E8DC;
+    --parchment2: #E6D2C0;
+    --amber: #D88B48;
+    --amber-light: #F0A562;
+    --amber-dim: #B0692A;
+    --amber-contrast: #140F0D;
+    --sage: #8BA888;
+    --sage-light: #A8C4A5;
+    --text: #F7EFE8;
+    --text2: #CFBFB4;
+    --text3: #A08F83;
+    --red: #D85A4A;
+    --blue: #5C8EC9;
+    --purple: #9575C8;
+  }
+
+  /* Crisp Light */
+  [data-theme="light"] {
+    --bg: #F5EFE4;
+    --surface: #FDFAF4;
+    --surface2: #F0E8D8;
+    --surface3: #E8DCC8;
+    --border: #D8CCBA;
+    --border2: #C8BCA8;
+    --parchment: #2A1F0E;
+    --parchment2: #3A2A14;
+    --amber: #9A6010;
+    --amber-light: #B87820;
+    --amber-dim: #D8A860;
+    --amber-contrast: #FFFFFF;
+    --sage: #3A6A4A;
+    --sage-light: #4A7A5A;
+    --text: #1E1610;
+    --text2: #5A5048;
+    --text3: #6A6056;
+    --red: #A04030;
+    --blue: #2A5A95;
+    --purple: #5A3A8A;
+  }
+
+  /* Pure White */
+  [data-theme="white"] {
+    --bg: #FFFFFF;
+    --surface: #F8F9FA;
+    --surface2: #F1F3F5;
+    --surface3: #E9ECEF;
+    --border: #DEE2E6;
+    --border2: #CED4DA;
+    --parchment: #212529;
+    --parchment2: #343A40;
+    --amber: #D97706;
+    --amber-light: #F59E0B;
+    --amber-dim: #B45309;
+    --amber-contrast: #FFFFFF;
+    --sage: #059669;
+    --sage-light: #10B981;
+    --text: #111827;
+    --text2: #4B5563;
+    --text3: #6B7280;
+    --red: #DC2626;
+    --blue: #2563EB;
+    --purple: #7C3AED;
+  }
+
+  /* Pure White */
+  [data-theme="white"] {
+    --bg: #FFFFFF;
+    --surface: #F8F9FA;
+    --surface2: #F1F3F5;
+    --surface3: #E9ECEF;
+    --border: #DEE2E6;
+    --border2: #CED4DA;
+    --parchment: #212529;
+    --parchment2: #343A40;
+    --amber: #D97706;
+    --amber-light: #F59E0B;
+    --amber-dim: #B45309;
+    --amber-contrast: #FFFFFF;
+    --sage: #059669;
+    --sage-light: #10B981;
+    --text: #111827;
+    --text2: #4B5563;
+    --text3: #6B7280;
+    --red: #DC2626;
+    --blue: #2563EB;
+    --purple: #7C3AED;
+  }
+
+  /* Material 3 Expressive Core Tokens (Surface, Shape & Motion Physics) */
+  :root {
+    --m3-shape-xs: 8px;
+    --m3-shape-sm: 12px;
+    --m3-shape-md: 16px;
+    --m3-shape-lg: 20px;
+    --m3-shape-xl: 28px;
+    --m3-shape-xxl: 36px;
+    --m3-shape-full: 9999px;
+
+    --m3-spring-spatial: cubic-bezier(0.38, 1.21, 0.22, 1);
+    --m3-spring-spatial-slow: cubic-bezier(0.32, 1.12, 0.28, 1);
+    --m3-spring-effects: cubic-bezier(0.2, 0, 0, 1);
+  }
+}
+
+body {
+  background-color: var(--bg);
+  color: var(--text);
+  font-family: 'Inter', system-ui, -apple-system, sans-serif;
+  overflow-x: hidden;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeSpeed;
+}
+
+select option {
+  background-color: var(--surface2);
+  color: var(--text);
+}
+
+.font-serif-title {
+  font-family: 'Playfair Display', Georgia, serif;
+}
+
+/* Smooth GPU-composited M3 Expressive Spring Press & Shape Morphing */
+.m3-press {
+  transition:
+    transform 260ms var(--m3-spring-spatial),
+    border-radius 260ms var(--m3-spring-spatial),
+    background-color 180ms var(--m3-spring-effects),
+    border-color 180ms var(--m3-spring-effects),
+    box-shadow 220ms var(--m3-spring-effects);
+  transform: translateZ(0);
+}
+.m3-press:active {
+  transform: scale(0.96) translateZ(0);
+}
+
+.m3-morph-pill {
+  border-radius: 16px;
+  transition:
+    transform 280ms var(--m3-spring-spatial),
+    border-radius 280ms var(--m3-spring-spatial),
+    background-color 180ms var(--m3-spring-effects);
+}
+.m3-morph-pill:hover {
+  border-radius: 22px;
+}
+.m3-morph-pill:active {
+  border-radius: 9999px;
+  transform: scale(0.95);
+}
+
+/* M3 Expressive Segmented List Container Rows */
+.m3-seg-item {
+  border-radius: 8px;
+  transition:
+    transform 240ms var(--m3-spring-spatial),
+    border-radius 240ms var(--m3-spring-spatial),
+    background-color 160ms var(--m3-spring-effects);
+}
+.m3-seg-item:first-child {
+  border-top-left-radius: 20px;
+  border-top-right-radius: 20px;
+}
+.m3-seg-item:last-child {
+  border-bottom-left-radius: 20px;
+  border-bottom-right-radius: 20px;
+}
+.m3-seg-item:hover,
+.m3-seg-item:active {
+  border-radius: 16px;
+}
+.m3-seg-item:active {
+  transform: scale(0.985);
+}
+
+/* Off-screen paint skipping for ultra-smooth 60fps scrolling on large libraries */
+.m3-card-grid-perf {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 220px;
+  contain: layout style paint;
+}
+.m3-card-list-perf {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 76px;
+  contain: layout style paint;
+}
+
+/* M3 Entrance Animation */
+@keyframes m3SheetUp {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 18px, 0) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+.m3-animate-in {
+  animation: m3SheetUp 280ms var(--m3-spring-spatial) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .m3-press,
+  .m3-morph-pill,
+  .m3-seg-item,
+  .m3-animate-in {
+    transition: none !important;
+    animation: none !important;
+    transform: none !important;
+  }
+}
+
+/* Custom Scrollbar */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--border2);
+  border-radius: 9999px;
+}
+
+/* Stars Rating Bar */
+.stars-bar {
+  background: linear-gradient(90deg, var(--amber) var(--p, 0%), var(--surface3) var(--p, 0%));
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  color: transparent;
+  letter-spacing: 1px;
+}
+
+/* Cover Color Gradients */
+.cover-c0 { background: linear-gradient(135deg, #2A4A6A 0%, #1A3050 100%); }
+.cover-c1 { background: linear-gradient(135deg, #4A2A4A 0%, #2A1A3A 100%); }
+.cover-c2 { background: linear-gradient(135deg, #2A4A3A 0%, #1A3028 100%); }
+.cover-c3 { background: linear-gradient(135deg, #5A3A1A 0%, #3A2010 100%); }
+.cover-c4 { background: linear-gradient(135deg, #4A4A2A 0%, #2A2A1A 100%); }
+.cover-c5 { background: linear-gradient(135deg, #1A4A5A 0%, #0A2A3A 100%); }
+
+/* Compositor-Only 60fps Slide-Over Left Drawer & Scrim */
+[data-drawer-sidebar="true"] {
+  contain: layout style paint;
+  will-change: transform;
+}
+
+[data-drawer-sidebar="true"][data-open="true"] {
+  transform: translate3d(0, 0, 0);
+  pointer-events: auto;
+  transition: transform 200ms cubic-bezier(0.2, 0, 0, 1);
+}
+
+[data-drawer-sidebar="true"][data-open="false"] {
+  transform: translate3d(-100%, 0, 0);
+  pointer-events: none;
+  transition: transform 160ms cubic-bezier(0.3, 0, 0.8, 0.15);
+}
+
+[data-drawer-backdrop="true"] {
+  contain: strict;
+  will-change: opacity;
+}
+
+[data-drawer-backdrop="true"][data-open="true"] {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  transition: opacity 180ms cubic-bezier(0.2, 0, 0, 1), visibility 0ms linear 0ms;
+}
+
+[data-drawer-backdrop="true"][data-open="false"] {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition: opacity 150ms cubic-bezier(0.3, 0, 0.8, 0.15), visibility 0ms linear 150ms;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-drawer-sidebar="true"][data-open="true"],
+  [data-drawer-sidebar="true"][data-open="false"],
+  [data-drawer-backdrop="true"][data-open="true"],
+  [data-drawer-backdrop="true"][data-open="false"] {
+    transition-duration: 1ms !important;
+  }
+}
+

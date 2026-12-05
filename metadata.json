@@ -1,0 +1,6 @@
+{
+  "name": "Pustak HUB — Book Manager & E-Reader",
+  "description": "An elegant, comprehensive book manager with reading tracking, AI literary companion, Goodreads rating lookup, quote collector, and built-in e-reader.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
