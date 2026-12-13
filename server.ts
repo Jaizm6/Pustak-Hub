@@ -1,13 +1,95 @@
-import express from 'express';
+import express, { type Request, type Response, type NextFunction } from 'express';
+import helmet from 'helmet';
+import rateLimit from 'express-rate-limit';
 import { GoogleGenAI, Type } from '@google/genai';
+import dns from 'node:dns/promises';
+import https from 'node:https';
+import net from 'node:net';
 import path from 'path';
 import { fileURLToPath } from 'url';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
+const GEMINI_MODEL = process.env.GEMINI_MODEL || 'gemini-3.8-flash';
+const REMOTE_PROXY_TIMEOUT_MS = 15_000;
+const REMOTE_PROXY_MAX_BYTES = 5 * 1024 * 1024;
+const BLOCKED_PROXY_HEADERS = new Set(['host', 'cookie']);
+
+function sanitizeLogText(text: string): string {
+  return text
+    .replace(/bot\d{5,15}:[A-Za-z0-9_-]{20,64}/g, 'bot[REDACTED]')
+    .replace(/(syncKey=)[^&\s]+/gi, '$1[REDACTED]');
+}
+
+function logServerError(context: string, err: unknown): void {
+  const detail = err instanceof Error ? sanitizeLogText(err.message) : 'Unknown error';
+  console.error(`${context}:`, detail);
+}
+
+process.on('unhandledRejection', (reason) => {
+  logServerError('Unhandled Promise Rejection', reason);
+});
+
+// Input validation helpers
+function str(v: unknown, max: number, required = false): string | null {
+  if (v === undefined || v === null) {
+    return required ? null : '';
+  }
+  if (typeof v !== 'string' || v.length > max) {
+    return null;
+  }
+  const trimmed = v.trim();
+  if (required && trimmed.length === 0) {
+    return null;
+  }
+  return trimmed;
+}
+
+function arr(v: unknown, maxItems: number): unknown[] | null {
+  if (!Array.isArray(v) || v.length > maxItems) {
+    return null;
+  }
+  return v;
+}
+
 const app = express();
-app.use(express.json({ limit: '10mb' }));
+app.set('trust proxy', 1);
+app.use(
+  helmet({
+    contentSecurityPolicy: false,
+    frameguard: false,
+    crossOriginOpenerPolicy: { policy: 'same-origin-allow-popups' },
+  })
+);
+
+const geminiLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  limit: 30,
+  standardHeaders: 'draft-7',
+  legacyHeaders: false,
+  message: { error: 'Too many requests. Please try again later.' },
+});
+
+const apiLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  limit: 60,
+  standardHeaders: 'draft-7',
+  legacyHeaders: false,
+  skip: (req) => req.path === '/gemini' || req.path.startsWith('/gemini/'),
+  message: { error: 'Too many requests. Please try again later.' },
+});
+
+app.use('/api/gemini', geminiLimiter);
+app.use('/api', apiLimiter);
+
+const geminiJsonParser = express.json({ limit: '100kb' });
+const largeJsonParser = express.json({ limit: '10mb' });
+
+// Health check endpoint
+app.get('/healthz', (_req, res) => {
+  return res.status(200).json({ status: 'ok' });
+});
 
 // Initialize GenAI client if API key available
 const getAiClient = () => {
@@ -24,40 +106,59 @@ const getAiClient = () => {
 };
 
 // API Endpoint: Perform quick AI action on a book (Summary, Themes, Characters, Recommendations, Review Assistant)
-app.post('/api/gemini/action', async (req, res) => {
+app.post('/api/gemini/action', geminiJsonParser, async (req, res) => {
   try {
+    if (!req.body || typeof req.body !== 'object' || Array.isArray(req.body)) {
+      return res.status(400).json({ error: 'Invalid request body.' });
+    }
     const { actionType, title, author, genre, notes } = req.body;
+    const validActionType = str(actionType, 50);
+    const validTitle = str(title, 300, true);
+    const validAuthor = str(author, 300);
+    const validGenre = str(genre, 300);
+    const validNotes = str(notes, 3000);
+    if (
+      validActionType === null ||
+      validTitle === null ||
+      validAuthor === null ||
+      validGenre === null ||
+      validNotes === null
+    ) {
+      return res.status(400).json({ error: 'Invalid input fields.' });
+    }
+
     const ai = getAiClient();
     if (!ai) {
-      return res.status(500).json({ error: 'GEMINI_API_KEY environment variable is not set.' });
+      console.error('Gemini Action Error: GEMINI_API_KEY is not configured.');
+      return res.status(500).json({ error: 'AI service is currently unavailable.' });
     }
 
     let prompt = '';
-    switch (actionType) {
+    switch (validActionType) {
       case 'summary':
-        prompt = `Provide a concise, engaging 3-paragraph summary of "${title}" by ${author || 'unknown author'}. Cover the premise, key narrative arcs, and major literary significance without revealing major ending spoilers.`;
+        prompt = `Provide a concise, engaging 3-paragraph summary of "${validTitle}" by ${validAuthor || 'unknown author'}. Cover the premise, key narrative arcs, and major literary significance without revealing major ending spoilers.`;
         break;
       case 'themes':
-        prompt = `Analyze the 5 most important underlying themes, motifs, or philosophical messages in "${title}" by ${author || 'unknown author'}. Format cleanly with titles and short explanations.`;
+        prompt = `Analyze the 5 most important underlying themes, motifs, or philosophical messages in "${validTitle}" by ${validAuthor || 'unknown author'}. Format cleanly with titles and short explanations.`;
         break;
       case 'characters':
-        prompt = `List and describe the major characters in "${title}" by ${author || 'unknown author'}. Include a 2-3 sentence description of their personality, role, and key arcs.`;
+        prompt = `List and describe the major characters in "${validTitle}" by ${validAuthor || 'unknown author'}. Include a 2-3 sentence description of their personality, role, and key arcs.`;
         break;
       case 'recommend':
-        prompt = `Because I enjoyed "${title}" by ${author || 'unknown author'} (${genre || 'fiction'}), recommend 5 similar books I should read next. Provide title, author, genre, and a 1-sentence reason why it aligns with this book.`;
+        prompt = `Because I enjoyed "${validTitle}" by ${validAuthor || 'unknown author'} (${validGenre || 'fiction'}), recommend 5 similar books I should read next. Provide title, author, genre, and a 1-sentence reason why it aligns with this book.`;
         break;
       case 'explain':
-        prompt = `Explain key concepts, literary techniques, historical context, or complex world-building elements present in "${title}" by ${author || 'unknown author'} that a reader should know.`;
+        prompt = `Explain key concepts, literary techniques, historical context, or complex world-building elements present in "${validTitle}" by ${validAuthor || 'unknown author'} that a reader should know.`;
         break;
       case 'review':
-        prompt = `Help me write a thoughtful personal reading review for "${title}" by ${author || 'unknown author'}. Provide 5 reflection questions to ask myself, plus a template structure I can fill in with my notes: "${notes || 'No initial notes'}".`;
+        prompt = `Help me write a thoughtful personal reading review for "${validTitle}" by ${validAuthor || 'unknown author'}. Provide 5 reflection questions to ask myself, plus a template structure I can fill in with my notes: "${validNotes || 'No initial notes'}".`;
         break;
       default:
-        prompt = `Provide insightful literary commentary on "${title}" by ${author || 'unknown author'}.`;
+        prompt = `Provide insightful literary commentary on "${validTitle}" by ${validAuthor || 'unknown author'}.`;
     }
 
     const response = await ai.models.generateContent({
-      model: 'gemini-3.8-flash',
+      model: GEMINI_MODEL,
       contents: prompt,
       config: {
         systemInstruction: 'You are an articulate, knowledgeable literary AI assistant for the Folio Book Manager application. Provide rich, clear, well-formatted markdown responses.',
@@ -65,26 +166,73 @@ app.post('/api/gemini/action', async (req, res) => {
     });
 
     return res.json({ text: response.text });
-  } catch (error: any) {
-    console.error('Gemini Action Error:', error);
-    return res.status(500).json({ error: error.message || 'Failed to process AI request' });
+  } catch (error: unknown) {
+    logServerError('Gemini Action Error', error);
+    return res.status(500).json({ error: 'Failed to process AI request.' });
   }
 });
 
 // API Endpoint: Chat about a book
-app.post('/api/gemini/chat', async (req, res) => {
+app.post('/api/gemini/chat', geminiJsonParser, async (req, res) => {
   try {
+    if (!req.body || typeof req.body !== 'object' || Array.isArray(req.body)) {
+      return res.status(400).json({ error: 'Invalid request body.' });
+    }
     const { book, messages } = req.body;
-    const ai = getAiClient();
-    if (!ai) {
-      return res.status(500).json({ error: 'GEMINI_API_KEY environment variable is not set.' });
+    if (!book || typeof book !== 'object' || Array.isArray(book)) {
+      return res.status(400).json({ error: 'Invalid book details.' });
     }
 
-    const bookContext = `Book Title: "${book.title}", Author: "${book.author || 'Unknown'}", Genre: "${book.genre || 'General'}", Pages Read: ${book.pagesRead}/${book.totalPages}.`;
-    const formattedContents = messages.map((m: { role: string; content: string }) => ({
-      role: m.role === 'user' ? 'user' : 'model',
-      parts: [{ text: m.content }],
-    }));
+    const validTitle = str(book.title, 300, true);
+    const validAuthor = str(book.author, 300);
+    const validGenre = str(book.genre, 300);
+    const pagesRead = book.pagesRead === undefined ? 0 : book.pagesRead;
+    const totalPages = book.totalPages === undefined ? 0 : book.totalPages;
+    if (
+      validTitle === null ||
+      validAuthor === null ||
+      validGenre === null ||
+      typeof pagesRead !== 'number' ||
+      !Number.isFinite(pagesRead) ||
+      pagesRead < 0 ||
+      typeof totalPages !== 'number' ||
+      !Number.isFinite(totalPages) ||
+      totalPages < 0
+    ) {
+      return res.status(400).json({ error: 'Invalid book fields.' });
+    }
+
+    const validMessages = arr(messages, 30);
+    if (!validMessages || validMessages.length === 0) {
+      return res.status(400).json({ error: 'Invalid messages payload.' });
+    }
+
+    const formattedContents: Array<{ role: 'user' | 'model'; parts: Array<{ text: string }> }> = [];
+    for (const item of validMessages) {
+      if (!item || typeof item !== 'object' || Array.isArray(item)) {
+        return res.status(400).json({ error: 'Invalid message item.' });
+      }
+      const { role, content } = item as { role?: unknown; content?: unknown };
+      if (role !== 'user' && role !== 'model') {
+        return res.status(400).json({ error: 'Invalid message role.' });
+      }
+      const validContent = str(content, 4000, true);
+      if (validContent === null) {
+        return res.status(400).json({ error: 'Invalid message content.' });
+      }
+      formattedContents.push({
+        role,
+        parts: [{ text: validContent }],
+      });
+    }
+
+    const ai = getAiClient();
+    if (!ai) {
+      console.error('Gemini Chat Error: GEMINI_API_KEY is not configured.');
+      return res.status(500).json({ error: 'AI service is currently unavailable.' });
+    }
+
+    const bookContext = `Book Title: "${validTitle}", Author: "${validAuthor || 'Unknown'}", Genre: "${validGenre || 'General'}", Pages Read: ${pagesRead}/${totalPages}.`;
 
     // Prepend context to last user message if present
     if (formattedContents.length > 0) {
@@ -95,7 +243,7 @@ app.post('/api/gemini/chat', async (req, res) => {
     }
 
     const response = await ai.models.generateContent({
-      model: 'gemini-3.8-flash',
+      model: GEMINI_MODEL,
       contents: formattedContents,
       config: {
         systemInstruction: 'You are Folio AI, an expert bibliophile and literary assistant. Help the user discuss, analyze, understand, or review their books.',
@@ -103,24 +251,34 @@ app.post('/api/gemini/chat', async (req, res) => {
     });
 
     return res.json({ text: response.text });
-  } catch (error: any) {
-    console.error('Gemini Chat Error:', error);
-    return res.status(500).json({ error: error.message || 'Chat request failed' });
+  } catch (error: unknown) {
+    logServerError('Gemini Chat Error', error);
+    return res.status(500).json({ error: 'Chat request failed.' });
   }
 });
 
 // API Endpoint: Auto-fill book metadata from title/author
-app.post('/api/gemini/autofill', async (req, res) => {
+app.post('/api/gemini/autofill', geminiJsonParser, async (req, res) => {
   try {
+    if (!req.body || typeof req.body !== 'object' || Array.isArray(req.body)) {
+      return res.status(400).json({ error: 'Invalid request body.' });
+    }
     const { title, author } = req.body;
+    const validTitle = str(title, 300, true);
+    const validAuthor = str(author, 300);
+    if (validTitle === null || validAuthor === null) {
+      return res.status(400).json({ error: 'Invalid input fields.' });
+    }
+
     const ai = getAiClient();
     if (!ai) {
-      return res.status(500).json({ error: 'GEMINI_API_KEY environment variable is not set.' });
+      console.error('Gemini Autofill Error: GEMINI_API_KEY is not configured.');
+      return res.status(500).json({ error: 'AI service is currently unavailable.' });
     }
 
     const response = await ai.models.generateContent({
-      model: 'gemini-3.8-flash',
-      contents: `Search your knowledge for the real book titled "${title}"${author ? ` by ${author}` : ''}. Return accurate metadata in strict JSON.`,
+      model: GEMINI_MODEL,
+      contents: `Search your knowledge for the real book titled "${validTitle}"${validAuthor ? ` by ${validAuthor}` : ''}. Return accurate metadata in strict JSON.`,
       config: {
         responseMimeType: 'application/json',
         responseSchema: {
@@ -142,24 +300,34 @@ app.post('/api/gemini/autofill', async (req, res) => {
 
     const data = JSON.parse(response.text || '{}');
     return res.json(data);
-  } catch (error: any) {
-    console.error('Gemini Autofill Error:', error);
-    return res.status(500).json({ error: error.message || 'Autofill lookup failed' });
+  } catch (error: unknown) {
+    logServerError('Gemini Autofill Error', error);
+    return res.status(500).json({ error: 'Autofill lookup failed.' });
   }
 });
 
 // API Endpoint: Rating Lookup
-app.post('/api/gemini/lookup-rating', async (req, res) => {
+app.post('/api/gemini/lookup-rating', geminiJsonParser, async (req, res) => {
   try {
+    if (!req.body || typeof req.body !== 'object' || Array.isArray(req.body)) {
+      return res.status(400).json({ error: 'Invalid request body.' });
+    }
     const { title, author } = req.body;
+    const validTitle = str(title, 300, true);
+    const validAuthor = str(author, 300);
+    if (validTitle === null || validAuthor === null) {
+      return res.status(400).json({ error: 'Invalid input fields.' });
+    }
+
     const ai = getAiClient();
     if (!ai) {
-      return res.status(500).json({ error: 'GEMINI_API_KEY environment variable is not set.' });
+      console.error('Rating Lookup Error: GEMINI_API_KEY is not configured.');
+      return res.status(500).json({ error: 'AI service is currently unavailable.' });
     }
 
     const response = await ai.models.generateContent({
-      model: 'gemini-3.8-flash',
-      contents: `What is the approximate average reader rating (out of 5) of the book "${title}"${author ? ' by ' + author : ''} on Goodreads, and roughly how many ratings does it have? Return strict JSON.`,
+      model: GEMINI_MODEL,
+      contents: `What is the approximate average reader rating (out of 5) of the book "${validTitle}"${validAuthor ? ' by ' + validAuthor : ''} on Goodreads, and roughly how many ratings does it have? Return strict JSON.`,
       config: {
         responseMimeType: 'application/json',
         responseSchema: {
@@ -176,39 +344,50 @@ app.post('/api/gemini/lookup-rating', async (req, res) => {
 
     const data = JSON.parse(response.text || '{}');
     return res.json(data);
-  } catch (error: any) {
-    console.error('Rating Lookup Error:', error);
-    return res.status(500).json({ error: error.message || 'Rating lookup failed' });
+  } catch (error: unknown) {
+    logServerError('Rating Lookup Error', error);
+    return res.status(500).json({ error: 'Rating lookup failed.' });
   }
 });
 
 // API Endpoint: Explain selected quote/excerpt
-app.post('/api/gemini/explain-quote', async (req, res) => {
+app.post('/api/gemini/explain-quote', geminiJsonParser, async (req, res) => {
   try {
+    if (!req.body || typeof req.body !== 'object' || Array.isArray(req.body)) {
+      return res.status(400).json({ error: 'Invalid request body.' });
+    }
     const { quote, bookTitle, author } = req.body;
+    const validQuote = str(quote, 3000, true);
+    const validBookTitle = str(bookTitle, 300, true);
+    const validAuthor = str(author, 300);
+    if (validQuote === null || validBookTitle === null || validAuthor === null) {
+      return res.status(400).json({ error: 'Invalid input fields.' });
+    }
+
     const ai = getAiClient();
     if (!ai) {
-      return res.status(500).json({ error: 'GEMINI_API_KEY environment variable is not set.' });
+      console.error('Explain Quote Error: GEMINI_API_KEY is not configured.');
+      return res.status(500).json({ error: 'AI service is currently unavailable.' });
     }
 
     const response = await ai.models.generateContent({
-      model: 'gemini-3.8-flash',
-      contents: `Examine this quote from "${bookTitle}" by ${author || 'Unknown'}:\n\n"${quote}"\n\nExplain its deeper meaning, literary devices (if any), significance in the work, and why readers resonate with it. Keep it concise (2-3 paragraphs).`,
+      model: GEMINI_MODEL,
+      contents: `Examine this quote from "${validBookTitle}" by ${validAuthor || 'Unknown'}:\n\n"${validQuote}"\n\nExplain its deeper meaning, literary devices (if any), significance in the work, and why readers resonate with it. Keep it concise (2-3 paragraphs).`,
     });
 
     return res.json({ text: response.text });
-  } catch (error: any) {
-    console.error('Explain Quote Error:', error);
-    return res.status(500).json({ error: error.message || 'Quote explanation failed' });
+  } catch (error: unknown) {
+    logServerError('Explain Quote Error', error);
+    return res.status(500).json({ error: 'Quote explanation failed.' });
   }
 });
 
 // In-memory sync store for PC <-> Mobile sync
 const syncStore = new Map<string, { books: any[]; shelves?: any[]; updatedAt: number }>();
 
-app.post('/api/sync/push', (req, res) => {
+app.post('/api/sync/push', largeJsonParser, (req, res) => {
   try {
-    const { syncKey, books, shelves } = req.body;
+    const { syncKey, books, shelves } = req.body || {};
     if (!syncKey || typeof syncKey !== 'string') {
       return res.status(400).json({ error: 'Valid syncKey is required.' });
     }
@@ -216,8 +395,9 @@ app.post('/api/sync/push', (req, res) => {
     const updatedAt = Date.now();
     syncStore.set(cleanKey, { books: books || [], shelves: shelves || [], updatedAt });
     return res.json({ success: true, count: (books || []).length, updatedAt });
-  } catch (err: any) {
-    return res.status(500).json({ error: err.message || 'Push sync failed' });
+  } catch (err: unknown) {
+    logServerError('Push Sync Error', err);
+    return res.status(500).json({ error: 'Push sync failed.' });
   }
 });
 
@@ -232,70 +412,320 @@ app.get('/api/sync/pull', (req, res) => {
       return res.status(404).json({ error: 'No synced data found for this Sync Key.' });
     }
     return res.json(record);
-  } catch (err: any) {
-    return res.status(500).json({ error: err.message || 'Pull sync failed' });
+  } catch (err: unknown) {
+    logServerError('Pull Sync Error', err);
+    return res.status(500).json({ error: 'Pull sync failed.' });
   }
 });
 
-// Strict SSRF validation helper for user-supplied WebDAV / S3 endpoints
-function isPrivateOrBlockedHost(hostname: string): boolean {
-  let lower = hostname.toLowerCase().replace(/^\[|\]$/g, '');
-  if (lower.startsWith('::ffff:')) {
-    lower = lower.slice(7);
+// Strict IP range checks on RESOLVED addresses only (IPv4 & IPv6 reserved/special-purpose ranges)
+function ipv4ToUint32(ip: string): number | null {
+  const parts = ip.split('.');
+  if (parts.length !== 4) return null;
+  let value = 0;
+  for (const part of parts) {
+    if (!/^\d{1,3}$/.test(part)) return null;
+    const num = Number(part);
+    if (num < 0 || num > 255) return null;
+    value = ((value << 8) | num) >>> 0;
   }
-  if (
-    lower === 'localhost' ||
-    lower === '127.0.0.1' ||
-    lower === '0.0.0.0' ||
-    lower === '::1' ||
-    lower === '::' ||
-    lower.endsWith('.local') ||
-    lower.endsWith('.internal')
-  ) {
-    return true;
-  }
-  const ipv4Match = lower.match(/^(\d+)\.(\d+)\.(\d+)\.(\d+)$/);
-  if (ipv4Match) {
-    const [, a, b] = ipv4Match.map(Number);
-    if (a === 10 || a === 127 || a === 0) return true;
-    if (a === 169 && b === 254) return true;
-    if (a === 172 && b >= 16 && b <= 31) return true;
-    if (a === 192 && b === 168) return true;
-    if (a === 100 && b >= 64 && b <= 127) return true;
-  }
-  if (lower.startsWith('fc') || lower.startsWith('fd') || lower.startsWith('fe80')) {
-    return true;
+  return value;
+}
+
+const RESERVED_IPV4_CIDRS: Array<[number, number]> = [
+  [0x00000000, 8],  // 0.0.0.0/8 (This network)
+  [0x0a000000, 8],  // 10.0.0.0/8 (Private)
+  [0x64400000, 10], // 100.64.0.0/10 (CGNAT / Shared)
+  [0x7f000000, 8],  // 127.0.0.0/8 (Loopback)
+  [0xa9fe0000, 16], // 169.254.0.0/16 (Link-local / Cloud metadata)
+  [0xac100000, 12], // 172.16.0.0/12 (Private)
+  [0xc0000000, 24], // 192.0.0.0/24 (IETF Protocol Assignments)
+  [0xc0000200, 24], // 192.0.2.0/24 (TEST-NET-1)
+  [0xc0586300, 24], // 192.88.99.0/24 (6to4 Relay Anycast)
+  [0xc0a80000, 16], // 192.168.0.0/16 (Private)
+  [0xc6120000, 15], // 198.18.0.0/15 (Benchmarking)
+  [0xc6336400, 24], // 198.51.100.0/24 (TEST-NET-2)
+  [0xcb007100, 24], // 203.0.113.0/24 (TEST-NET-3)
+  [0xe0000000, 4],  // 224.0.0.0/4 (Multicast)
+  [0xf0000000, 4],  // 240.0.0.0/4 (Reserved & 255.255.255.255 Broadcast)
+];
+
+function isReservedIpv4Uint32(ipNum: number): boolean {
+  for (const [base, prefixLen] of RESERVED_IPV4_CIDRS) {
+    const mask = prefixLen === 0 ? 0 : (~0 << (32 - prefixLen)) >>> 0;
+    if ((ipNum & mask) === (base & mask)) {
+      return true;
+    }
   }
   return false;
 }
 
-async function validatePublicRemoteUrl(rawUrl: string): Promise<URL> {
+function ipv6ToBigInt(ip: string): bigint | null {
+  const withoutZone = ip.split('%')[0].toLowerCase();
+  let normalized = withoutZone;
+
+  const lastColon = normalized.lastIndexOf(':');
+  if (lastColon !== -1 && normalized.slice(lastColon + 1).includes('.')) {
+    const ipv4Part = ipv4ToUint32(normalized.slice(lastColon + 1));
+    if (ipv4Part === null) return null;
+    const hi = ((ipv4Part >>> 16) & 0xffff).toString(16);
+    const lo = (ipv4Part & 0xffff).toString(16);
+    normalized = `${normalized.slice(0, lastColon)}:${hi}:${lo}`;
+  }
+
+  const doubleColonParts = normalized.split('::');
+  if (doubleColonParts.length > 2) return null;
+
+  const left = doubleColonParts[0] ? doubleColonParts[0].split(':') : [];
+  const right = doubleColonParts.length === 2 && doubleColonParts[1] ? doubleColonParts[1].split(':') : [];
+
+  let groups: string[];
+  if (doubleColonParts.length === 2) {
+    const missing = 8 - (left.length + right.length);
+    if (missing < 1) return null;
+    groups = [...left, ...new Array<string>(missing).fill('0'), ...right];
+  } else {
+    if (left.length !== 8) return null;
+    groups = left;
+  }
+
+  let acc = 0n;
+  for (const g of groups) {
+    if (!/^[0-9a-f]{1,4}$/.test(g)) return null;
+    acc = (acc << 16n) | BigInt(parseInt(g, 16));
+  }
+  return acc;
+}
+
+const RESERVED_IPV6_CIDRS: Array<[bigint, number]> = [
+  [0x0000_0000_0000_0000_0000_0000_0000_0000n, 128], // ::/128 (Unspecified)
+  [0x0000_0000_0000_0000_0000_0000_0000_0001n, 128], // ::1/128 (Loopback)
+  [0x0000_0000_0000_0000_0000_ffff_0000_0000n, 96],  // ::ffff:0:0/96 (IPv4-mapped)
+  [0x0000_0000_0000_0000_ffff_0000_0000_0000n, 96],  // ::ffff:0:0:0/96 (IPv4-translated)
+  [0x0064_ff9b_0000_0000_0000_0000_0000_0000n, 96],  // 64:ff9b::/96 (NAT64)
+  [0x0064_ff9b_0001_0000_0000_0000_0000_0000n, 48],  // 64:ff9b:1::/48 (Local-use NAT64)
+  [0x0100_0000_0000_0000_0000_0000_0000_0000n, 64],  // 100::/64 (Discard-only)
+  [0x2001_0000_0000_0000_0000_0000_0000_0000n, 23],  // 2001::/23 (IETF Protocol Assignments / Teredo / Benchmarking / ORCHID)
+  [0x2001_0db8_0000_0000_0000_0000_0000_0000n, 32],  // 2001:db8::/32 (Documentation)
+  [0x2002_0000_0000_0000_0000_0000_0000_0000n, 16],  // 2002::/16 (6to4)
+  [0xfc00_0000_0000_0000_0000_0000_0000_0000n, 7],   // fc00::/7 (Unique-Local)
+  [0xfe80_0000_0000_0000_0000_0000_0000_0000n, 10],  // fe80::/10 (Link-Local)
+  [0xfec0_0000_0000_0000_0000_0000_0000_0000n, 10],  // fec0::/10 (Deprecated Site-Local)
+  [0xff00_0000_0000_0000_0000_0000_0000_0000n, 8],   // ff00::/8 (Multicast)
+];
+
+function isReservedIp(address: string): boolean {
+  const family = net.isIP(address);
+  if (family === 4) {
+    const ipNum = ipv4ToUint32(address);
+    return ipNum === null ? true : isReservedIpv4Uint32(ipNum);
+  }
+  if (family === 6) {
+    const ipVal = ipv6ToBigInt(address);
+    if (ipVal === null) return true;
+    for (const [base, prefixLen] of RESERVED_IPV6_CIDRS) {
+      const shift = BigInt(128 - prefixLen);
+      if ((ipVal >> shift) === (base >> shift)) {
+        return true;
+      }
+    }
+    return false;
+  }
+  return true;
+}
+
+type RemoteProxyErrorCode =
+  | 'INVALID_URL'
+  | 'HTTPS_REQUIRED'
+  | 'DNS_FAILED'
+  | 'BLOCKED_ADDRESS'
+  | 'REDIRECT_BLOCKED'
+  | 'RESPONSE_TOO_LARGE'
+  | 'TIMEOUT'
+  | 'UPSTREAM_FAILED';
+
+const REMOTE_PROXY_ERROR_RESPONSES: Record<RemoteProxyErrorCode, { status: number; message: string }> = {
+  INVALID_URL: { status: 400, message: 'Invalid target URL.' },
+  HTTPS_REQUIRED: { status: 400, message: 'Only HTTPS endpoints are allowed.' },
+  DNS_FAILED: { status: 400, message: 'Unable to resolve remote host.' },
+  BLOCKED_ADDRESS: { status: 400, message: 'Target address is blocked for security.' },
+  REDIRECT_BLOCKED: { status: 400, message: 'Remote HTTP redirects are blocked for security.' },
+  RESPONSE_TOO_LARGE: { status: 413, message: 'Remote response exceeds the 5MB size limit.' },
+  TIMEOUT: { status: 504, message: 'Remote storage request timed out.' },
+  UPSTREAM_FAILED: { status: 502, message: 'Remote storage request failed.' },
+};
+
+class RemoteProxyError extends Error {
+  readonly code: RemoteProxyErrorCode;
+  constructor(code: RemoteProxyErrorCode) {
+    super(code);
+    this.code = code;
+  }
+}
+
+async function resolvePublicRemoteTarget(rawUrl: string): Promise<{
+  url: URL;
+  hostname: string;
+  address: string;
+  family: 4 | 6;
+}> {
   let parsed: URL;
   try {
     parsed = new URL(rawUrl);
   } catch {
-    throw new Error('Invalid URL format.');
+    throw new RemoteProxyError('INVALID_URL');
   }
-  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
-    throw new Error('Only HTTP/HTTPS endpoints are allowed.');
+  if (parsed.protocol !== 'https:') {
+    throw new RemoteProxyError('HTTPS_REQUIRED');
   }
-  if (isPrivateOrBlockedHost(parsed.hostname)) {
-    throw new Error('Private, loopback, and metadata addresses are blocked for security.');
+  const hostname = parsed.hostname.replace(/^\[|\]$/g, '');
+  if (!hostname) {
+    throw new RemoteProxyError('INVALID_URL');
   }
-  const dns = await import('dns/promises');
-  const resolved = await dns.lookup(parsed.hostname, { all: true }).catch(() => {
-    throw new Error('Unable to resolve remote host.');
-  });
+
+  let resolved: Array<{ address: string; family: number }>;
+  try {
+    resolved = await dns.lookup(hostname, { all: true, verbatim: true });
+  } catch {
+    throw new RemoteProxyError('DNS_FAILED');
+  }
+  if (!resolved || resolved.length === 0) {
+    throw new RemoteProxyError('DNS_FAILED');
+  }
+
   for (const addr of resolved) {
-    if (isPrivateOrBlockedHost(addr.address)) {
-      throw new Error('Resolved endpoint points to a blocked internal network address.');
+    if (isReservedIp(addr.address)) {
+      throw new RemoteProxyError('BLOCKED_ADDRESS');
     }
   }
-  return parsed;
+
+  const chosen = resolved[0];
+  return {
+    url: parsed,
+    hostname,
+    address: chosen.address,
+    family: chosen.family === 6 ? 6 : 4,
+  };
+}
+
+function sendPinnedHttpsRequest(params: {
+  url: URL;
+  hostname: string;
+  address: string;
+  family: 4 | 6;
+  method: string;
+  headers: Record<string, string>;
+  body?: string;
+}): Promise<{ ok: boolean; status: number; text: string }> {
+  return new Promise((resolve, reject) => {
+    const controller = new AbortController();
+    let settled = false;
+    const done = (fn: () => void) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timeoutId);
+      fn();
+    };
+
+    const timeoutId = setTimeout(() => {
+      controller.abort();
+      done(() => reject(new RemoteProxyError('TIMEOUT')));
+    }, REMOTE_PROXY_TIMEOUT_MS);
+
+    const requestOptions: https.RequestOptions = {
+      protocol: 'https:',
+      hostname: params.hostname,
+      port: params.url.port ? Number(params.url.port) : 443,
+      path: `${params.url.pathname}${params.url.search}`,
+      method: params.method,
+      headers: params.headers,
+      signal: controller.signal,
+      servername: net.isIP(params.hostname) ? undefined : params.hostname,
+      lookup: (_host, options, callback) => {
+        if (options && (options as { all?: boolean }).all) {
+          (
+            callback as unknown as (
+              err: NodeJS.ErrnoException | null,
+              addresses: Array<{ address: string; family: number }>
+            ) => void
+          )(null, [{ address: params.address, family: params.family }]);
+          return;
+        }
+        callback(null, params.address, params.family);
+      },
+    };
+
+    const upstreamReq = https.request(requestOptions, (upstreamRes) => {
+      const statusCode = upstreamRes.statusCode ?? 502;
+
+      if (statusCode >= 300 && statusCode < 400) {
+        upstreamRes.destroy();
+        upstreamReq.destroy();
+        done(() => reject(new RemoteProxyError('REDIRECT_BLOCKED')));
+        return;
+      }
+
+      const contentLengthHeader = upstreamRes.headers['content-length'];
+      if (contentLengthHeader) {
+        const declaredBytes = Number(contentLengthHeader);
+        if (Number.isFinite(declaredBytes) && declaredBytes > REMOTE_PROXY_MAX_BYTES) {
+          upstreamRes.destroy();
+          upstreamReq.destroy();
+          done(() => reject(new RemoteProxyError('RESPONSE_TOO_LARGE')));
+          return;
+        }
+      }
+
+      const chunks: Buffer[] = [];
+      let totalBytes = 0;
+
+      upstreamRes.on('data', (chunk: Buffer | string) => {
+        const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+        totalBytes += buf.length;
+        if (totalBytes > REMOTE_PROXY_MAX_BYTES) {
+          upstreamRes.destroy();
+          upstreamReq.destroy();
+          done(() => reject(new RemoteProxyError('RESPONSE_TOO_LARGE')));
+          return;
+        }
+        chunks.push(buf);
+      });
+
+      upstreamRes.on('end', () => {
+        const text = Buffer.concat(chunks, totalBytes).toString('utf8');
+        done(() =>
+          resolve({
+            ok: statusCode >= 200 && statusCode < 300,
+            status: statusCode,
+            text,
+          })
+        );
+      });
+
+      upstreamRes.on('error', (err) => {
+        logServerError('Remote Storage Upstream Response Error', err);
+        done(() => reject(new RemoteProxyError(controller.signal.aborted ? 'TIMEOUT' : 'UPSTREAM_FAILED')));
+      });
+    });
+
+    upstreamReq.on('error', (err) => {
+      if (controller.signal.aborted) {
+        done(() => reject(new RemoteProxyError('TIMEOUT')));
+        return;
+      }
+      logServerError('Remote Storage Upstream Request Error', err);
+      done(() => reject(new RemoteProxyError('UPSTREAM_FAILED')));
+    });
+
+    if (params.body !== undefined) {
+      upstreamReq.write(params.body);
+    }
+    upstreamReq.end();
+  });
 }
 
 // Proxy for Telegram Bot API (strictly pinned to https://api.telegram.org)
-app.post('/api/proxy/telegram', async (req, res) => {
+app.post('/api/proxy/telegram', largeJsonParser, async (req, res) => {
   try {
     const { botToken, action, chatId, filename, content, fileId, messageId } = req.body || {};
     if (typeof botToken !== 'string' || !/^\d{5,15}:[A-Za-z0-9_-]{20,64}$/.test(botToken.trim())) {
@@ -335,7 +765,7 @@ app.post('/api/proxy/telegram', async (req, res) => {
       const metaRes = await fetch(`${base}/getFile?file_id=${encodeURIComponent(fileId)}`);
       const meta = await metaRes.json();
       if (!metaRes.ok || !meta?.result?.file_path) {
-        return res.status(400).json({ error: meta?.description || 'Failed to resolve Telegram file path.' });
+        return res.status(400).json({ error: 'Failed to resolve Telegram file path.' });
       }
       const safePath = String(meta.result.file_path).replace(/^\/+/, '');
       const fileRes = await fetch(`https://api.telegram.org/file/bot${cleanToken}/${safePath}`);
@@ -366,17 +796,21 @@ app.post('/api/proxy/telegram', async (req, res) => {
     }
 
     return res.status(400).json({ error: 'Unsupported Telegram action.' });
-  } catch (err: any) {
-    return res.status(500).json({ error: err?.message || 'Telegram proxy error' });
+  } catch (err: unknown) {
+    logServerError('Telegram Proxy Error', err);
+    return res.status(500).json({ error: 'Telegram proxy request failed.' });
   }
 });
 
 // Proxy for WebDAV / Nextcloud & S3-compatible requests (SSRF-guarded)
-app.post('/api/proxy/remote-storage', async (req, res) => {
+app.post('/api/proxy/remote-storage', largeJsonParser, async (req, res) => {
   try {
     const { url, method = 'GET', headers = {}, body } = req.body || {};
     if (typeof url !== 'string') {
       return res.status(400).json({ error: 'Target URL is required.' });
+    }
+    if (body !== undefined && body !== null && typeof body !== 'string') {
+      return res.status(400).json({ error: 'Invalid request body.' });
     }
     const allowedMethods = ['GET', 'PUT', 'POST', 'DELETE', 'HEAD', 'MKCOL', 'PROPFIND'];
     const upperMethod = String(method).toUpperCase();
@@ -384,35 +818,44 @@ app.post('/api/proxy/remote-storage', async (req, res) => {
       return res.status(400).json({ error: 'HTTP method not allowed.' });
     }
 
-    const validatedUrl = await validatePublicRemoteUrl(url);
+    const target = await resolvePublicRemoteTarget(url);
     const safeHeaders: Record<string, string> = {};
-    if (headers && typeof headers === 'object') {
+    if (headers && typeof headers === 'object' && !Array.isArray(headers)) {
       Object.entries(headers).forEach(([k, v]) => {
-        if (typeof v === 'string' && /^[a-zA-Z0-9-]+$/.test(k)) {
+        const lowerKey = k.toLowerCase();
+        if (
+          typeof v === 'string' &&
+          /^[a-zA-Z0-9-]+$/.test(k) &&
+          !BLOCKED_PROXY_HEADERS.has(lowerKey) &&
+          !/[\r\n]/.test(v)
+        ) {
           safeHeaders[k] = v;
         }
       });
     }
 
-    const upstream = await fetch(validatedUrl.toString(), {
+    const upstream = await sendPinnedHttpsRequest({
+      url: target.url,
+      hostname: target.hostname,
+      address: target.address,
+      family: target.family,
       method: upperMethod,
       headers: safeHeaders,
-      body: upperMethod === 'GET' || upperMethod === 'HEAD' ? undefined : body,
-      redirect: 'manual',
+      body: upperMethod === 'GET' || upperMethod === 'HEAD' || body == null ? undefined : body,
     });
 
-    if (upstream.status >= 300 && upstream.status < 400) {
-      return res.status(400).json({ error: 'Remote HTTP redirects are blocked for security.' });
-    }
-
-    const responseText = await upstream.text();
     return res.status(upstream.status).json({
       ok: upstream.ok,
       status: upstream.status,
-      text: responseText,
+      text: upstream.text,
     });
-  } catch (err: any) {
-    return res.status(400).json({ error: err?.message || 'Remote storage request failed.' });
+  } catch (err: unknown) {
+    if (err instanceof RemoteProxyError) {
+      const mapped = REMOTE_PROXY_ERROR_RESPONSES[err.code];
+      return res.status(mapped.status).json({ error: mapped.message });
+    }
+    logServerError('Remote Storage Proxy Error', err);
+    return res.status(500).json({ error: 'Remote storage request failed.' });
   }
 });
 
@@ -433,6 +876,36 @@ async function startServer() {
       res.sendFile(path.resolve(__dirname, 'dist', 'index.html'));
     });
   }
+
+  // Global error handler
+  app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
+    const status =
+      typeof err === 'object' &&
+      err !== null &&
+      'status' in err &&
+      typeof (err as { status?: unknown }).status === 'number'
+        ? (err as { status: number }).status
+        : 500;
+    const type =
+      typeof err === 'object' && err !== null && 'type' in err
+        ? (err as { type?: unknown }).type
+        : undefined;
+
+    logServerError('Unhandled Express Error', err);
+
+    if (res.headersSent) {
+      return;
+    }
+    if (type === 'entity.too.large' || status === 413) {
+      return res.status(413).json({ error: 'Request payload is too large.' });
+    }
+    if (type === 'entity.parse.failed' || (err instanceof SyntaxError && status === 400)) {
+      return res.status(400).json({ error: 'Invalid JSON request body.' });
+    }
+    return res.status(status >= 400 && status < 600 ? status : 500).json({
+      error: status >= 400 && status < 500 ? 'Invalid request.' : 'Internal server error.',
+    });
+  });
 
   app.listen(PORT, '0.0.0.0', () => {
     console.log(`Folio Server running on port ${PORT}`);
