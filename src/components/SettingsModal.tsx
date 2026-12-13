@@ -568,7 +568,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         id: 'sync',
         group: 'data',
         title: 'Backup & sync',
-        keywords: 'sync google drive dropbox telegram e2ee auto backup cloud account snapshots',
+        keywords: 'sync google drive dropbox e2ee auto backup cloud account snapshots',
         icon: RefreshCw,
         circleBg: 'bg-sky-500',
         rightValue: syncBanner.status === 'syncing' ? 'Syncing…' : 'Ready',

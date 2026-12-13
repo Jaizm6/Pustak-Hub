@@ -3,7 +3,6 @@ import { Book, ReadingGoal, Shelf, ThemeMode, VocabWord } from './book';
 export type SyncProviderId =
   | 'gdrive'
   | 'dropbox'
-  | 'telegram'
   | 'webdav'
   | 'local_folder'
   | 'mega'
@@ -63,12 +62,6 @@ export interface ProviderCredentials {
   dropboxToken?: string;
   dropboxEmail?: string;
   dropboxFolder?: string;
-
-  // Telegram Bot API
-  telegramBotToken?: string;
-  telegramChatId?: string;
-  telegramLastSyncFileId?: string;
-  telegramBotUsername?: string;
 
   // WebDAV / Nextcloud
   webdavUrl?: string;

@@ -14,6 +14,7 @@ const KEYS = {
   PROVIDERS: 'pustak_provider_status_v1',
   SNAPSHOTS: 'pustak_backup_snapshots_v1',
   DEVICE_ID: 'pustak_device_id_v1',
+  REMOVED_PROVIDER_NOTICE: 'pustak_removed_provider_notice_v1',
 };
 
 const DB_NAME = 'pustak_sync_handles_v1';
@@ -45,12 +46,80 @@ export const DEFAULT_BACKUP_RULES: BackupRules = {
 const ALL_PROVIDER_IDS: ActiveProviderId[] = [
   'gdrive',
   'dropbox',
-  'telegram',
   'webdav',
   'local_folder',
   'mega',
   's3',
 ];
+
+export function cleanupRemovedProviderConfig(): boolean {
+  let wasConfigured = false;
+  try {
+    const rawProviders = localStorage.getItem(KEYS.PROVIDERS);
+    if (rawProviders) {
+      const parsed = JSON.parse(rawProviders) as Record<string, any>;
+      if (parsed && typeof parsed === 'object' && 'telegram' in parsed) {
+        const removed = parsed.telegram;
+        if (
+          removed?.connected ||
+          (removed?.credentials && Object.values(removed.credentials).some(Boolean))
+        ) {
+          wasConfigured = true;
+        }
+        delete parsed.telegram;
+        localStorage.setItem(KEYS.PROVIDERS, JSON.stringify(parsed));
+      }
+    }
+
+    const rawSyncRules = localStorage.getItem(KEYS.SYNC_RULES);
+    if (rawSyncRules) {
+      const parsed = JSON.parse(rawSyncRules) as Record<string, any>;
+      if (parsed && typeof parsed === 'object' && parsed.activeProvider === 'telegram') {
+        wasConfigured = true;
+        parsed.activeProvider = 'none';
+        localStorage.setItem(KEYS.SYNC_RULES, JSON.stringify(parsed));
+      }
+    }
+
+    const rawBackupRules = localStorage.getItem(KEYS.BACKUP_RULES);
+    if (rawBackupRules) {
+      const parsed = JSON.parse(rawBackupRules) as Record<string, any>;
+      if (parsed && Array.isArray(parsed.destinations) && parsed.destinations.includes('telegram')) {
+        wasConfigured = true;
+        parsed.destinations = parsed.destinations.filter((id: string) => id !== 'telegram');
+        localStorage.setItem(KEYS.BACKUP_RULES, JSON.stringify(parsed));
+      }
+    }
+
+    const rawSnapshots = localStorage.getItem(KEYS.SNAPSHOTS);
+    if (rawSnapshots) {
+      const parsed = JSON.parse(rawSnapshots) as Record<string, any>;
+      if (parsed && typeof parsed === 'object' && 'telegram' in parsed) {
+        delete parsed.telegram;
+        localStorage.setItem(KEYS.SNAPSHOTS, JSON.stringify(parsed));
+      }
+    }
+
+    if (wasConfigured && localStorage.getItem(KEYS.REMOVED_PROVIDER_NOTICE) !== 'dismissed') {
+      localStorage.setItem(KEYS.REMOVED_PROVIDER_NOTICE, 'pending');
+    }
+  } catch {}
+  return wasConfigured;
+}
+
+export function hasPendingRemovedProviderNotice(): boolean {
+  try {
+    return localStorage.getItem(KEYS.REMOVED_PROVIDER_NOTICE) === 'pending';
+  } catch {
+    return false;
+  }
+}
+
+export function dismissRemovedProviderNotice(): void {
+  try {
+    localStorage.setItem(KEYS.REMOVED_PROVIDER_NOTICE, 'dismissed');
+  } catch {}
+}
 
 export function getOrCreateDeviceId(): string {
   try {
@@ -70,7 +139,10 @@ export function loadSyncRules(): SyncRules {
     if (raw) {
       const parsed = JSON.parse(raw);
       const merged = { ...DEFAULT_SYNC_RULES, ...parsed } as SyncRules;
-      if ((merged.activeProvider as string) === 'pustak_cloud') {
+      if (
+        merged.activeProvider !== 'none' &&
+        !ALL_PROVIDER_IDS.includes(merged.activeProvider as ActiveProviderId)
+      ) {
         merged.activeProvider = 'none';
       }
       return merged;

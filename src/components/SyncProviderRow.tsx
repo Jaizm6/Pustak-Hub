@@ -2,7 +2,6 @@ import React, { useState, useRef, useEffect } from 'react';
 import {
   Cloud,
   HardDrive,
-  Send,
   Globe,
   FolderSync,
   Database,
@@ -37,8 +36,6 @@ function getProviderIcon(id: ActiveProviderId) {
       return { Icon: HardDrive, bg: 'bg-sky-500/15 text-sky-400 border-sky-500/30' };
     case 'dropbox':
       return { Icon: Cloud, bg: 'bg-blue-500/15 text-blue-400 border-blue-500/30' };
-    case 'telegram':
-      return { Icon: Send, bg: 'bg-cyan-500/15 text-cyan-400 border-cyan-500/30' };
     case 'webdav':
       return { Icon: Globe, bg: 'bg-indigo-500/15 text-indigo-400 border-indigo-500/30' };
     case 'local_folder':

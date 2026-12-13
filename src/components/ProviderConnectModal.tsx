@@ -24,7 +24,6 @@ export const ProviderConnectModal: React.FC<ProviderConnectModalProps> = ({
   showToast,
 }) => {
   const [creds, setCreds] = useState<ProviderCredentials>(initialCredentials);
-  const [testing, setTesting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -71,41 +70,6 @@ export const ProviderConnectModal: React.FC<ProviderConnectModalProps> = ({
         dropboxFolder: creds.dropboxFolder?.trim() || '/Apps/PustakHub',
       });
       onClose();
-      return;
-    }
-
-    if (providerId === 'telegram') {
-      if (!creds.telegramBotToken?.trim() || !creds.telegramChatId?.trim()) {
-        setError('Bot Token and Chat ID are required.');
-        return;
-      }
-      setTesting(true);
-      try {
-        const res = await fetch('/api/proxy/telegram', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            botToken: creds.telegramBotToken.trim(),
-            action: 'getMe',
-          }),
-        });
-        const data = await res.json();
-        if (!res.ok || !data.ok) {
-          throw new Error(data.error || data.description || 'Could not verify Telegram bot token.');
-        }
-        const botName = data.result?.username ? `@${data.result.username}` : `Chat ${creds.telegramChatId.trim()}`;
-        onSaveConnection(providerId, `${botName} · ${creds.telegramChatId.trim()}`, {
-          ...creds,
-          telegramBotToken: creds.telegramBotToken.trim(),
-          telegramChatId: creds.telegramChatId.trim(),
-          telegramBotUsername: data.result?.username,
-        });
-        onClose();
-      } catch (err: any) {
-        setError(err?.message || 'Telegram connection test failed.');
-      } finally {
-        setTesting(false);
-      }
       return;
     }
 
@@ -220,37 +184,6 @@ export const ProviderConnectModal: React.FC<ProviderConnectModalProps> = ({
                   type="text"
                   value={creds.dropboxFolder || '/Apps/PustakHub'}
                   onChange={(e) => setCreds({ ...creds, dropboxFolder: e.target.value })}
-                  className="w-full px-3 py-2 rounded-xl bg-[var(--surface2)] border border-[var(--border)] text-[var(--text)] font-mono outline-none"
-                />
-              </div>
-            </>
-          )}
-
-          {providerId === 'telegram' && (
-            <>
-              <div>
-                <label className="block text-[10px] font-semibold text-[var(--text2)] mb-1">
-                  Telegram Bot Token (@BotFather)
-                </label>
-                <input
-                  type="password"
-                  required
-                  value={creds.telegramBotToken || ''}
-                  onChange={(e) => setCreds({ ...creds, telegramBotToken: e.target.value })}
-                  placeholder="123456789:ABC..."
-                  className="w-full px-3 py-2 rounded-xl bg-[var(--surface2)] border border-[var(--border)] text-[var(--text)] font-mono outline-none"
-                />
-              </div>
-              <div>
-                <label className="block text-[10px] font-semibold text-[var(--text2)] mb-1">
-                  Target Chat / Channel ID
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={creds.telegramChatId || ''}
-                  onChange={(e) => setCreds({ ...creds, telegramChatId: e.target.value })}
-                  placeholder="-1001234567890 or user ID"
                   className="w-full px-3 py-2 rounded-xl bg-[var(--surface2)] border border-[var(--border)] text-[var(--text)] font-mono outline-none"
                 />
               </div>
@@ -409,10 +342,9 @@ export const ProviderConnectModal: React.FC<ProviderConnectModalProps> = ({
           </button>
           <button
             type="submit"
-            disabled={testing}
-            className="m3-press px-5 py-2 rounded-xl bg-[var(--amber)] text-[var(--amber-contrast)] font-extrabold cursor-pointer disabled:opacity-50"
+            className="m3-press px-5 py-2 rounded-xl bg-[var(--amber)] text-[var(--amber-contrast)] font-extrabold cursor-pointer"
           >
-            {testing ? 'Verifying...' : 'Save & Connect'}
+            Save & Connect
           </button>
         </div>
       </form>

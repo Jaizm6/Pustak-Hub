@@ -17,9 +17,7 @@ const REMOTE_PROXY_MAX_BYTES = 5 * 1024 * 1024;
 const BLOCKED_PROXY_HEADERS = new Set(['host', 'cookie']);
 
 function sanitizeLogText(text: string): string {
-  return text
-    .replace(/bot\d{5,15}:[A-Za-z0-9_-]{20,64}/g, 'bot[REDACTED]')
-    .replace(/(syncKey=)[^&\s]+/gi, '$1[REDACTED]');
+  return text.replace(/(syncKey=)[^&\s]+/gi, '$1[REDACTED]');
 }
 
 function logServerError(context: string, err: unknown): void {
@@ -725,84 +723,6 @@ function sendPinnedHttpsRequest(params: {
     upstreamReq.end();
   });
 }
-
-// Proxy for Telegram Bot API (strictly pinned to https://api.telegram.org)
-app.post('/api/proxy/telegram', largeJsonParser, async (req, res) => {
-  try {
-    const { botToken, action, chatId, filename, content, fileId, messageId } = req.body || {};
-    if (typeof botToken !== 'string' || !/^\d{5,15}:[A-Za-z0-9_-]{20,64}$/.test(botToken.trim())) {
-      return res.status(400).json({ error: 'Invalid Telegram Bot Token format.' });
-    }
-    const cleanToken = botToken.trim();
-    const base = `https://api.telegram.org/bot${cleanToken}`;
-
-    if (action === 'getMe') {
-      const tgRes = await fetch(`${base}/getMe`);
-      const data = await tgRes.json();
-      return res.status(tgRes.ok ? 200 : 400).json(data);
-    }
-
-    if (action === 'sendDocument') {
-      if (!chatId || typeof content !== 'string') {
-        return res.status(400).json({ error: 'chatId and content are required.' });
-      }
-      const safeFilename = String(filename || 'pustak-sync.json').replace(/[^a-zA-Z0-9._-]/g, '_');
-      const form = new FormData();
-      form.append('chat_id', String(chatId).trim());
-      form.append('caption', `#pustak_backup ${safeFilename}`);
-      form.append('document', new Blob([content], { type: 'application/json' }), safeFilename);
-
-      const tgRes = await fetch(`${base}/sendDocument`, {
-        method: 'POST',
-        body: form,
-      });
-      const data = await tgRes.json();
-      return res.status(tgRes.ok ? 200 : 400).json(data);
-    }
-
-    if (action === 'getFile') {
-      if (!fileId || typeof fileId !== 'string' || !/^[A-Za-z0-9_-]+$/.test(fileId)) {
-        return res.status(400).json({ error: 'Valid Telegram fileId is required.' });
-      }
-      const metaRes = await fetch(`${base}/getFile?file_id=${encodeURIComponent(fileId)}`);
-      const meta = await metaRes.json();
-      if (!metaRes.ok || !meta?.result?.file_path) {
-        return res.status(400).json({ error: 'Failed to resolve Telegram file path.' });
-      }
-      const safePath = String(meta.result.file_path).replace(/^\/+/, '');
-      const fileRes = await fetch(`https://api.telegram.org/file/bot${cleanToken}/${safePath}`);
-      if (!fileRes.ok) {
-        return res.status(400).json({ error: 'Failed to download file from Telegram.' });
-      }
-      const text = await fileRes.text();
-      return res.json({ ok: true, content: text });
-    }
-
-    if (action === 'getUpdates') {
-      const tgRes = await fetch(`${base}/getUpdates?limit=50`);
-      const data = await tgRes.json();
-      return res.status(tgRes.ok ? 200 : 400).json(data);
-    }
-
-    if (action === 'deleteMessage') {
-      if (!chatId || !messageId) {
-        return res.status(400).json({ error: 'chatId and messageId required.' });
-      }
-      const tgRes = await fetch(`${base}/deleteMessage`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ chat_id: String(chatId).trim(), message_id: Number(messageId) }),
-      });
-      const data = await tgRes.json();
-      return res.status(tgRes.ok ? 200 : 400).json(data);
-    }
-
-    return res.status(400).json({ error: 'Unsupported Telegram action.' });
-  } catch (err: unknown) {
-    logServerError('Telegram Proxy Error', err);
-    return res.status(500).json({ error: 'Telegram proxy request failed.' });
-  }
-});
 
 // Proxy for WebDAV / Nextcloud & S3-compatible requests (SSRF-guarded)
 app.post('/api/proxy/remote-storage', largeJsonParser, async (req, res) => {

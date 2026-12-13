@@ -2,8 +2,11 @@ import React, { useEffect, useRef, useCallback, useState } from 'react';
 import { Book, ReadingGoal, Shelf, ThemeMode, VocabWord } from '../types/book';
 import { ActiveProviderId, PustakSyncPayload, SyncStatusBannerState } from '../types/sync';
 import {
+  cleanupRemovedProviderConfig,
   computeNextScheduledBackupAt,
+  dismissRemovedProviderNotice,
   getOrCreateDeviceId,
+  hasPendingRemovedProviderNotice,
   loadBackupRules,
   loadProviderStatuses,
   loadSyncRules,
@@ -85,6 +88,10 @@ export const UnifiedSyncBackupCoordinator: React.FC<CoordinatorProps> = ({
     | { kind: 'missing_remote'; provider: ActiveProviderId }
     | null
   >(null);
+  const [showRemovedNotice, setShowRemovedNotice] = useState<boolean>(() => {
+    cleanupRemovedProviderConfig();
+    return hasPendingRemovedProviderNotice();
+  });
 
   const buildPayload = useCallback((): PustakSyncPayload => {
     const s = latestStateRef.current;
@@ -355,49 +362,76 @@ export const UnifiedSyncBackupCoordinator: React.FC<CoordinatorProps> = ({
     };
   }, [executeSync, executeBackup]);
 
-  if (!pendingAction) return null;
+  if (!pendingAction && !showRemovedNotice) return null;
 
-  const isDropGuard = pendingAction.kind === 'drop_guard';
+  const isDropGuard = pendingAction?.kind === 'drop_guard';
   return (
-    <div
-      role="alertdialog"
-      aria-live="assertive"
-      className="fixed bottom-4 right-4 z-[120] max-w-sm rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4 shadow-2xl text-[var(--text)]"
-    >
-      <p className="text-sm font-semibold">
-        {isDropGuard
-          ? 'Sync stopped to protect your library'
-          : 'Remote file is missing, upload your local library?'}
-      </p>
-      <p className="mt-1 text-xs text-[var(--text2)]">
-        {isDropGuard
-          ? 'This sync would reduce your live book count by more than 30%. Your local library was left untouched.'
-          : 'This provider was synced before, but its remote sync file was not found.'}
-      </p>
-      <div className="mt-3 flex items-center justify-end gap-2">
-        <button
-          type="button"
-          onClick={() => setPendingAction(null)}
-          className="px-3 py-1.5 rounded-lg bg-[var(--surface2)] text-xs font-semibold text-[var(--text2)] hover:text-[var(--text)] cursor-pointer"
+    <>
+      {showRemovedNotice && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed bottom-4 left-4 z-[120] max-w-sm rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4 shadow-2xl text-[var(--text)]"
         >
-          Cancel
-        </button>
-        <button
-          type="button"
-          onClick={() => {
-            const { provider, kind } = pendingAction;
-            setPendingAction(null);
-            void executeSync(
-              provider,
-              true,
-              kind === 'drop_guard' ? { bypassDropGuard: true } : { confirmMissingRemote: true }
-            );
-          }}
-          className="px-3 py-1.5 rounded-lg bg-[var(--amber)] text-xs font-bold text-[var(--amber-contrast)] cursor-pointer"
+          <p className="text-xs leading-relaxed text-[var(--text)]">
+            Telegram sync was removed. Your library on this device is unchanged. Choose another sync provider in Settings.
+          </p>
+          <div className="mt-3 flex justify-end">
+            <button
+              type="button"
+              onClick={() => {
+                dismissRemovedProviderNotice();
+                setShowRemovedNotice(false);
+              }}
+              className="px-3 py-1.5 rounded-lg bg-[var(--amber)] text-xs font-bold text-[var(--amber-contrast)] cursor-pointer"
+            >
+              Dismiss
+            </button>
+          </div>
+        </div>
+      )}
+      {pendingAction && (
+        <div
+          role="alertdialog"
+          aria-live="assertive"
+          className="fixed bottom-4 right-4 z-[120] max-w-sm rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4 shadow-2xl text-[var(--text)]"
         >
-          {isDropGuard ? 'Sync anyway' : 'Upload local library'}
-        </button>
-      </div>
-    </div>
+          <p className="text-sm font-semibold">
+            {isDropGuard
+              ? 'Sync stopped to protect your library'
+              : 'Remote file is missing, upload your local library?'}
+          </p>
+          <p className="mt-1 text-xs text-[var(--text2)]">
+            {isDropGuard
+              ? 'This sync would reduce your live book count by more than 30%. Your local library was left untouched.'
+              : 'This provider was synced before, but its remote sync file was not found.'}
+          </p>
+          <div className="mt-3 flex items-center justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setPendingAction(null)}
+              className="px-3 py-1.5 rounded-lg bg-[var(--surface2)] text-xs font-semibold text-[var(--text2)] hover:text-[var(--text)] cursor-pointer"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                const { provider, kind } = pendingAction;
+                setPendingAction(null);
+                void executeSync(
+                  provider,
+                  true,
+                  kind === 'drop_guard' ? { bypassDropGuard: true } : { confirmMissingRemote: true }
+                );
+              }}
+              className="px-3 py-1.5 rounded-lg bg-[var(--amber)] text-xs font-bold text-[var(--amber-contrast)] cursor-pointer"
+            >
+              {isDropGuard ? 'Sync anyway' : 'Upload local library'}
+            </button>
+          </div>
+        </div>
+      )}
+    </>
   );
 };

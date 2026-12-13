@@ -43,11 +43,6 @@ export const PROVIDER_CATALOG: ProviderDescriptor[] = [
     subtitle: 'Sync & snapshots via /Apps/PustakHub',
   },
   {
-    id: 'telegram',
-    name: 'Telegram',
-    subtitle: 'Bot chat vault sync & encrypted JSON backups',
-  },
-  {
     id: 'webdav',
     name: 'WebDAV / Nextcloud',
     subtitle: 'Self-hosted Nextcloud, OwnCloud & Koofr',
@@ -366,22 +361,6 @@ async function dropboxDelete(token: string, path: string): Promise<void> {
 }
 
 // ==========================================
-// TELEGRAM HELPERS (VIA SERVER PROXY)
-// ==========================================
-async function callTelegramProxy(payload: Record<string, any>): Promise<any> {
-  const res = await fetchWithTimeout('/api/proxy/telegram', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload),
-  });
-  const data = await res.json();
-  if (!res.ok || data.ok === false) {
-    throw new Error(data.error || data.description || 'Telegram Bot API request failed.');
-  }
-  return data;
-}
-
-// ==========================================
 // WEBDAV / MEGA BRIDGE HELPERS
 // ==========================================
 function encodeBasicAuth(user: string, pass: string): string {
@@ -570,8 +549,6 @@ export async function syncWithProvider(
   let gdriveIsLegacyJsonFile = false;
   let dropboxToken = '';
   let dropboxSyncPath = '';
-  let telegramBotToken = '';
-  let telegramChatId = '';
   let webdavBase = '';
   let webdavFolderPrefix = '';
   let webdavTargetUrl = '';
@@ -684,63 +661,6 @@ export async function syncWithProvider(
       remoteOutcome = {
         status: 'ERROR',
         reason: `${providerName}: ${getErrorMessage(err, 'failed to download sync file.')}`,
-      };
-    }
-  } else if (providerId === 'telegram') {
-    telegramBotToken = status.credentials.telegramBotToken || '';
-    telegramChatId = status.credentials.telegramChatId || '';
-    const telegramLastSyncFileId = status.credentials.telegramLastSyncFileId;
-    if (!telegramBotToken || !telegramChatId) {
-      throw new Error('Telegram Bot Token and Chat ID are required.');
-    }
-
-    try {
-      let latestFileId = telegramLastSyncFileId;
-      const updates = await callTelegramProxy({
-        botToken: telegramBotToken,
-        action: 'getUpdates',
-      });
-      const list = Array.isArray(updates.result) ? updates.result : [];
-      for (let i = list.length - 1; i >= 0; i--) {
-        const msg = list[i]?.message || list[i]?.channel_post;
-        if (
-          msg &&
-          String(msg.chat?.id) === String(telegramChatId).trim() &&
-          msg.document?.file_name === 'pustak-sync-state.json'
-        ) {
-          latestFileId = msg.document.file_id;
-          break;
-        }
-      }
-
-      if (!latestFileId) {
-        if (countLiveBooks(localPayload.books) > 0) {
-          remoteOutcome = { status: 'NOT_FOUND' };
-        } else {
-          remoteOutcome = {
-            status: 'ERROR',
-            reason: `${providerName}: no sync file found in recent updates and local library is empty; sync stopped.`,
-          };
-        }
-      } else {
-        const dl = await callTelegramProxy({
-          botToken: telegramBotToken,
-          action: 'getFile',
-          fileId: latestFileId,
-        });
-        if (typeof dl.content !== 'string') {
-          remoteOutcome = {
-            status: 'ERROR',
-            reason: `${providerName}: downloaded sync file was empty or missing content.`,
-          };
-        } else {
-          remoteOutcome = parseRemotePayload(dl.content, providerName);
-        }
-      }
-    } catch (err: unknown) {
-      remoteOutcome = {
-        status: 'ERROR',
-        reason: `${providerName}: ${getErrorMessage(err, 'failed to read sync file from Telegram.')}`,
       };
     }
   } else if (providerId === 'webdav' || providerId === 'mega') {
@@ -945,21 +865,6 @@ export async function syncWithProvider(
       }));
     } else if (providerId === 'dropbox') {
       await dropboxUpload(dropboxToken, dropboxSyncPath, JSON.stringify(mergedPayload));
-    } else if (providerId === 'telegram') {
-      const sent = await callTelegramProxy({
-        botToken: telegramBotToken,
-        chatId: telegramChatId,
-        action: 'sendDocument',
-        filename: 'pustak-sync-state.json',
-        content: JSON.stringify(mergedPayload),
-      });
-      const newFileId = sent?.result?.document?.file_id;
-      if (newFileId) {
-        updateProviderStatus('telegram', (prev) => ({
-          ...prev,
-          credentials: { ...prev.credentials, telegramLastSyncFileId: newFileId },
-        }));
-      }
     } else if (providerId === 'webdav' || providerId === 'mega') {
       const mkcolRes = await remoteStorageRequest(
         `${webdavBase}/${webdavFolderPrefix}`,
@@ -1086,17 +991,6 @@ export async function backupToProvider(
     const remotePath = `${folder}/${filename}`;
     await dropboxUpload(token, remotePath, serialized);
     remoteFileId = remotePath;
-  } else if (providerId === 'telegram') {
-    const { telegramBotToken, telegramChatId } = status.credentials;
-    if (!telegramBotToken || !telegramChatId) throw new Error('Telegram credentials missing.');
-    const sent = await callTelegramProxy({
-      botToken: telegramBotToken,
-      chatId: telegramChatId,
-      action: 'sendDocument',
-      filename,
-      content: serialized,
-    });
-    remoteFileId = sent?.result?.document?.file_id;
   } else if (providerId === 'webdav' || providerId === 'mega') {
     const baseUrl =
       providerId === 'mega' ? status.credentials.megaBridgeUrl : status.credentials.webdavUrl;
@@ -1220,19 +1114,6 @@ export async function restoreFromProvider(
     if (!token) throw new Error('Dropbox token missing.');
     const folder = (status.credentials.dropboxFolder || '/Apps/PustakHub').replace(/\/+$/, '');
     rawText = await dropboxDownload(token, `${folder}/pustak-sync-state.json`);
-  } else if (providerId === 'telegram') {
-    const { telegramBotToken, telegramLastSyncFileId } = status.credentials;
-    const snapshots = loadBackupSnapshots().telegram || [];
-    const targetFileId = telegramLastSyncFileId || snapshots[0]?.remoteFileId;
-    if (!telegramBotToken || !targetFileId) {
-      throw new Error('No Telegram cloud file found yet. Run Sync or Backup first.');
-    }
-    const dl = await callTelegramProxy({
-      botToken: telegramBotToken,
-      action: 'getFile',
-      fileId: targetFileId,
-    });
-    rawText = dl.content || null;
   } else if (providerId === 'webdav' || providerId === 'mega') {
     const baseUrl =
       providerId === 'mega' ? status.credentials.megaBridgeUrl : status.credentials.webdavUrl;
