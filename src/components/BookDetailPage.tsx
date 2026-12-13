@@ -647,6 +647,7 @@ export const BookDetailPage: React.FC<BookDetailPageProps> = ({
     e.preventDefault();
     if (!newQuoteText.trim()) return;
     const id = uid();
+    const nowMs = Date.now();
     const trimmedPage = newQuotePage.trim() || undefined;
     const trimmedNote = newQuoteNote.trim() || undefined;
     const newHighlight = {
@@ -655,14 +656,16 @@ export const BookDetailPage: React.FC<BookDetailPageProps> = ({
       note: trimmedNote,
       color: newQuoteColor,
       page: trimmedPage,
-      createdAt: Date.now(),
+      createdAt: nowMs,
+      updatedAt: nowMs,
     };
     const newQuote: Quote = {
       id,
       text: newQuoteText.trim(),
       note: trimmedNote,
       page: trimmedPage ? parseInt(trimmedPage, 10) || trimmedPage : undefined,
-      createdAt: Date.now(),
+      createdAt: nowMs,
+      updatedAt: nowMs,
     };
     onUpdateBook({
       ...book,
@@ -693,8 +696,9 @@ export const BookDetailPage: React.FC<BookDetailPageProps> = ({
     const nextNote = editingQuoteNoteDraft.trim() || undefined;
     const nextPage = editingQuotePageDraft.trim() || undefined;
 
+    const nowMs = Date.now();
     const updatedHighlights = (book.highlights || []).map((h) =>
-      h.id === entryId ? { ...h, text: nextText, note: nextNote, page: nextPage } : h
+      h.id === entryId ? { ...h, text: nextText, note: nextNote, page: nextPage, updatedAt: nowMs } : h
     );
     const updatedQuotes = (book.quotes || []).map((q) =>
       q.id === entryId
@@ -703,6 +707,7 @@ export const BookDetailPage: React.FC<BookDetailPageProps> = ({
             text: nextText,
             note: nextNote,
             page: nextPage ? parseInt(nextPage, 10) || nextPage : undefined,
+            updatedAt: nowMs,
           }
         : q
     );

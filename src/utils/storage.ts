@@ -129,21 +129,15 @@ function mergeListsByNewerId<T extends LifecycleItem>(stored: T[], incoming: T[]
     }
     const existingTs = getMaxLifecycleTs(existing);
     const incomingTs = getMaxLifecycleTs(item);
-    if (incomingTs > existingTs) {
+    if (incomingTs >= existingTs) {
       map.set(item.id, item);
-    } else if (incomingTs === existingTs) {
-      if (existing.deletedAt && !item.deletedAt) {
-        map.set(item.id, existing);
-      } else {
-        map.set(item.id, item);
-      }
     }
   }
   return Array.from(map.values());
 }
 
-function verifyListReadBack(raw: string | null, expectedIds: string[]): boolean {
-  if (raw === null) return false;
+function verifyListReadBack(raw: string | null, expectedIds: string[], expectedLength: number): boolean {
+  if (raw === null || raw.length !== expectedLength) return false;
   try {
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed) || parsed.length !== expectedIds.length) return false;
@@ -188,6 +182,8 @@ function formatWriteError(label: string, err: unknown): string {
   return `Failed to save ${label}. Your in-memory library is intact.`;
 }
 
+const MAX_LOCAL_SNAPSHOTS = 3;
+
 async function createPreChangeSafetySnapshotUnlocked(reason: string): Promise<PreChangeSafetySnapshot> {
   const snapshot: PreChangeSafetySnapshot = {
     reason,
@@ -212,9 +208,19 @@ async function createPreChangeSafetySnapshotUnlocked(reason: string): Promise<Pr
         req.onsuccess = () => resolve(req.result);
         req.onerror = () => reject(req.error || new Error('Failed to open safety snapshot DB'));
       });
+      const slot = `snap_${snapshot.savedAt}_${Math.random().toString(36).slice(2, 6)}`;
       await new Promise<void>((resolve, reject) => {
         const tx = db.transaction(LOCAL_SNAPSHOT_STORE, 'readwrite');
-        tx.objectStore(LOCAL_SNAPSHOT_STORE).put({ slot: 'latest', ...snapshot });
+        const store = tx.objectStore(LOCAL_SNAPSHOT_STORE);
+        store.put({ slot, ...snapshot });
+        const allReq = store.getAll();
+        allReq.onsuccess = () => {
+          const all = (allReq.result || []) as Array<{ slot: string; savedAt?: number }>;
+          all.sort((a, b) => (b.savedAt || 0) - (a.savedAt || 0));
+          for (const stale of all.slice(MAX_LOCAL_SNAPSHOTS)) {
+            store.delete(stale.slot);
+          }
+        };
         tx.oncomplete = () => resolve();
         tx.onerror = () => reject(tx.error || new Error('Failed to write safety snapshot'));
         tx.onabort = () => reject(tx.error || new Error('Safety snapshot transaction aborted'));
@@ -229,7 +235,10 @@ async function createPreChangeSafetySnapshotUnlocked(reason: string): Promise<Pr
   }
 
   try {
-    localStorage.setItem(STORAGE_KEYS.PRE_CHANGE_SNAPSHOT_FALLBACK, JSON.stringify(snapshot));
+    const existingRaw = localStorage.getItem(STORAGE_KEYS.PRE_CHANGE_SNAPSHOT_FALLBACK);
+    const existing = existingRaw ? (JSON.parse(existingRaw) as PreChangeSafetySnapshot[]) : [];
+    const list = Array.isArray(existing) ? [snapshot, ...existing].slice(0, MAX_LOCAL_SNAPSHOTS) : [snapshot];
+    localStorage.setItem(STORAGE_KEYS.PRE_CHANGE_SNAPSHOT_FALLBACK, JSON.stringify(list));
   } catch (err) {
     const msg = `Could not save pre-change safety snapshot before ${reason}. Operation cancelled.`;
     notifyStorageError(msg);
@@ -263,10 +272,10 @@ async function saveVerifiedListUnlocked<T extends LifecycleItem>(
 
   try {
     localStorage.setItem(key, serialized);
-    let verified = verifyListReadBack(localStorage.getItem(key), expectedIds);
+    let verified = verifyListReadBack(localStorage.getItem(key), expectedIds, serialized.length);
     if (!verified) {
       localStorage.setItem(key, serialized);
-      verified = verifyListReadBack(localStorage.getItem(key), expectedIds);
+      verified = verifyListReadBack(localStorage.getItem(key), expectedIds, serialized.length);
     }
     if (!verified) {
       restoreRawUnlocked(key, previousRaw);
@@ -299,7 +308,7 @@ function saveReadingGoalUnlocked(goal: ReadingGoal, options?: SaveListOptions): 
   }
   const serialized = JSON.stringify(finalGoal);
   const verifyGoal = (raw: string | null): boolean => {
-    if (!raw) return false;
+    if (!raw || raw.length !== serialized.length) return false;
     try {
       const parsed = JSON.parse(raw) as ReadingGoal;
       return (
@@ -1156,6 +1165,7 @@ export async function compressAllBookCovers(
             if (newSize < origSize || !book.coverUrl.startsWith('data:')) {
               totalSavedBytes += Math.max(0, origSize - newSize);
               book.coverUrl = compressed;
+              book.updatedAt = Date.now();
               compressedCount++;
             }
           }

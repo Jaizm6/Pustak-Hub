@@ -212,6 +212,7 @@ export const QuotesHubPage: React.FC<QuotesHubPageProps> = ({
       page: newPage.trim() || undefined,
       color: newColor,
       createdAt: now,
+      updatedAt: now,
     };
     const nextQuote = {
       id,
@@ -219,6 +220,7 @@ export const QuotesHubPage: React.FC<QuotesHubPageProps> = ({
       note: newNote.trim() || undefined,
       page: newPage.trim() || undefined,
       createdAt: now,
+      updatedAt: now,
     };
 
     onUpdateBook({

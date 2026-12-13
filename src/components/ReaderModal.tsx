@@ -414,6 +414,7 @@ export const ReaderModal: React.FC<ReaderModalProps> = ({
   // Save selected highlight with color
   const handleAddHighlight = (color: HighlightColor) => {
     if (!selectedText) return;
+    const nowMs = Date.now();
     const newHighlight: BookHighlight = {
       id: uid(),
       text: selectedText,
@@ -421,7 +422,8 @@ export const ReaderModal: React.FC<ReaderModalProps> = ({
       note: highlightNote.trim() || undefined,
       page: Math.max(1, currentPages || 1),
       chapterTitle: chapters[0]?.title,
-      createdAt: Date.now(),
+      createdAt: nowMs,
+      updatedAt: nowMs,
     };
 
     const updated = [newHighlight, ...highlights];
@@ -473,11 +475,13 @@ export const ReaderModal: React.FC<ReaderModalProps> = ({
 
   const handleSaveSelectedQuote = () => {
     if (!selectedText) return;
+    const nowMs = Date.now();
     const newQuote: Quote = {
       id: uid(),
       text: selectedText,
       page: Math.max(1, currentPages || 1),
-      createdAt: Date.now(),
+      createdAt: nowMs,
+      updatedAt: nowMs,
     };
     onAddQuote(newQuote);
     showToast('Quote saved to your library! 💬');
@@ -525,6 +529,7 @@ export const ReaderModal: React.FC<ReaderModalProps> = ({
       definition,
     });
 
+    const nowMs = Date.now();
     const vocabItem: VocabWord = {
       id: uid(),
       word: capitalized,
@@ -533,7 +538,8 @@ export const ReaderModal: React.FC<ReaderModalProps> = ({
       partOfSpeech,
       contextSentence: selectedText,
       bookTitle: book.title,
-      createdAt: Date.now(),
+      createdAt: nowMs,
+      updatedAt: nowMs,
     };
 
     const existingVocab = book.vocabWords || [];
