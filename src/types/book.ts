@@ -6,6 +6,8 @@ export interface Quote {
   page?: number | string;
   note?: string;
   createdAt: number;
+  updatedAt?: number | string;
+  deletedAt?: number | string | null;
 }
 
 export type HighlightColor = 'yellow' | 'green' | 'blue' | 'pink' | 'purple';
@@ -18,6 +20,16 @@ export interface BookHighlight {
   page?: number | string;
   chapterTitle?: string;
   createdAt: number;
+  updatedAt?: number | string;
+  deletedAt?: number | string | null;
+}
+
+export interface BookNote {
+  id: string;
+  text: string;
+  createdAt: number;
+  updatedAt?: number | string;
+  deletedAt?: number | string | null;
 }
 
 export interface VocabWord {
@@ -29,8 +41,8 @@ export interface VocabWord {
   contextSentence?: string;
   bookTitle?: string;
   createdAt: number;
-  updatedAt?: string;
-  deletedAt?: string | null;
+  updatedAt?: number | string;
+  deletedAt?: number | string | null;
 }
 
 export interface ReadingLogEntry {
@@ -52,6 +64,7 @@ export interface Book {
   startDate?: string;
   finishDate?: string;
   notes: string;
+  noteItems?: BookNote[];
   rating: number; // 0 to 5 (supports 0.5 half-star increments)
   isFavorite?: boolean;
   globalRating?: number;
@@ -59,8 +72,8 @@ export interface Book {
   ratingSource?: string;
   ratingEstimate?: boolean;
   addedAt: number;
-  updatedAt?: string;
-  deletedAt?: string | null;
+  updatedAt?: number | string;
+  deletedAt?: number | string | null;
   conflictOf?: string;
   coverUrl?: string | null;
   coverSource?: 'manual' | 'online';
@@ -98,15 +111,15 @@ export interface Shelf {
   isSmart?: boolean;
   rule?: 'quick' | 'top' | 'tomes' | 'backlog';
   createdAt?: number;
-  updatedAt?: string;
-  deletedAt?: string | null;
+  updatedAt?: number | string;
+  deletedAt?: number | string | null;
 }
 
 export interface ReadingGoal {
   year: number;
   targetBooks: number;
   targetPages: number;
-  updatedAt?: string;
+  updatedAt?: number | string;
 }
 
 export type ThemeMode = 'dark' | 'amoled' | 'parchment' | 'sage' | 'espresso' | 'light' | 'white';

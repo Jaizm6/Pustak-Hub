@@ -11,8 +11,26 @@ const STORAGE_KEYS = {
   SHELVES: 'pustak_shelves_v5',
 };
 
+export function generateUuidV4(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  const bytes = new Uint8Array(16);
+  if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+    crypto.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < 16; i++) {
+      bytes[i] = Math.floor(Math.random() * 256);
+    }
+  }
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
 export function uid(): string {
-  return Math.random().toString(36).substring(2, 10) + Date.now().toString(36);
+  return generateUuidV4();
 }
 
 function hasEnglishWordsOrPatterns(str: string): boolean {
@@ -401,8 +419,18 @@ export function dedupeBooksById(books: Book[]): Book[] {
       map.set(id, candidate);
       continue;
     }
-    const existingTs = existing.updatedAt ? Date.parse(existing.updatedAt) || 0 : existing.addedAt || 0;
-    const candidateTs = candidate.updatedAt ? Date.parse(candidate.updatedAt) || 0 : candidate.addedAt || 0;
+    const existingTs =
+      typeof existing.updatedAt === 'number'
+        ? existing.updatedAt
+        : existing.updatedAt
+        ? Date.parse(existing.updatedAt) || 0
+        : existing.addedAt || 0;
+    const candidateTs =
+      typeof candidate.updatedAt === 'number'
+        ? candidate.updatedAt
+        : candidate.updatedAt
+        ? Date.parse(candidate.updatedAt) || 0
+        : candidate.addedAt || 0;
     const winner = candidateTs > existingTs ? candidate : existing;
     map.set(id, winner);
   }

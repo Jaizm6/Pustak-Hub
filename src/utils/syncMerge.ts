@@ -31,8 +31,8 @@ export function getEntityTimestampMs(item: {
   return 0;
 }
 
-export function ensureQuoteIdentity(quote: Quote, fallbackMs?: number): Quote {
-  const updatedAt = toTimestampMs(quote.updatedAt) || quote.createdAt || fallbackMs || Date.now();
+export function ensureQuoteIdentity(quote: Quote, fallbackMs?: number | string): Quote {
+  const updatedAt = toTimestampMs(quote.updatedAt) || quote.createdAt || toTimestampMs(fallbackMs) || Date.now();
   const deletedMs = toTimestampMs(quote.deletedAt);
   return {
     ...quote,
@@ -42,8 +42,8 @@ export function ensureQuoteIdentity(quote: Quote, fallbackMs?: number): Quote {
   };
 }
 
-export function ensureHighlightIdentity(highlight: BookHighlight, fallbackMs?: number): BookHighlight {
-  const updatedAt = toTimestampMs(highlight.updatedAt) || highlight.createdAt || fallbackMs || Date.now();
+export function ensureHighlightIdentity(highlight: BookHighlight, fallbackMs?: number | string): BookHighlight {
+  const updatedAt = toTimestampMs(highlight.updatedAt) || highlight.createdAt || toTimestampMs(fallbackMs) || Date.now();
   const deletedMs = toTimestampMs(highlight.deletedAt);
   return {
     ...highlight,
@@ -53,8 +53,8 @@ export function ensureHighlightIdentity(highlight: BookHighlight, fallbackMs?: n
   };
 }
 
-export function ensureNoteIdentity(note: BookNote, fallbackMs?: number): BookNote {
-  const updatedAt = toTimestampMs(note.updatedAt) || note.createdAt || fallbackMs || Date.now();
+export function ensureNoteIdentity(note: BookNote, fallbackMs?: number | string): BookNote {
+  const updatedAt = toTimestampMs(note.updatedAt) || note.createdAt || toTimestampMs(fallbackMs) || Date.now();
   const deletedMs = toTimestampMs(note.deletedAt);
   return {
     ...note,
@@ -64,8 +64,8 @@ export function ensureNoteIdentity(note: BookNote, fallbackMs?: number): BookNot
   };
 }
 
-export function ensureBookTimestamp(book: Book, fallbackMs?: number): Book {
-  const updatedAt = toTimestampMs(book.updatedAt) || fallbackMs || book.addedAt || Date.now();
+export function ensureBookTimestamp(book: Book, fallbackMs?: number | string): Book {
+  const updatedAt = toTimestampMs(book.updatedAt) || toTimestampMs(fallbackMs) || book.addedAt || Date.now();
   const deletedMs = toTimestampMs(book.deletedAt);
   return {
     ...book,
@@ -82,8 +82,8 @@ export function ensureBookTimestamp(book: Book, fallbackMs?: number): Book {
   };
 }
 
-export function ensureShelfTimestamp(shelf: Shelf, fallbackMs?: number): Shelf {
-  const updatedAt = toTimestampMs(shelf.updatedAt) || fallbackMs || shelf.createdAt || Date.now();
+export function ensureShelfTimestamp(shelf: Shelf, fallbackMs?: number | string): Shelf {
+  const updatedAt = toTimestampMs(shelf.updatedAt) || toTimestampMs(fallbackMs) || shelf.createdAt || Date.now();
   const deletedMs = toTimestampMs(shelf.deletedAt);
   return {
     ...shelf,
@@ -93,8 +93,8 @@ export function ensureShelfTimestamp(shelf: Shelf, fallbackMs?: number): Shelf {
   };
 }
 
-export function ensureVocabTimestamp(word: VocabWord, fallbackMs?: number): VocabWord {
-  const updatedAt = toTimestampMs(word.updatedAt) || fallbackMs || word.createdAt || Date.now();
+export function ensureVocabTimestamp(word: VocabWord, fallbackMs?: number | string): VocabWord {
+  const updatedAt = toTimestampMs(word.updatedAt) || toTimestampMs(fallbackMs) || word.createdAt || Date.now();
   const deletedMs = toTimestampMs(word.deletedAt);
   return {
     ...word,
@@ -105,7 +105,7 @@ export function ensureVocabTimestamp(word: VocabWord, fallbackMs?: number): Voca
 }
 
 export function mergeEntityList<
-  T extends { id: string; updatedAt?: number; deletedAt?: number | null; addedAt?: number; createdAt?: number }
+  T extends { id: string; updatedAt?: number | string; deletedAt?: number | string | null; addedAt?: number; createdAt?: number }
 >(localList: T[], remoteList: T[]): T[] {
   const map = new Map<string, T>();
   for (const item of localList) {
