@@ -140,14 +140,16 @@ export const VocabPage: React.FC<VocabPageProps> = ({
     showToast(`Added "${item.word}" to Vocabulary Vault`);
   };
 
+  const activeWords = useMemo(() => vocabWords.filter((w) => !w.deletedAt), [vocabWords]);
+
   const handleExportMarkdown = () => {
-    if (vocabWords.length === 0) {
+    if (activeWords.length === 0) {
       showToast('No vocabulary words to export');
       return;
     }
     const md =
-      `# Vocabulary Bank (${vocabWords.length} Words)\n\n` +
-      vocabWords
+      `# Vocabulary Bank (${activeWords.length} Words)\n\n` +
+      activeWords
         .map(
           (v) =>
             `### ${v.word} ${v.phonetic ? `*(${v.phonetic})*` : ''}\n` +
@@ -190,7 +192,7 @@ export const VocabPage: React.FC<VocabPageProps> = ({
               Vocabulary &amp; Flashcards
             </h1>
             <p className="text-[11px] text-[var(--text3)] tabular-nums truncate">
-              {vocabWords.length} {vocabWords.length === 1 ? 'word' : 'words'} saved
+              {activeWords.length} {activeWords.length === 1 ? 'word' : 'words'} saved
             </p>
           </div>
         </div>

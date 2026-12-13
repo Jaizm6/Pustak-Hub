@@ -516,11 +516,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   // Storage metrics
   const storageMetrics = useMemo(() => {
-    const totalQuotes = books.reduce((acc, b) => acc + (b.quotes?.length || 0), 0);
-    const totalNotes = books.reduce((acc, b) => acc + (b.notes ? 1 : 0), 0);
-    const approxBytes = new Blob([JSON.stringify(books)]).size;
+    const liveBooks = books.filter((b) => !b.deletedAt);
+    const totalQuotes = liveBooks.reduce(
+      (acc, b) => acc + (b.quotes?.filter((q) => !q.deletedAt).length || 0),
+      0
+    );
+    const totalNotes = liveBooks.reduce((acc, b) => acc + (b.notes ? 1 : 0), 0);
+    const approxBytes = new Blob([JSON.stringify(liveBooks)]).size;
     const kb = (approxBytes / 1024).toFixed(1);
-    return { count: books.length, totalQuotes, totalNotes, kb };
+    return { count: liveBooks.length, totalQuotes, totalNotes, kb };
   }, [books]);
 
   const activePalette = useMemo(
@@ -662,8 +666,17 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   };
 
   const handleExportJSON = () => {
+    const exportable = books
+      .filter((b) => !b.deletedAt)
+      .map((b) => ({
+        ...b,
+        quotes: b.quotes?.filter((q) => !q.deletedAt),
+        highlights: b.highlights?.filter((h) => !h.deletedAt),
+        noteItems: b.noteItems?.filter((n) => !n.deletedAt),
+        vocabWords: b.vocabWords?.filter((v) => !v.deletedAt),
+      }));
     const dataStr =
-      'data:text/json;charset=utf-8,' + encodeURIComponent(JSON.stringify(books, null, 2));
+      'data:text/json;charset=utf-8,' + encodeURIComponent(JSON.stringify(exportable, null, 2));
     const downloadAnchor = document.createElement('a');
     downloadAnchor.setAttribute('href', dataStr);
     downloadAnchor.setAttribute(

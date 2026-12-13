@@ -435,8 +435,13 @@ export const ReaderModal: React.FC<ReaderModalProps> = ({
     setIsAddingNote(false);
   };
 
+  const activeHighlights = highlights.filter((h) => !h.deletedAt);
+
   const handleDeleteHighlight = (id: string) => {
-    const updated = highlights.filter((h) => h.id !== id);
+    const nowMs = Date.now();
+    const updated = highlights.map((h) =>
+      h.id === id ? { ...h, deletedAt: nowMs, updatedAt: nowMs } : h
+    );
     setHighlights(updated);
     if (onUpdateBook) {
       onUpdateBook({ ...book, highlights: updated });
@@ -446,12 +451,12 @@ export const ReaderModal: React.FC<ReaderModalProps> = ({
 
   // Export highlights to Markdown
   const handleExportHighlights = () => {
-    if (highlights.length === 0) {
+    if (activeHighlights.length === 0) {
       showToast('No highlights in this book to export');
       return;
     }
-    const md = `# Highlights: ${book.title}\n**Author:** ${book.author}\n**Total Highlights:** ${highlights.length}\n\n---\n\n` +
-      highlights.map((h, i) =>
+    const md = `# Highlights: ${book.title}\n**Author:** ${book.author}\n**Total Highlights:** ${activeHighlights.length}\n\n---\n\n` +
+      activeHighlights.map((h, i) =>
         `### ${i + 1}. [${h.color.toUpperCase()}] p. ${h.page || '?'}\n> "${h.text}"\n` +
         (h.note ? `\n*Note:* ${h.note}\n` : '') +
         `\n*Date:* ${new Date(h.createdAt).toLocaleDateString()}\n`
@@ -744,9 +749,9 @@ export const ReaderModal: React.FC<ReaderModalProps> = ({
               }`}
             >
               <Highlighter className="w-4 h-4" />
-              {highlights.length > 0 && (
+              {activeHighlights.length > 0 && (
                 <span className="absolute -top-1 -right-1 w-3.5 h-3.5 bg-[var(--amber)] text-black rounded-full font-mono text-[9px] font-bold flex items-center justify-center">
-                  {highlights.length}
+                  {activeHighlights.length}
                 </span>
               )}
             </button>
@@ -1247,7 +1252,7 @@ export const ReaderModal: React.FC<ReaderModalProps> = ({
               <div className="p-3.5 border-b border-current/15 flex items-center justify-between">
                 <div>
                   <span className="text-xs font-bold uppercase tracking-wider">
-                    Highlights ({highlights.length})
+                    Highlights ({activeHighlights.length})
                   </span>
                   <p className="text-[10px] opacity-70">Saved annotations</p>
                 </div>
@@ -1269,14 +1274,14 @@ export const ReaderModal: React.FC<ReaderModalProps> = ({
               </div>
 
               <div className="flex-1 overflow-y-auto p-3 space-y-2.5 text-xs">
-                {highlights.length === 0 ? (
+                {activeHighlights.length === 0 ? (
                   <div className="text-center py-8 opacity-60 space-y-1">
                     <Highlighter className="w-6 h-6 mx-auto opacity-50" />
                     <p>No highlights yet</p>
                     <p className="text-[10px]">Select text to highlight in 5 colors</p>
                   </div>
                 ) : (
-                  highlights.map((h) => {
+                  activeHighlights.map((h) => {
                     const colorDef = HIGHLIGHT_COLORS.find((c) => c.id === h.color) || HIGHLIGHT_COLORS[0];
                     return (
                       <div

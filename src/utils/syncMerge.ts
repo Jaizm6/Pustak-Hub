@@ -19,59 +19,90 @@ export function toTimestampMs(value?: number | string | null): number {
 export function getEntityTimestampMs(item: {
   updatedAt?: number | string;
   deletedAt?: number | string | null;
+  purgedAt?: number | string | null;
   addedAt?: number;
   createdAt?: number;
 }): number {
   const updatedMs = toTimestampMs(item.updatedAt);
   const deletedMs = toTimestampMs(item.deletedAt);
-  const maxMs = Math.max(updatedMs, deletedMs);
+  const purgedMs = toTimestampMs(item.purgedAt);
+  const maxMs = Math.max(updatedMs, deletedMs, purgedMs);
   if (maxMs > 0) return maxMs;
   if (typeof item.addedAt === 'number' && item.addedAt > 0) return item.addedAt;
   if (typeof item.createdAt === 'number' && item.createdAt > 0) return item.createdAt;
   return 0;
 }
 
+function mergeStickyPurged<
+  T extends {
+    updatedAt?: number | string;
+    deletedAt?: number | string | null;
+    purgedAt?: number | string | null;
+    addedAt?: number;
+    createdAt?: number;
+  }
+>(localItem: T, remoteItem: T): T | null {
+  const localPurged = toTimestampMs(localItem.purgedAt);
+  const remotePurged = toTimestampMs(remoteItem.purgedAt);
+  if (localPurged > 0 || remotePurged > 0) {
+    const purgedAt = Math.max(localPurged, remotePurged);
+    const purgedWinner = remotePurged >= localPurged ? remoteItem : localItem;
+    const deletedAt = toTimestampMs(purgedWinner.deletedAt) || purgedAt;
+    const updatedAt = Math.max(getEntityTimestampMs(localItem), getEntityTimestampMs(remoteItem), purgedAt);
+    return { ...purgedWinner, deletedAt, purgedAt, updatedAt };
+  }
+  return null;
+}
+
 export function ensureQuoteIdentity(quote: Quote, fallbackMs?: number | string): Quote {
   const updatedAt = toTimestampMs(quote.updatedAt) || quote.createdAt || toTimestampMs(fallbackMs) || Date.now();
-  const deletedMs = toTimestampMs(quote.deletedAt);
+  const purgedMs = toTimestampMs(quote.purgedAt);
+  const deletedMs = toTimestampMs(quote.deletedAt) || purgedMs;
   return {
     ...quote,
     id: quote.id && typeof quote.id === 'string' ? quote.id : generateUuidV4(),
     updatedAt,
     deletedAt: deletedMs > 0 ? deletedMs : null,
+    purgedAt: purgedMs > 0 ? purgedMs : null,
   };
 }
 
 export function ensureHighlightIdentity(highlight: BookHighlight, fallbackMs?: number | string): BookHighlight {
   const updatedAt = toTimestampMs(highlight.updatedAt) || highlight.createdAt || toTimestampMs(fallbackMs) || Date.now();
-  const deletedMs = toTimestampMs(highlight.deletedAt);
+  const purgedMs = toTimestampMs(highlight.purgedAt);
+  const deletedMs = toTimestampMs(highlight.deletedAt) || purgedMs;
   return {
     ...highlight,
     id: highlight.id && typeof highlight.id === 'string' ? highlight.id : generateUuidV4(),
     updatedAt,
     deletedAt: deletedMs > 0 ? deletedMs : null,
+    purgedAt: purgedMs > 0 ? purgedMs : null,
   };
 }
 
 export function ensureNoteIdentity(note: BookNote, fallbackMs?: number | string): BookNote {
   const updatedAt = toTimestampMs(note.updatedAt) || note.createdAt || toTimestampMs(fallbackMs) || Date.now();
-  const deletedMs = toTimestampMs(note.deletedAt);
+  const purgedMs = toTimestampMs(note.purgedAt);
+  const deletedMs = toTimestampMs(note.deletedAt) || purgedMs;
   return {
     ...note,
     id: note.id && typeof note.id === 'string' ? note.id : generateUuidV4(),
     updatedAt,
     deletedAt: deletedMs > 0 ? deletedMs : null,
+    purgedAt: purgedMs > 0 ? purgedMs : null,
   };
 }
 
 export function ensureBookTimestamp(book: Book, fallbackMs?: number | string): Book {
   const updatedAt = toTimestampMs(book.updatedAt) || toTimestampMs(fallbackMs) || book.addedAt || Date.now();
-  const deletedMs = toTimestampMs(book.deletedAt);
+  const purgedMs = toTimestampMs(book.purgedAt);
+  const deletedMs = toTimestampMs(book.deletedAt) || purgedMs;
   return {
     ...book,
     id: book.id && typeof book.id === 'string' ? book.id : generateUuidV4(),
     updatedAt,
     deletedAt: deletedMs > 0 ? deletedMs : null,
+    purgedAt: purgedMs > 0 ? purgedMs : null,
     quotes: Array.isArray(book.quotes) ? book.quotes.map((q) => ensureQuoteIdentity(q, updatedAt)) : book.quotes,
     highlights: Array.isArray(book.highlights)
       ? book.highlights.map((h) => ensureHighlightIdentity(h, updatedAt))
@@ -84,28 +115,39 @@ export function ensureBookTimestamp(book: Book, fallbackMs?: number | string): B
 
 export function ensureShelfTimestamp(shelf: Shelf, fallbackMs?: number | string): Shelf {
   const updatedAt = toTimestampMs(shelf.updatedAt) || toTimestampMs(fallbackMs) || shelf.createdAt || Date.now();
-  const deletedMs = toTimestampMs(shelf.deletedAt);
+  const purgedMs = toTimestampMs(shelf.purgedAt);
+  const deletedMs = toTimestampMs(shelf.deletedAt) || purgedMs;
   return {
     ...shelf,
     id: shelf.id && typeof shelf.id === 'string' ? shelf.id : generateUuidV4(),
     updatedAt,
     deletedAt: deletedMs > 0 ? deletedMs : null,
+    purgedAt: purgedMs > 0 ? purgedMs : null,
   };
 }
 
 export function ensureVocabTimestamp(word: VocabWord, fallbackMs?: number | string): VocabWord {
   const updatedAt = toTimestampMs(word.updatedAt) || toTimestampMs(fallbackMs) || word.createdAt || Date.now();
-  const deletedMs = toTimestampMs(word.deletedAt);
+  const purgedMs = toTimestampMs(word.purgedAt);
+  const deletedMs = toTimestampMs(word.deletedAt) || purgedMs;
   return {
     ...word,
     id: word.id && typeof word.id === 'string' ? word.id : generateUuidV4(),
     updatedAt,
     deletedAt: deletedMs > 0 ? deletedMs : null,
+    purgedAt: purgedMs > 0 ? purgedMs : null,
   };
 }
 
 export function mergeEntityList<
-  T extends { id: string; updatedAt?: number | string; deletedAt?: number | string | null; addedAt?: number; createdAt?: number }
+  T extends {
+    id: string;
+    updatedAt?: number | string;
+    deletedAt?: number | string | null;
+    purgedAt?: number | string | null;
+    addedAt?: number;
+    createdAt?: number;
+  }
 >(localList: T[], remoteList: T[]): T[] {
   const map = new Map<string, T>();
   for (const item of localList) {
@@ -115,6 +157,11 @@ export function mergeEntityList<
     const existing = map.get(remoteItem.id);
     if (!existing) {
       map.set(remoteItem.id, remoteItem);
+      continue;
+    }
+    const stickyPurged = mergeStickyPurged(existing, remoteItem);
+    if (stickyPurged) {
+      map.set(remoteItem.id, stickyPurged);
       continue;
     }
     const localTime = getEntityTimestampMs(existing);
@@ -147,6 +194,12 @@ export function mergeBooksSilent(
     const localBook = map.get(remoteBook.id);
     if (!localBook) {
       map.set(remoteBook.id, remoteBook);
+      continue;
+    }
+
+    const stickyPurged = mergeStickyPurged(localBook, remoteBook);
+    if (stickyPurged) {
+      map.set(remoteBook.id, stickyPurged);
       continue;
     }
 

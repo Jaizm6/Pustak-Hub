@@ -87,7 +87,9 @@ export const QuotesHubPage: React.FC<QuotesHubPageProps> = ({
     const seenIds = new Set<string>();
 
     books.forEach((b) => {
+      if (b.deletedAt) return;
       (b.highlights || []).forEach((h) => {
+        if (h.deletedAt) return;
         seenIds.add(h.id);
         items.push({
           id: h.id,
@@ -105,6 +107,7 @@ export const QuotesHubPage: React.FC<QuotesHubPageProps> = ({
       });
 
       (b.quotes || []).forEach((q) => {
+        if (q.deletedAt) return;
         if (seenIds.has(q.id)) return;
         items.push({
           id: q.id,
@@ -235,10 +238,15 @@ export const QuotesHubPage: React.FC<QuotesHubPageProps> = ({
     setOpenMenuId(null);
     const book = books.find((b) => b.id === item.bookId);
     if (!book) return;
+    const nowMs = Date.now();
     onUpdateBook({
       ...book,
-      highlights: (book.highlights || []).filter((h) => h.id !== item.id),
-      quotes: (book.quotes || []).filter((q) => q.id !== item.id),
+      highlights: (book.highlights || []).map((h) =>
+        h.id === item.id ? { ...h, deletedAt: nowMs, updatedAt: nowMs } : h
+      ),
+      quotes: (book.quotes || []).map((q) =>
+        q.id === item.id ? { ...q, deletedAt: nowMs, updatedAt: nowMs } : q
+      ),
     });
     showToast('Removed citation');
   };

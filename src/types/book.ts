@@ -8,6 +8,7 @@ export interface Quote {
   createdAt: number;
   updatedAt?: number | string;
   deletedAt?: number | string | null;
+  purgedAt?: number | string | null;
 }
 
 export type HighlightColor = 'yellow' | 'green' | 'blue' | 'pink' | 'purple';
@@ -22,6 +23,7 @@ export interface BookHighlight {
   createdAt: number;
   updatedAt?: number | string;
   deletedAt?: number | string | null;
+  purgedAt?: number | string | null;
 }
 
 export interface BookNote {
@@ -30,6 +32,7 @@ export interface BookNote {
   createdAt: number;
   updatedAt?: number | string;
   deletedAt?: number | string | null;
+  purgedAt?: number | string | null;
 }
 
 export interface VocabWord {
@@ -43,6 +46,7 @@ export interface VocabWord {
   createdAt: number;
   updatedAt?: number | string;
   deletedAt?: number | string | null;
+  purgedAt?: number | string | null;
 }
 
 export interface ReadingLogEntry {
@@ -74,6 +78,7 @@ export interface Book {
   addedAt: number;
   updatedAt?: number | string;
   deletedAt?: number | string | null;
+  purgedAt?: number | string | null;
   conflictOf?: string;
   coverUrl?: string | null;
   coverSource?: 'manual' | 'online';
@@ -113,6 +118,7 @@ export interface Shelf {
   createdAt?: number;
   updatedAt?: number | string;
   deletedAt?: number | string | null;
+  purgedAt?: number | string | null;
 }
 
 export interface ReadingGoal {

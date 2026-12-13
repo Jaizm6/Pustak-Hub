@@ -266,15 +266,15 @@ export const BookDetailPage: React.FC<BookDetailPageProps> = ({
     totalPages > 0 ? Math.min(100, Math.round((pagesRead / totalPages) * 100)) : 0;
   const pagesRemaining = totalPages > 0 ? Math.max(0, totalPages - pagesRead) : null;
   const isDone = book.status === 'completed';
-  const assignedShelves = shelves.filter((s) => !s.rule && (book.shelves || []).includes(s.id));
-  const customShelves = shelves.filter((s) => !s.rule && !s.isSmart);
+  const assignedShelves = shelves.filter((s) => !s.deletedAt && !s.rule && (book.shelves || []).includes(s.id));
+  const customShelves = shelves.filter((s) => !s.deletedAt && !s.rule && !s.isSmart);
 
   // Deduplicated quotes & highlights (including long per-quote notes/reflections)
   const combinedEntries = useMemo(() => {
     const seen = new Set<string>();
     const quoteNoteMap = new Map<string, string>();
     (book.quotes || []).forEach((q) => {
-      if (q.note) quoteNoteMap.set(q.id, q.note);
+      if (!q.deletedAt && q.note) quoteNoteMap.set(q.id, q.note);
     });
 
     const list: Array<{
@@ -286,6 +286,7 @@ export const BookDetailPage: React.FC<BookDetailPageProps> = ({
       createdAt: number;
     }> = [];
     (book.highlights || []).forEach((h) => {
+      if (h.deletedAt) return;
       seen.add(h.id);
       list.push({
         id: h.id,
@@ -297,6 +298,7 @@ export const BookDetailPage: React.FC<BookDetailPageProps> = ({
       });
     });
     (book.quotes || []).forEach((q) => {
+      if (q.deletedAt) return;
       if (!seen.has(q.id)) {
         list.push({
           id: q.id,
@@ -716,10 +718,15 @@ export const BookDetailPage: React.FC<BookDetailPageProps> = ({
   };
 
   const handleDeleteQuote = (entryId: string) => {
+    const nowMs = Date.now();
     onUpdateBook({
       ...book,
-      highlights: (book.highlights || []).filter((h) => h.id !== entryId),
-      quotes: (book.quotes || []).filter((q) => q.id !== entryId),
+      highlights: (book.highlights || []).map((h) =>
+        h.id === entryId ? { ...h, deletedAt: nowMs, updatedAt: nowMs } : h
+      ),
+      quotes: (book.quotes || []).map((q) =>
+        q.id === entryId ? { ...q, deletedAt: nowMs, updatedAt: nowMs } : q
+      ),
     });
     showToast('Removed quote');
   };

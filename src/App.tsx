@@ -376,11 +376,11 @@ function PustakHubAppContent() {
   }, [activeBooks, isSeedingLibrary]);
 
   const trashedBooks = useMemo(
-    () => dedupeBooksById(books.filter((b) => Boolean(b.deletedAt))),
+    () => dedupeBooksById(books.filter((b) => Boolean(b.deletedAt) && !b.purgedAt)),
     [books]
   );
   const activeShelves = useMemo(() => shelves.filter((s) => !s.deletedAt), [shelves]);
-  const trashedShelves = useMemo(() => shelves.filter((s) => Boolean(s.deletedAt)), [shelves]);
+  const trashedShelves = useMemo(() => shelves.filter((s) => Boolean(s.deletedAt) && !s.purgedAt), [shelves]);
 
   const syncBooks = useMemo(() => books.map((b) => ensureBookTimestamp(b)), [books]);
   const syncShelves = useMemo(() => shelves.map((s) => ensureShelfTimestamp(s)), [shelves]);
@@ -578,17 +578,27 @@ function PustakHubAppContent() {
     showToast('Curated List restored from Bin');
   };
 
+  const purgeShelfRecord = (s: Shelf, nowMs: number): Shelf => ({
+    ...s,
+    description: undefined,
+    deletedAt: s.deletedAt ?? nowMs,
+    purgedAt: nowMs,
+    updatedAt: nowMs,
+  });
+
   const handleDeleteShelfForever = (shelfId: string) => {
+    const nowMs = Date.now();
     setShelves((prev) => {
-      const next = prev.filter((s) => s.id !== shelfId);
+      const next = prev.map((s) => (s.id === shelfId ? purgeShelfRecord(s, nowMs) : s));
       saveShelves(next);
       return next;
     });
     setBooks((prev) =>
-      prev.map((b) => ({
-        ...b,
-        shelves: b.shelves ? b.shelves.filter((s) => s !== shelfId) : [],
-      }))
+      prev.map((b) =>
+        b.shelves?.includes(shelfId)
+          ? { ...b, shelves: b.shelves.filter((s) => s !== shelfId), updatedAt: nowMs }
+          : b
+      )
     );
     showToast('Curated List permanently deleted');
   };
@@ -979,8 +989,12 @@ function PustakHubAppContent() {
   const totalQuotesCount = useMemo(() => {
     return activeBooks.reduce((sum, b) => {
       const seen = new Set<string>();
-      (b.highlights || []).forEach((h) => seen.add(h.id));
-      (b.quotes || []).forEach((q) => seen.add(q.id));
+      (b.highlights || []).forEach((h) => {
+        if (!h.deletedAt) seen.add(h.id);
+      });
+      (b.quotes || []).forEach((q) => {
+        if (!q.deletedAt) seen.add(q.id);
+      });
       return sum + seen.size;
     }, 0);
   }, [activeBooks]);
@@ -1173,16 +1187,62 @@ function PustakHubAppContent() {
     showToast('Book restored to library');
   };
 
+  const purgeBookRecord = (b: Book, nowMs: number): Book => ({
+    ...b,
+    notes: '',
+    synopsis: undefined,
+    coverUrl: null,
+    fileContent: null,
+    fileUrl: null,
+    hasFile: false,
+    fileName: null,
+    fileId: null,
+    highlights: (b.highlights || []).map((h) => ({
+      ...h,
+      text: '',
+      note: undefined,
+      deletedAt: h.deletedAt ?? nowMs,
+      purgedAt: nowMs,
+      updatedAt: nowMs,
+    })),
+    quotes: (b.quotes || []).map((q) => ({
+      ...q,
+      text: '',
+      note: undefined,
+      deletedAt: q.deletedAt ?? nowMs,
+      purgedAt: nowMs,
+      updatedAt: nowMs,
+    })),
+    noteItems: (b.noteItems || []).map((n) => ({
+      ...n,
+      text: '',
+      deletedAt: n.deletedAt ?? nowMs,
+      purgedAt: nowMs,
+      updatedAt: nowMs,
+    })),
+    deletedAt: b.deletedAt ?? nowMs,
+    purgedAt: nowMs,
+    updatedAt: nowMs,
+  });
+
   const handleDeleteBookForever = (id: string) => {
+    const nowMs = Date.now();
     deleteBookFile(id);
-    setBooks((prev) => prev.filter((b) => b.id !== id));
+    setBooks((prev) => prev.map((b) => (b.id === id ? purgeBookRecord(b, nowMs) : b)));
     showToast('Book permanently deleted');
   };
 
   const handleEmptyBin = () => {
+    const nowMs = Date.now();
     trashedBooks.forEach((b) => deleteBookFile(b.id));
-    setBooks((prev) => prev.filter((b) => !b.deletedAt));
-    setShelves((prev) => prev.filter((s) => !s.deletedAt));
+    setBooks((prev) =>
+      prev.map((b) => (b.deletedAt && !b.purgedAt ? purgeBookRecord(b, nowMs) : b))
+    );
+    setShelves((prev) => {
+      const next = prev.map((s) => (s.deletedAt && !s.purgedAt ? purgeShelfRecord(s, nowMs) : s));
+      saveShelves(next);
+      return next;
+    });
     showToast('Bin emptied');
   };
 
@@ -1717,8 +1777,31 @@ function PustakHubAppContent() {
               onBack={() => setIsVocabOpen(false)}
               vocabWords={combinedVocabWords}
               onUpdateVocab={(words) => {
-                const nowIso = new Date().toISOString();
-                setCustomVocabWords(words.map((w) => ensureVocabTimestamp(w, nowIso)));
+                const nowMs = Date.now();
+                const stamped = words.map((w) => ensureVocabTimestamp(w, nowMs));
+                const incomingMap = new Map(stamped.map((w) => [w.id, w]));
+                setCustomVocabWords((prev) => {
+                  const merged = new Map(prev.map((w) => [w.id, w]));
+                  for (const w of stamped) {
+                    merged.set(w.id, w);
+                  }
+                  return Array.from(merged.values());
+                });
+                setBooks((prevBooks) =>
+                  prevBooks.map((b) => {
+                    if (!b.vocabWords?.length) return b;
+                    let changed = false;
+                    const nextVocab = b.vocabWords.map((v) => {
+                      const updated = incomingMap.get(v.id);
+                      if (updated && updated.deletedAt && !v.deletedAt) {
+                        changed = true;
+                        return { ...v, deletedAt: updated.deletedAt, updatedAt: nowMs };
+                      }
+                      return v;
+                    });
+                    return changed ? { ...b, vocabWords: nextVocab, updatedAt: nowMs } : b;
+                  })
+                );
               }}
               showToast={showToast}
             />
