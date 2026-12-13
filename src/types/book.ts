@@ -52,7 +52,8 @@ export interface Book {
   startDate?: string;
   finishDate?: string;
   notes: string;
-  rating: number; // 0 to 5
+  rating: number; // 0 to 5 (supports 0.5 half-star increments)
+  isFavorite?: boolean;
   globalRating?: number;
   ratingsCount?: number;
   ratingSource?: string;
@@ -62,6 +63,7 @@ export interface Book {
   deletedAt?: string | null;
   conflictOf?: string;
   coverUrl?: string | null;
+  coverSource?: 'manual' | 'online';
   fileName?: string | null;
   fileId?: string | null;
   synopsis?: string;

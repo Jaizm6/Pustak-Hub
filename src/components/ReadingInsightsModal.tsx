@@ -1,5 +1,5 @@
 import React, { useState, useMemo } from 'react';
-import { X, Flame, Clock, BookOpen, Layers, BarChart3, TrendingUp, Award, Calendar, ChevronRight } from 'lucide-react';
+import { ArrowLeft, X, Flame, Clock, BookOpen, Layers, BarChart3, TrendingUp, Award, Calendar, ChevronRight } from 'lucide-react';
 import { Book } from '../types/book';
 
 interface ReadingInsightsModalProps {
@@ -65,11 +65,17 @@ export const ReadingInsightsModal: React.FC<ReadingInsightsModalProps> = ({
     <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 bg-black/80 backdrop-blur-xs select-none">
       <div className="bg-[var(--surface)] border border-[var(--border)] rounded-2xl w-full max-w-3xl max-h-[90vh] flex flex-col shadow-2xl overflow-hidden animate-in fade-in duration-200">
         {/* Header */}
-        <div className="px-6 py-4 border-b border-[var(--border)] flex items-center justify-between">
+        <div className="px-4 sm:px-6 py-3.5 border-b border-[var(--border)] flex items-center justify-between">
           <div className="flex items-center gap-2.5">
-            <div className="p-2 rounded-xl bg-[var(--amber)]/10 text-[var(--amber)]">
-              <BarChart3 className="w-5 h-5" />
-            </div>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Go Back"
+              title="Go Back"
+              className="m3-press w-9 h-9 rounded-full bg-[var(--surface2)] hover:bg-[var(--surface3)] text-[var(--amber)] flex items-center justify-center cursor-pointer shrink-0 transition-colors"
+            >
+              <ArrowLeft className="w-4 h-4 stroke-[2.25]" />
+            </button>
             <div>
               <h3 className="font-serif-title font-bold text-base text-[var(--text)]">
                 Reading Insights & Series Tracking
@@ -113,7 +119,7 @@ export const ReadingInsightsModal: React.FC<ReadingInsightsModalProps> = ({
         </div>
 
         {/* Modal Content */}
-        <div className="flex-1 overflow-y-auto p-6 space-y-6">
+        <div className="flex-1 overflow-y-auto p-6 pb-8 space-y-6">
           {activeTab === 'analytics' ? (
             <>
               {/* Highlight Streak & Total Time Banners */}
@@ -217,7 +223,7 @@ export const ReadingInsightsModal: React.FC<ReadingInsightsModalProps> = ({
             </>
           ) : (
             /* Series View (Calibre-Web inspired) */
-            <div className="space-y-6">
+            <div className="space-y-4">
               {Object.keys(seriesGroups).length === 0 ? (
                 <div className="py-12 text-center text-[var(--text3)] space-y-2">
                   <Layers className="w-8 h-8 mx-auto opacity-40" />
@@ -228,21 +234,21 @@ export const ReadingInsightsModal: React.FC<ReadingInsightsModalProps> = ({
                 Object.entries(seriesGroups).map(([seriesName, seriesBooks]) => (
                   <div
                     key={seriesName}
-                    className="p-5 rounded-2xl bg-[var(--surface2)] border border-[var(--border)] space-y-3"
+                    className="p-4 rounded-2xl bg-[var(--surface2)] border border-[var(--border)] space-y-3"
                   >
-                    <div className="flex items-center justify-between">
-                      <div className="flex items-center gap-2">
-                        <Layers className="w-4 h-4 text-[var(--amber)]" />
-                        <h4 className="font-serif-title font-bold text-sm text-[var(--text)]">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <Layers className="w-4 h-4 text-[var(--amber)] shrink-0" />
+                        <h4 className="font-serif-title font-bold text-sm text-[var(--text)] truncate">
                           {seriesName}
                         </h4>
-                        <span className="text-[10px] px-2 py-0.5 rounded-full bg-[var(--surface3)] text-[var(--text2)] font-mono">
-                          {seriesBooks.length} volumes
-                        </span>
                       </div>
+                      <span className="text-[11px] text-[var(--text3)] font-mono shrink-0">
+                        {seriesBooks.length} volumes
+                      </span>
                     </div>
 
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-0.5">
                       {seriesBooks.map((b) => (
                         <div
                           key={b.id}
@@ -250,7 +256,7 @@ export const ReadingInsightsModal: React.FC<ReadingInsightsModalProps> = ({
                             onSelectBook(b);
                             onClose();
                           }}
-                          className="p-3 rounded-xl bg-[var(--surface)] border border-[var(--border)] hover:border-[var(--amber)] transition-all flex items-center justify-between gap-2 cursor-pointer group"
+                          className="p-3 rounded-xl bg-[var(--surface)] hover:bg-[var(--surface3)] transition-colors flex items-center justify-between gap-2 cursor-pointer group"
                         >
                           <div className="flex items-center gap-2.5 min-w-0">
                             <span className="w-6 h-6 rounded-lg bg-[var(--surface2)] text-[var(--amber)] font-mono font-bold text-xs flex items-center justify-center flex-shrink-0">

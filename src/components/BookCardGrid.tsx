@@ -1,5 +1,5 @@
-import React, { memo } from 'react';
-import { BookOpen } from 'lucide-react';
+import React, { memo, useState, useEffect } from 'react';
+import { Check, Heart } from 'lucide-react';
 import { Book, BookStatus } from '../types/book';
 
 interface BookCardGridProps {
@@ -10,20 +10,37 @@ interface BookCardGridProps {
 }
 
 export function statusBadge(status: BookStatus) {
-  const common =
-    'inline-flex items-center justify-center px-2 py-0.5 h-4 rounded-full text-[7px] sm:text-[8px] font-black uppercase tracking-wider text-center shadow-2xs border select-none transition-all leading-none';
-
   switch (status) {
     case 'reading':
-      return <span className={`${common} bg-emerald-600 text-white border-emerald-400/50`}>READ</span>;
+      return (
+        <span className="text-[10px] font-semibold text-emerald-400 whitespace-nowrap select-none">
+          Reading
+        </span>
+      );
     case 'completed':
-      return <span className={`${common} bg-amber-500 text-slate-950 border-amber-300/60 font-black`}>DONE</span>;
+      return (
+        <span className="text-[10px] font-semibold text-[var(--amber)] whitespace-nowrap select-none">
+          Finished
+        </span>
+      );
     case 'planned':
-      return <span className={`${common} bg-sky-600 text-white border-sky-400/50`}>PLAN</span>;
+      return (
+        <span className="text-[10px] font-medium text-[var(--text3)] whitespace-nowrap select-none">
+          To Read
+        </span>
+      );
     case 'paused':
-      return <span className={`${common} bg-indigo-600 text-white border-indigo-400/50`}>HOLD</span>;
+      return (
+        <span className="text-[10px] font-medium text-indigo-400 whitespace-nowrap select-none">
+          On Hold
+        </span>
+      );
     case 'abandoned':
-      return <span className={`${common} bg-rose-600 text-white border-rose-400/50`}>DROP</span>;
+      return (
+        <span className="text-[10px] font-medium text-rose-400 whitespace-nowrap select-none">
+          Dropped
+        </span>
+      );
   }
 }
 
@@ -31,144 +48,165 @@ export function formatBadge(format?: string) {
   if (!format || format === 'paperback' || format === 'epub') return null;
   const label = format === 'cbz' ? 'COMIC' : format.toUpperCase();
   return (
-    <span className="inline-flex items-center justify-center px-1.5 py-0.5 h-3.5 rounded-full text-[7px] font-mono font-bold tracking-wider bg-black/75 text-white/95 backdrop-blur-xs border border-white/20 select-none shadow-2xs">
+    <span className="inline-flex items-center justify-center px-1.5 py-0.5 rounded-md text-[8px] font-mono font-semibold tracking-wider bg-black/75 text-white/95 select-none">
       {label}
     </span>
   );
 }
 
-export const coverGradientClasses = ['cover-c0', 'cover-c1', 'cover-c2', 'cover-c3', 'cover-c4', 'cover-c5'];
+export const coverGradientClasses = [
+  'cover-c0',
+  'cover-c1',
+  'cover-c2',
+  'cover-c3',
+  'cover-c4',
+  'cover-c5',
+];
 
-export const BookCardGrid: React.FC<BookCardGridProps> = memo(({ book, index, onSelect, onClick }) => {
-  const percent = book.totalPages > 0 ? Math.min(100, Math.round((book.pagesRead / book.totalPages) * 100)) : 0;
-  const isDone = book.status === 'completed';
-  const colorClass = coverGradientClasses[index % coverGradientClasses.length];
+/**
+ * Minimal 5:7 Editorial Poster Card (EhsaanPlay & Material 3 inspired):
+ * Zero-SVG typographic edition fallback for coverless books, single-layer
+ * hover elevation, clean hairline spine, and crisp quiet typography below.
+ */
+export const BookCardGrid: React.FC<BookCardGridProps> = memo(
+  ({ book, index, onSelect, onClick }) => {
+    const [imgFailed, setImgFailed] = useState(false);
 
-  const handleActivate = () => {
-    if (onSelect) onSelect(book);
-    else if (onClick) onClick();
-  };
+    useEffect(() => {
+      setImgFailed(false);
+    }, [book.coverUrl]);
 
-  return (
-    <div
-      onClick={handleActivate}
-      className="m3-card-grid-perf m3-press group bg-[var(--surface)] hover:bg-[var(--surface2)] border border-[var(--border)] hover:border-[var(--amber)]/55 rounded-[20px] hover:rounded-[24px] overflow-hidden cursor-pointer flex flex-col h-[208px] sm:h-[224px] select-none shadow-xs hover:shadow-lg"
-    >
-      {/* M3 Tonal Cover Container */}
-      <div className="relative h-26 sm:h-28 w-full overflow-hidden flex items-center justify-center bg-[var(--surface2)] flex-shrink-0 rounded-b-[14px]">
-        {book.coverUrl ? (
-          <img
-            src={book.coverUrl}
-            alt={book.title}
-            loading="lazy"
-            decoding="async"
-            className="w-full h-full object-cover transition-transform duration-300 ease-[cubic-bezier(0.38,1.21,0.22,1)] group-hover:scale-[1.04]"
-          />
-        ) : (
-          <div className={`w-full h-full ${colorClass} p-2 flex flex-col items-center justify-center text-center text-white/90`}>
-            <BookOpen className="w-4 h-4 mb-0.5 opacity-60" />
-            <h3 className="font-serif-title font-bold text-[11px] leading-tight line-clamp-2 px-1">
-              {book.title}
-            </h3>
-            <p className="text-[9px] font-normal opacity-75 mt-0.5 truncate max-w-full">
-              {book.author || 'Unknown Author'}
-            </p>
-          </div>
-        )}
+    const percent =
+      book.totalPages > 0
+        ? Math.min(100, Math.round(((book.pagesRead || 0) / book.totalPages) * 100))
+        : 0;
+    const isDone = book.status === 'completed';
+    const isReading = book.status === 'reading';
+    const colorClass = coverGradientClasses[index % coverGradientClasses.length];
+    const displayRating =
+      book.rating > 0 ? book.rating : book.globalRating ? book.globalRating : null;
 
-        {/* Format Badge (EPUB & Paperback hidden) */}
-        {book.format && (
-          <div className="absolute top-1.5 left-1.5">
-            {formatBadge(book.format)}
-          </div>
-        )}
+    const handleActivate = () => {
+      if (onSelect) onSelect(book);
+      else if (onClick) onClick();
+    };
 
-        {/* Status Pill Badge */}
-        <div className="absolute top-1.5 right-1.5">
-          {statusBadge(book.status)}
-        </div>
-
-        {/* Curated Lists Pill Badge */}
-        {book.shelves && book.shelves.length > 0 && (
-          <div
-            className="absolute bottom-1.5 right-1.5 px-1.5 py-0.5 rounded-full bg-black/80 backdrop-blur-xs text-[7px] font-mono font-bold text-[var(--amber)] border border-[var(--amber)]/35 flex items-center gap-0.5 select-none shadow-2xs"
-            title={`${book.shelves.length} Curated Lists`}
-          >
-            <span>✨</span>
-            <span>{book.shelves.length}</span>
-          </div>
-        )}
-      </div>
-
-      {/* Info Container */}
-      <div className="p-2.5 flex-1 flex flex-col justify-between space-y-1 min-w-0">
-        <div className="min-w-0">
-          <h3
-            className="font-serif-title font-bold text-[11px] sm:text-xs text-[var(--text)] line-clamp-1 group-hover:text-[var(--amber)] transition-colors leading-tight"
-            title={book.title}
-          >
-            {book.title}
-          </h3>
-          <p className="text-[10px] text-[var(--text3)] font-normal truncate mt-0.5">
-            {book.author || 'Unknown Author'}
-          </p>
-
-          {/* Calibre-Web Series Tag or Rating */}
-          {book.series ? (
-            <div className="flex items-center gap-1 text-[8px] font-mono font-normal text-[var(--amber)] truncate mt-0.5">
-              <span className="truncate">📚 {book.series}</span>
-              {book.seriesIndex !== undefined && <span className="flex-shrink-0">#{book.seriesIndex}</span>}
-            </div>
+    return (
+      <article
+        onClick={handleActivate}
+        role="button"
+        tabIndex={0}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            handleActivate();
+          }
+        }}
+        className="m3-card-grid-perf group cursor-pointer flex flex-col select-none outline-none focus-visible:ring-2 focus-visible:ring-[var(--amber)] rounded-[12px]"
+      >
+        {/* Compact Full-Bleed 5:7 Poster Cover */}
+        <div className="ehsaan-poster relative w-full aspect-[5/7] rounded-[10px] sm:rounded-[11px] overflow-hidden bg-[var(--surface2)]">
+          {book.coverUrl && !imgFailed ? (
+            <img
+              src={book.coverUrl}
+              alt={book.title}
+              loading="lazy"
+              decoding="async"
+              referrerPolicy="no-referrer"
+              onError={() => setImgFailed(true)}
+              onLoad={(e) => {
+                const img = e.currentTarget;
+                if (img.naturalWidth < 40 || img.naturalHeight < 50) {
+                  setImgFailed(true);
+                }
+              }}
+              className="w-full h-full object-cover object-center"
+            />
           ) : (
-            <div className="flex items-center gap-1 mt-0.5 text-[9px] text-[var(--text3)] font-normal">
-              {book.globalRating ? (
-                <div className="flex items-center gap-1 truncate">
-                  <span
-                    className="stars-bar text-[10px] font-bold leading-none"
-                    style={{ '--p': `${(book.globalRating / 5) * 100}%` } as any}
-                  >
-                    ★★★★★
-                  </span>
-                  <span className="font-normal text-[var(--text2)] text-[9px]">{book.globalRating.toFixed(1)}</span>
-                </div>
-              ) : book.rating > 0 ? (
-                <div className="flex items-center gap-0.5 text-[var(--amber)] font-normal text-[9px]">
-                  <span>{'★'.repeat(book.rating)}</span>
-                </div>
-              ) : (
-                <span className="text-[8px] text-[var(--text3)] font-normal italic">Not rated</span>
+            <div
+              className={`w-full h-full ${colorClass} p-2 flex flex-col justify-between text-left text-white/95 relative`}
+            >
+              <div className="absolute inset-1.5 rounded-[6px] border border-white/12 pointer-events-none" />
+              <div className="flex items-center justify-between text-[7.5px] font-mono text-white/55 tracking-wider uppercase relative z-10 px-0.5 pt-0.5">
+                <span className="truncate max-w-[62%]">{book.genre || 'Volume'}</span>
+                {book.publishedYear && <span className="tabular-nums">{book.publishedYear}</span>}
+              </div>
+              <div className="space-y-1 my-auto px-0.5 relative z-10">
+                <h3 className="font-serif-title font-bold text-[11px] sm:text-[11.5px] leading-[1.2] line-clamp-3 tracking-tight">
+                  {book.title}
+                </h3>
+                <div className="h-px w-5 bg-white/35" />
+              </div>
+              <p className="text-[8.5px] sm:text-[9px] text-white/75 truncate relative z-10 px-0.5 pb-0.5">
+                {book.author || 'Unknown Author'}
+              </p>
+            </div>
+          )}
+
+          {/* Subtle Bottom Scrim When Progress or Status Shows */}
+          {(isReading || isDone || percent > 0) && (
+            <div className="absolute inset-x-0 bottom-0 h-8 bg-gradient-to-t from-black/72 via-black/20 to-transparent pointer-events-none" />
+          )}
+
+          {/* Top-Left: Favorite Heart or Non-EPUB Format */}
+          {(book.isFavorite || (book.format && book.format !== 'paperback' && book.format !== 'epub')) && (
+            <div className="absolute top-1 left-1 sm:top-1.5 sm:left-1.5 flex items-center gap-1 z-10">
+              {book.isFavorite && (
+                <span
+                  className="w-4.5 h-4.5 sm:w-5 sm:h-5 rounded-full bg-black/70 flex items-center justify-center text-rose-400"
+                  title="Favorite"
+                >
+                  <Heart className="w-2.5 h-2.5 fill-rose-400" />
+                </span>
               )}
+              {book.format && formatBadge(book.format)}
+            </div>
+          )}
+
+          {/* Top-Right: Crisp Rating Micro-Chip */}
+          {displayRating !== null && (
+            <div className="absolute top-1 right-1 sm:top-1.5 sm:right-1.5 z-10 px-1.5 py-0.5 rounded-md bg-black/72 text-[9px] sm:text-[9.5px] font-mono font-semibold text-amber-300 tabular-nums leading-none">
+              ★{displayRating.toFixed(1)}
+            </div>
+          )}
+
+          {/* Bottom Overlay Meta: Clean Quiet Progress % or Completed Check */}
+          {isDone ? (
+            <div className="absolute bottom-1.5 right-1 sm:bottom-2 sm:right-1.5 z-10 w-4 h-4 rounded-full bg-[var(--amber)] text-[var(--amber-contrast)] flex items-center justify-center">
+              <Check className="w-2.5 h-2.5 stroke-[3]" />
+            </div>
+          ) : percent > 0 ? (
+            <div className="absolute bottom-1.5 right-1.5 z-10 text-[9px] font-mono font-semibold text-white/95 tabular-nums">
+              {percent}%
+            </div>
+          ) : null}
+
+          {/* Edge-to-Edge 2.5px Progress Strip */}
+          {percent > 0 && (
+            <div className="absolute bottom-0 inset-x-0 h-[2.5px] bg-black/45 z-10">
+              <div
+                className={`h-full ${isDone ? 'bg-[var(--amber)]' : 'bg-emerald-400'}`}
+                style={{ width: `${percent}%` }}
+              />
             </div>
           )}
         </div>
 
-        {/* M3 Expressive Thick Linear Progress Indicator with End Stop-Dot */}
-        <div className="space-y-1 pt-0.5">
-          <div className="relative w-full h-1.5 bg-[var(--surface3)] rounded-full overflow-hidden flex items-center">
-            <div
-              className={`h-full rounded-full transition-all duration-300 ease-[cubic-bezier(0.2,0,0,1)] ${
-                isDone ? 'bg-[var(--amber)]' : 'bg-[var(--sage)]'
-              }`}
-              style={{ width: `${percent}%` }}
-            />
-            {percent < 98 && (
-              <span
-                className={`absolute right-0.5 w-1 h-1 rounded-full ${
-                  isDone ? 'bg-[var(--amber)]/60' : 'bg-[var(--sage)]/60'
-                }`}
-              />
-            )}
-          </div>
-          <div className="flex items-center justify-between text-[8px] sm:text-[9px] text-[var(--text3)] font-normal">
-            <span>
-              {book.pagesRead}/{book.totalPages || '?'} p
-            </span>
-            <span className="font-mono font-medium text-[var(--text2)]">{percent}%</span>
-          </div>
+        {/* Clean Compact Typography Below Poster */}
+        <div className="pt-1.5 px-0.5 space-y-0.5 min-w-0">
+          <h3
+            className="font-semibold text-[11px] sm:text-[12px] text-[var(--text)] group-hover:text-[var(--amber)] transition-colors leading-tight line-clamp-2"
+            title={book.title}
+          >
+            {book.title}
+          </h3>
+          <p className="text-[9.5px] sm:text-[10.5px] text-[var(--text3)] truncate leading-tight">
+            {book.author || 'Unknown Author'}
+          </p>
         </div>
-      </div>
-    </div>
-  );
-});
+      </article>
+    );
+  }
+);
 
 BookCardGrid.displayName = 'BookCardGrid';

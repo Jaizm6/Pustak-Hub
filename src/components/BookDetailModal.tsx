@@ -428,8 +428,8 @@ export const BookDetailModal: React.FC<BookDetailModalProps> = ({
           {/* Left Column: Compact Cover & Actions */}
           <div className="p-4 sm:p-5 border-b md:border-b-0 md:border-r border-[var(--border)] space-y-4 bg-[var(--surface2)]/20">
             <div className="flex flex-row md:flex-col gap-3 sm:gap-4 items-start">
-              {/* Cover */}
-              <div className="w-28 sm:w-36 md:w-full aspect-[2/3] shrink-0 rounded-xl overflow-hidden bg-[var(--surface2)] border border-[var(--border)] flex items-center justify-center relative group shadow-md">
+              {/* Compact Cover */}
+              <div className="w-20 sm:w-24 md:w-32 aspect-[5/7] mx-auto md:mx-auto shrink-0 rounded-xl overflow-hidden bg-[var(--surface2)] border border-[var(--border)] flex items-center justify-center relative group shadow-md">
                 {book.coverUrl ? (
                   <img src={book.coverUrl} alt={book.title} className="w-full h-full object-cover" />
                 ) : (

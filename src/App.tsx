@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useRef, useCallback, lazy, Suspense } from 'react';
+import React, { useState, useEffect, useMemo, useRef, useCallback, useDeferredValue, startTransition, lazy, Suspense } from 'react';
 import {
   loadBooks,
   saveBooks,
@@ -11,22 +11,41 @@ import {
   loadShelves,
   saveShelves,
   uid,
+  dedupeBooksById,
+  isManualCover,
 } from './utils/storage';
+import { fetchVerifiedBookMetadata } from './utils/googleBooks';
 import { deleteBookFile } from './utils/fileStore';
 import { Book, ReadingGoal, ThemeMode, VocabWord, Shelf } from './types/book';
 import { normalizeGenre } from './utils/genres';
 import { Sidebar } from './components/Sidebar';
-import { Topbar } from './components/Topbar';
+import { Topbar, LibraryViewMode } from './components/Topbar';
 import { FilterPanel } from './components/FilterPanel';
 import { StatsBar } from './components/StatsBar';
 import { BookCardGrid } from './components/BookCardGrid';
 import { BookCardList } from './components/BookCardList';
+import { AuthorSeriesHubsView } from './components/AuthorSeriesHubsView';
+import { BookshelvesView } from './components/BookshelvesView';
+import { ContinueReadingHero } from './components/ContinueReadingHero';
+import { BookPreviewModal } from './components/BookPreviewModal';
 import { M3ShapeBadge } from './components/M3Shapes';
 import type { ScreenView } from './components/SettingsModal';
 import { AuthProvider } from './context/AuthContext';
 import { Toast } from './components/Toast';
-import { BookOpen, Edit2, Tag } from 'lucide-react';
+import {
+  BookOpen,
+  Edit2,
+  Tag,
+  LayoutGrid,
+  Library,
+  List,
+  Users,
+  Heart,
+  Globe,
+  Plus,
+} from 'lucide-react';
 import { PustakSyncPayload, SyncStatusBannerState } from './types/sync';
+import { bookMatchesQuery, loadStrictOfflineMode } from './utils/presetCollections';
 import { purgeExpiredTrash, ensureBookTimestamp, ensureShelfTimestamp, ensureVocabTimestamp } from './utils/syncMerge';
 import { UnifiedSyncBackupCoordinator } from './components/UnifiedSyncBackupCoordinator';
 import { useDrawerSwipe } from './hooks/useDrawerSwipe';
@@ -47,6 +66,7 @@ const ReadingGoalsModal = lazy(() => import('./components/ReadingGoalsModal').th
 const SettingsModal = lazy(() => import('./components/SettingsModal').then((m) => ({ default: m.SettingsModal })));
 const ReadingInsightsModal = lazy(() => import('./components/ReadingInsightsModal').then((m) => ({ default: m.ReadingInsightsModal })));
 const VocabPage = lazy(() => import('./components/VocabPage').then((m) => ({ default: m.VocabPage })));
+const QuotesHubPage = lazy(() => import('./components/QuotesHubPage').then((m) => ({ default: m.QuotesHubPage })));
 const CuratedPage = lazy(() => import('./components/CuratedPage').then((m) => ({ default: m.CuratedPage })));
 const GenresPage = lazy(() => import('./components/GenresPage').then((m) => ({ default: m.GenresPage })));
 const BinPage = lazy(() => import('./components/BinPage').then((m) => ({ default: m.BinPage })));
@@ -63,8 +83,19 @@ function PustakHubAppContent() {
 
   const [currentFilter, setCurrentFilter] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState<string>('');
-  const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
+  const deferredSearchQuery = useDeferredValue(searchQuery);
+  const [viewMode, setViewMode] = useState<LibraryViewMode>('shelves');
   const [sortBy, setSortBy] = useState<string>('added');
+  const [navHistory, setNavHistory] = useState<
+    Array<{
+      filter: string;
+      search: string;
+      viewMode: LibraryViewMode;
+      filterPanelOpen: boolean;
+    }>
+  >([]);
+
+  const mainScrollRef = useRef<HTMLElement>(null);
 
   const [isCuratedPageOpen, setIsCuratedPageOpen] = useState(false);
   const [curatedInitialShelfId, setCuratedInitialShelfId] = useState<string | null>(null);
@@ -94,13 +125,14 @@ function PustakHubAppContent() {
   const [isFilterPanelOpen, setIsFilterPanelOpen] = useState<boolean>(false);
 
   // Pagination Batching
-  const [visibleCount, setVisibleCount] = useState<number>(30);
+  const [visibleCount, setVisibleCount] = useState<number>(24);
 
   // Modals state
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [addModalInitialTab, setAddModalInitialTab] = useState<'manual' | 'ingest'>('manual');
   const [addModalInitialFiles, setAddModalInitialFiles] = useState<File[]>([]);
   const [editingBook, setEditingBook] = useState<Book | null>(null);
+  const [previewBook, setPreviewBook] = useState<Book | null>(null);
   const [selectedBook, setSelectedBook] = useState<Book | null>(null);
   const [readingBook, setReadingBook] = useState<Book | null>(null);
   const [isGoalModalOpen, setIsGoalModalOpen] = useState(false);
@@ -108,6 +140,7 @@ function PustakHubAppContent() {
   const [settingsInitialScreen, setSettingsInitialScreen] = useState<ScreenView>('main');
   const [isInsightsOpen, setIsInsightsOpen] = useState(false);
   const [isVocabOpen, setIsVocabOpen] = useState(false);
+  const [isQuotesHubOpen, setIsQuotesHubOpen] = useState(false);
   const [isBinOpen, setIsBinOpen] = useState(false);
   const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
   const [isIsbnScannerOpen, setIsIsbnScannerOpen] = useState(false);
@@ -115,6 +148,18 @@ function PustakHubAppContent() {
     status: 'idle',
     lastMessage: 'Ready',
   });
+  const [openLibResults, setOpenLibResults] = useState<
+    Array<{
+      key: string;
+      title: string;
+      author: string;
+      year?: number;
+      pages?: number;
+      isbn?: string;
+      coverUrl?: string;
+    }>
+  >([]);
+  const [isSearchingOpenLib, setIsSearchingOpenLib] = useState(false);
 
   const [customVocabWords, setCustomVocabWords] = useState<VocabWord[]>(() => {
     try {
@@ -134,14 +179,41 @@ function PustakHubAppContent() {
   // Toast
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const isFirstBooksRender = useRef(true);
+  const latestBooksRef = useRef(books);
+  latestBooksRef.current = books;
 
   useEffect(() => {
     if (isFirstBooksRender.current) {
       isFirstBooksRender.current = false;
       return;
     }
-    saveBooks(books);
+    let idleId: number | null = null;
+    const timer = window.setTimeout(() => {
+      const ric = (window as unknown as { requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number }).requestIdleCallback;
+      if (typeof ric === 'function') {
+        idleId = ric(() => saveBooks(latestBooksRef.current), { timeout: 1200 });
+      } else {
+        saveBooks(latestBooksRef.current);
+      }
+    }, 450);
+    return () => {
+      window.clearTimeout(timer);
+      const cic = (window as unknown as { cancelIdleCallback?: (id: number) => void }).cancelIdleCallback;
+      if (idleId !== null && typeof cic === 'function') {
+        cic(idleId);
+      }
+    };
   }, [books]);
+
+  useEffect(() => {
+    const flushBooks = () => {
+      if (!isFirstBooksRender.current) {
+        saveBooks(latestBooksRef.current);
+      }
+    };
+    window.addEventListener('pagehide', flushBooks);
+    return () => window.removeEventListener('pagehide', flushBooks);
+  }, []);
 
   useEffect(() => {
     saveTheme(theme);
@@ -190,6 +262,50 @@ function PustakHubAppContent() {
     };
   }, []);
 
+  // Clear OpenLibrary discovery results when search query is cleared
+  useEffect(() => {
+    if (!searchQuery.trim()) {
+      setOpenLibResults([]);
+    }
+  }, [searchQuery]);
+
+  const handleSearchOpenLibrary = async () => {
+    const q = searchQuery.trim();
+    if (!q) return;
+    if (loadStrictOfflineMode()) {
+      showToast('Strict Offline Privacy Mode is active — disable it in Settings for online search 🛡️');
+      return;
+    }
+    setIsSearchingOpenLib(true);
+    try {
+      const res = await fetch(
+        `https://openlibrary.org/search.json?q=${encodeURIComponent(q)}&limit=4`
+      );
+      if (!res.ok) throw new Error('OpenLibrary search failed');
+      const data = await res.json();
+      const docs = Array.isArray(data?.docs) ? data.docs.slice(0, 4) : [];
+      const mapped = docs.map((d: any) => ({
+        key: String(d.key || uid()),
+        title: String(d.title || 'Untitled'),
+        author: Array.isArray(d.author_name) ? d.author_name[0] : 'Unknown Author',
+        year: typeof d.first_publish_year === 'number' ? d.first_publish_year : undefined,
+        pages: typeof d.number_of_pages_median === 'number' ? d.number_of_pages_median : 280,
+        isbn: Array.isArray(d.isbn) ? d.isbn[0] : undefined,
+        coverUrl: d.cover_i
+          ? `https://covers.openlibrary.org/b/id/${d.cover_i}-M.jpg`
+          : undefined,
+      }));
+      setOpenLibResults(mapped);
+      if (mapped.length === 0) {
+        showToast(`No OpenLibrary matches found for "${q}"`);
+      }
+    } catch {
+      showToast('Could not reach OpenLibrary catalog right now');
+    } finally {
+      setIsSearchingOpenLib(false);
+    }
+  };
+
   // Auto-purge items older than 30 days from Bin on startup
   useEffect(() => {
     const purged = purgeExpiredTrash(books, shelves, customVocabWords, 30);
@@ -208,15 +324,73 @@ function PustakHubAppContent() {
     }, 2800);
   }, []);
 
-  const activeBooks = useMemo(() => books.filter((b) => !b.deletedAt), [books]);
-  const trashedBooks = useMemo(() => books.filter((b) => Boolean(b.deletedAt)), [books]);
+  const activeBooks = useMemo(
+    () => dedupeBooksById(books.filter((b) => !b.deletedAt)),
+    [books]
+  );
+
+  // Quiet, one-shot spotlight cover check (max 3 reading books missing covers, delayed until idle, 1 batched state update)
+  const spotlightHydratedRef = useRef(false);
+  useEffect(() => {
+    if (isSeedingLibrary || spotlightHydratedRef.current || loadStrictOfflineMode()) return;
+    if (activeBooks.length === 0) return;
+
+    const missingSpotlight = activeBooks
+      .filter((b) => b.status === 'reading' && !isManualCover(b) && (!b.coverUrl || !b.coverUrl.trim()))
+      .slice(0, 3);
+
+    spotlightHydratedRef.current = true;
+    if (missingSpotlight.length === 0) return;
+
+    let cancelled = false;
+    const timer = window.setTimeout(async () => {
+      try {
+        const resolved = await Promise.all(
+          missingSpotlight.map(async (b) => ({
+            id: b.id,
+            meta: await fetchVerifiedBookMetadata(b.title, b.author || '', b.isbn),
+          }))
+        );
+        if (cancelled) return;
+        const metaMap = new Map(resolved.map((r) => [r.id, r.meta]));
+        setBooks((prev) => {
+          let changed = false;
+          const nowIso = new Date().toISOString();
+          const next = prev.map((book) => {
+            const meta = metaMap.get(book.id);
+            if (!meta?.coverUrl || isManualCover(book) || book.coverUrl) return book;
+            changed = true;
+            return { ...book, coverUrl: meta.coverUrl, coverSource: 'online' as const, updatedAt: nowIso };
+          });
+          return changed ? next : prev;
+        });
+      } catch {
+        // Ignore transient offline errors silently
+      }
+    }, 2500);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [activeBooks, isSeedingLibrary]);
+
+  const trashedBooks = useMemo(
+    () => dedupeBooksById(books.filter((b) => Boolean(b.deletedAt))),
+    [books]
+  );
   const activeShelves = useMemo(() => shelves.filter((s) => !s.deletedAt), [shelves]);
   const trashedShelves = useMemo(() => shelves.filter((s) => Boolean(s.deletedAt)), [shelves]);
 
+  const syncBooks = useMemo(() => books.map((b) => ensureBookTimestamp(b)), [books]);
+  const syncShelves = useMemo(() => shelves.map((s) => ensureShelfTimestamp(s)), [shelves]);
+  const syncVocab = useMemo(() => customVocabWords.map((v) => ensureVocabTimestamp(v)), [customVocabWords]);
+
   const handleApplyMergedPayload = useCallback((merged: PustakSyncPayload) => {
     if (Array.isArray(merged.books)) {
-      setBooks(merged.books);
-      saveBooks(merged.books);
+      const uniqueBooks = dedupeBooksById(merged.books);
+      setBooks(uniqueBooks);
+      saveBooks(uniqueBooks);
     }
     if (Array.isArray(merged.shelves) && merged.shelves.length > 0) {
       setShelves(merged.shelves);
@@ -235,7 +409,7 @@ function PustakHubAppContent() {
     }
   }, []);
 
-  const handleAddShelf = (name: string, icon: string = '📚', description?: string) => {
+  const handleAddShelf = useCallback((name: string, icon: string = '📚', description?: string) => {
     if (!name.trim()) return;
     const nowIso = new Date().toISOString();
     const newShelf: Shelf = {
@@ -249,9 +423,9 @@ function PustakHubAppContent() {
     };
     setShelves((prev) => [...prev, newShelf]);
     showToast(`Created Curated List "${newShelf.name}" ${icon}`);
-  };
+  }, [showToast]);
 
-  const handleToggleBookInShelf = (bookId: string, shelfId: string) => {
+  const handleToggleBookInShelf = useCallback((bookId: string, shelfId: string) => {
     const nowIso = new Date().toISOString();
     setBooks((prev) =>
       prev.map((b) => {
@@ -263,45 +437,108 @@ function PustakHubAppContent() {
         return { ...b, shelves: next, updatedAt: nowIso };
       })
     );
-  };
+  }, []);
 
-  const handleSelectFilter = (filter: string) => {
+  const navStateRef = useRef({
+    currentFilter,
+    searchQuery,
+    viewMode,
+    isFilterPanelOpen,
+  });
+  navStateRef.current = { currentFilter, searchQuery, viewMode, isFilterPanelOpen };
+
+  const navHistoryRef = useRef(navHistory);
+  navHistoryRef.current = navHistory;
+
+  const pushNavSnapshot = useCallback(
+    (override?: Partial<{ filter: string; search: string; viewMode: LibraryViewMode; filterPanelOpen: boolean }>) => {
+      const snap = navStateRef.current;
+      setNavHistory((prev) => [
+        ...prev.slice(-19),
+        {
+          filter: override?.filter ?? snap.currentFilter,
+          search: override?.search ?? snap.searchQuery,
+          viewMode: override?.viewMode ?? snap.viewMode,
+          filterPanelOpen: override?.filterPanelOpen ?? snap.isFilterPanelOpen,
+        },
+      ]);
+    },
+    []
+  );
+
+  const handleViewModeChange = useCallback((nextMode: LibraryViewMode) => {
+    if (nextMode === navStateRef.current.viewMode) return;
+    pushNavSnapshot();
+    startTransition(() => {
+      setViewMode(nextMode);
+    });
+  }, [pushNavSnapshot]);
+
+  const handleSelectFilter = useCallback((filter: string, nextViewMode?: LibraryViewMode) => {
     setIsVocabOpen(false);
+    setIsQuotesHubOpen(false);
     setIsCuratedPageOpen(false);
     setIsGenresPageOpen(false);
     setIsBinOpen(false);
-    setCurrentFilter(filter);
-  };
+    const snap = navStateRef.current;
+    if (filter !== snap.currentFilter || (nextViewMode && nextViewMode !== snap.viewMode)) {
+      pushNavSnapshot();
+    }
+    startTransition(() => {
+      setCurrentFilter(filter);
+      if (nextViewMode) {
+        setViewMode(nextViewMode);
+      } else if (snap.viewMode === 'shelves' || snap.viewMode === 'hubs') {
+        setViewMode('grid');
+      }
+    });
+  }, [pushNavSnapshot]);
 
-  const handleOpenVocab = () => {
+  useEffect(() => {
+    setVisibleCount(24);
+  }, [currentFilter, deferredSearchQuery, sortBy, personalRatingFilter, goodreadsRatingFilter, yearFilter, genreFilter]);
+
+  const handleOpenVocab = useCallback(() => {
+    setIsQuotesHubOpen(false);
     setIsCuratedPageOpen(false);
     setIsGenresPageOpen(false);
     setIsBinOpen(false);
     setIsVocabOpen(true);
-  };
+  }, []);
 
-  const handleOpenCurated = (shelfId?: string) => {
+  const handleOpenQuotesHub = useCallback(() => {
     setIsVocabOpen(false);
+    setIsCuratedPageOpen(false);
+    setIsGenresPageOpen(false);
+    setIsBinOpen(false);
+    setIsQuotesHubOpen(true);
+  }, []);
+
+  const handleOpenCurated = useCallback((shelfId?: string) => {
+    setIsVocabOpen(false);
+    setIsQuotesHubOpen(false);
     setIsGenresPageOpen(false);
     setIsBinOpen(false);
     setCuratedInitialShelfId(shelfId ?? null);
     setIsCuratedPageOpen(true);
-  };
+  }, []);
 
-  const handleOpenGenres = (genre?: string) => {
+  const handleOpenGenres = useCallback((genre?: string) => {
     setIsVocabOpen(false);
+    setIsQuotesHubOpen(false);
     setIsCuratedPageOpen(false);
     setIsBinOpen(false);
     setGenresInitialGenre(genre ?? null);
     setIsGenresPageOpen(true);
-  };
+  }, []);
 
-  const handleOpenBin = () => {
+  const handleOpenBin = useCallback(() => {
     setIsVocabOpen(false);
+    setIsQuotesHubOpen(false);
     setIsCuratedPageOpen(false);
     setIsGenresPageOpen(false);
     setIsBinOpen(true);
-  };
+  }, []);
 
   const handleUpdateShelf = (updated: Shelf) => {
     const stamped: Shelf = { ...updated, updatedAt: new Date().toISOString() };
@@ -425,6 +662,7 @@ function PustakHubAppContent() {
       planned: 0,
       completed: 0,
       paused: 0,
+      favorites: 0,
     };
     activeShelves.forEach((s) => {
       map[s.id] = 0;
@@ -432,6 +670,7 @@ function PustakHubAppContent() {
 
     activeBooks.forEach((b) => {
       if (map[b.status] !== undefined) map[b.status]++;
+      if (b.isFavorite) map.favorites++;
 
       if (b.shelves && Array.isArray(b.shelves)) {
         b.shelves.forEach((sId) => {
@@ -523,24 +762,19 @@ function PustakHubAppContent() {
     showToast('Reset all filters');
   };
 
-  // Filtered & Sorted Books
+  // Filtered & Sorted Books (Cached Zero-Alloc Search & Filter)
   const filteredBooks = useMemo(() => {
-    const q = searchQuery.toLowerCase().trim();
+    const q = deferredSearchQuery.toLowerCase().trim();
     let result = activeBooks.filter((b) => {
-      // Search
-      if (
-        q &&
-        !b.title.toLowerCase().includes(q) &&
-        !(b.author || '').toLowerCase().includes(q) &&
-        !(b.genre || '').toLowerCase().includes(q) &&
-        !(b.series || '').toLowerCase().includes(q)
-      ) {
+      if (q && !bookMatchesQuery(b, q)) {
         return false;
       }
 
-      // Sidebar Filter (including Curated Lists & Calibre-Web Series)
+      // Sidebar & Horizontal Status Filter (including Favorites, Curated Lists & Series)
       if (currentFilter !== 'all') {
-        if (currentFilter.startsWith('genre:')) {
+        if (currentFilter === 'favorites') {
+          if (!b.isFavorite) return false;
+        } else if (currentFilter.startsWith('genre:')) {
           const target = normalizeGenre(currentFilter.slice(6));
           if (normalizeGenre(b.genre) !== target) return false;
         } else if (currentFilter.startsWith('series:')) {
@@ -611,7 +845,7 @@ function PustakHubAppContent() {
     return result;
   }, [
     activeBooks,
-    searchQuery,
+    deferredSearchQuery,
     currentFilter,
     sortBy,
     personalRatingFilter,
@@ -648,6 +882,7 @@ function PustakHubAppContent() {
     if (currentFilter === 'planned') return 'Want to Read';
     if (currentFilter === 'completed') return 'Finished Books';
     if (currentFilter === 'paused') return 'On Hold';
+    if (currentFilter === 'favorites') return 'Favorite Books';
     if (activeShelf) return `Curated List: ${activeShelf.name}`;
     if (currentFilter.startsWith('genre:')) return `Genre: ${currentFilter.slice(6)}`;
     return currentFilter;
@@ -673,12 +908,15 @@ function PustakHubAppContent() {
     if (selectedBook && selectedBook.id === book.id) {
       setSelectedBook(book);
     }
+    if (previewBook && previewBook.id === book.id) {
+      setPreviewBook(book);
+    }
   };
 
   const handleImportBooks = (newBooks: Book[]) => {
     const nowIso = new Date().toISOString();
     const stamped = newBooks.map((b) => ensureBookTimestamp(b, nowIso));
-    setBooks((prev) => [...stamped, ...prev]);
+    setBooks((prev) => dedupeBooksById([...stamped, ...prev]));
   };
 
   const handleUpdateBookProgress = (bookId: string, pagesRead: number) => {
@@ -699,9 +937,218 @@ function PustakHubAppContent() {
     );
   };
 
+  const handleQuickAddPages = useCallback((bookId: string, delta: number) => {
+    const nowIso = new Date().toISOString();
+    setBooks((prev) =>
+      prev.map((b) => {
+        if (b.id !== bookId) return b;
+        const total = b.totalPages || 0;
+        const nextPages = Math.max(
+          0,
+          total > 0 ? Math.min(total, (b.pagesRead || 0) + delta) : (b.pagesRead || 0) + delta
+        );
+        const newStatus =
+          total > 0 && nextPages >= total
+            ? 'completed'
+            : nextPages > 0 && b.status === 'planned'
+              ? 'reading'
+              : b.status;
+        return {
+          ...b,
+          pagesRead: nextPages,
+          status: newStatus,
+          finishDate:
+            newStatus === 'completed' && !b.finishDate
+              ? new Date().toISOString().split('T')[0]
+              : b.finishDate,
+          updatedAt: nowIso,
+        };
+      })
+    );
+  }, []);
+
+  // Clicking a book opens ReadEra Premium's serene "About Book" screen directly
   const handleSelectBook = useCallback((book: Book) => {
     setSelectedBook(book);
   }, []);
+
+  const handleOpenReader = useCallback((book: Book) => {
+    setReadingBook(book);
+  }, []);
+
+  const totalQuotesCount = useMemo(() => {
+    return activeBooks.reduce((sum, b) => {
+      const seen = new Set<string>();
+      (b.highlights || []).forEach((h) => seen.add(h.id));
+      (b.quotes || []).forEach((q) => seen.add(q.id));
+      return sum + seen.size;
+    }, 0);
+  }, [activeBooks]);
+
+  const handleToggleFavorite = useCallback((book: Book) => {
+    const nextFav = !book.isFavorite;
+    const nowIso = new Date().toISOString();
+    setBooks((prev) =>
+      prev.map((b) => (b.id === book.id ? { ...b, isFavorite: nextFav, updatedAt: nowIso } : b))
+    );
+    showToast(nextFav ? `Added "${book.title}" to Favorites` : `Removed "${book.title}" from Favorites`);
+  }, [showToast]);
+
+  const canGoBackTopbar =
+    navHistory.length > 0 ||
+    currentFilter !== 'all' ||
+    searchQuery.trim().length > 0 ||
+    viewMode !== 'shelves' ||
+    isFilterPanelOpen ||
+    activeFilterCount > 0;
+
+  const handleGoBackTopbar = useCallback(() => {
+    const history = navHistoryRef.current;
+    if (history.length > 0) {
+      const prev = history[history.length - 1];
+      setNavHistory((h) => h.slice(0, -1));
+      startTransition(() => {
+        setCurrentFilter(prev.filter);
+        setSearchQuery(prev.search);
+        setViewMode(prev.viewMode);
+        setIsFilterPanelOpen(prev.filterPanelOpen);
+      });
+      return;
+    }
+    startTransition(() => {
+      setCurrentFilter('all');
+      setSearchQuery('');
+      setIsFilterPanelOpen(false);
+      setPersonalRatingFilter('all');
+      setGoodreadsRatingFilter('all');
+      setYearFilter('all');
+      setGenreFilter('all');
+      setViewMode('shelves');
+    });
+  }, []);
+
+  const handleOpenAddManual = useCallback(() => {
+    setEditingBook(null);
+    setAddModalInitialTab('manual');
+    setAddModalInitialFiles([]);
+    setIsAddModalOpen(true);
+  }, []);
+
+  const handleOpenAddIngest = useCallback(() => {
+    setEditingBook(null);
+    setAddModalInitialTab('ingest');
+    setAddModalInitialFiles([]);
+    setIsAddModalOpen(true);
+  }, []);
+
+  const handleOpenGoalModal = useCallback(() => setIsGoalModalOpen(true), []);
+  const handleOpenInsights = useCallback(() => {
+    setSettingsInitialScreen('report');
+    setIsSettingsOpen(true);
+  }, []);
+  const handleOpenAuthSync = useCallback(() => {
+    setSettingsInitialScreen('sync');
+    setIsSettingsOpen(true);
+  }, []);
+  const handleOpenSettingsTopbar = useCallback((screen: ScreenView = 'main') => {
+    setSettingsInitialScreen(screen);
+    setIsSettingsOpen(true);
+  }, []);
+  const handleOpenIsbnScanner = useCallback(() => setIsIsbnScannerOpen(true), []);
+  const handleToggleFilterPanel = useCallback(() => setIsFilterPanelOpen((o) => !o), []);
+  const handleToggleSidebar = useCallback(() => setIsSidebarOpen((o) => !o), []);
+
+  const handleOpenShelvesView = useCallback(() => {
+    setIsVocabOpen(false);
+    setIsQuotesHubOpen(false);
+    setIsCuratedPageOpen(false);
+    setIsGenresPageOpen(false);
+    setIsBinOpen(false);
+    handleViewModeChange('shelves');
+  }, [handleViewModeChange]);
+
+  const handleOpenHubsView = useCallback(() => {
+    setIsVocabOpen(false);
+    setIsQuotesHubOpen(false);
+    setIsCuratedPageOpen(false);
+    setIsGenresPageOpen(false);
+    setIsBinOpen(false);
+    handleViewModeChange('hubs');
+  }, [handleViewModeChange]);
+
+  const handleSelectViewModeFromSidebar = useCallback((mode: LibraryViewMode) => {
+    setIsVocabOpen(false);
+    setIsQuotesHubOpen(false);
+    setIsCuratedPageOpen(false);
+    setIsGenresPageOpen(false);
+    setIsBinOpen(false);
+    const snap = navStateRef.current;
+    if (mode !== snap.viewMode || snap.currentFilter !== 'all') {
+      pushNavSnapshot();
+    }
+    startTransition(() => {
+      setCurrentFilter('all');
+      setViewMode(mode);
+    });
+  }, [pushNavSnapshot]);
+
+  const handleStatsFilterChange = useCallback((f: string) => {
+    pushNavSnapshot();
+    startTransition(() => {
+      setCurrentFilter(f);
+      if (navStateRef.current.viewMode === 'shelves' || navStateRef.current.viewMode === 'hubs') {
+        setViewMode('grid');
+      }
+    });
+  }, [pushNavSnapshot]);
+
+  const handleShelfFilterChange = useCallback((filter: string) => {
+    pushNavSnapshot();
+    startTransition(() => {
+      setCurrentFilter(filter);
+      setViewMode('grid');
+    });
+  }, [pushNavSnapshot]);
+
+  const handleSelectAuthorHub = useCallback((authorName: string) => {
+    pushNavSnapshot();
+    startTransition(() => {
+      setSearchQuery(authorName);
+      setViewMode('grid');
+    });
+    showToast(`Filtered by author: ${authorName}`);
+  }, [pushNavSnapshot, showToast]);
+
+  const handleSelectSeriesHub = useCallback((seriesFilter: string) => {
+    pushNavSnapshot();
+    startTransition(() => {
+      setCurrentFilter(seriesFilter);
+      setViewMode('grid');
+    });
+  }, [pushNavSnapshot]);
+
+  const activeReadingBooks = useMemo(
+    () => activeBooks.filter((b) => b.status === 'reading'),
+    [activeBooks]
+  );
+
+  const favoriteBooks = useMemo(
+    () => activeBooks.filter((b) => b.isFavorite),
+    [activeBooks]
+  );
+
+  const handleToggleQuickTheme = useCallback(() => {
+    setTheme((prev) =>
+      prev === 'light' || prev === 'white' || prev === 'parchment' ? 'dark' : 'light'
+    );
+  }, []);
+
+  const sidebarSyncLabel =
+    syncBanner.status === 'syncing'
+      ? 'Syncing...'
+      : syncBanner.lastMessage && syncBanner.lastMessage !== 'Ready'
+        ? syncBanner.lastMessage
+        : 'Sync · Google Drive';
 
   // Soft-delete book (moves to 30-day Bin and propagates deletedAt tombstone)
   const handleDeleteBook = (id: string) => {
@@ -740,7 +1187,8 @@ function PustakHubAppContent() {
   };
 
   const anyModalOpen = Boolean(
-    selectedBook ||
+    previewBook ||
+      selectedBook ||
       readingBook ||
       isAddModalOpen ||
       isSettingsOpen ||
@@ -761,9 +1209,9 @@ function PustakHubAppContent() {
       <div className="flex h-screen w-screen overflow-hidden bg-[var(--bg)] text-[var(--text)] select-none">
         {/* Background Sync & Backup Coordinator */}
         <UnifiedSyncBackupCoordinator
-          books={books.map((b) => ensureBookTimestamp(b))}
-          shelves={shelves.map((s) => ensureShelfTimestamp(s))}
-          vocabWords={customVocabWords.map((v) => ensureVocabTimestamp(v))}
+          books={syncBooks}
+          shelves={syncShelves}
+          vocabWords={syncVocab}
           readingGoal={readingGoal}
           theme={theme}
           appLogoId={appLogoId}
@@ -780,43 +1228,50 @@ function PustakHubAppContent() {
         genres={genres}
         seriesList={seriesList}
         shelves={activeShelves}
+        readingBooks={activeReadingBooks}
+        favoriteBooks={favoriteBooks}
+        onSelectBook={handleSelectBook}
         onAddShelf={handleAddShelf}
         onDeleteShelf={handleDeleteShelf}
         readingGoal={readingGoal}
-        onOpenAddModal={() => handleOpenAddModal('manual')}
-        onOpenGoalModal={() => setIsGoalModalOpen(true)}
-        onOpenBookDrop={() => handleOpenAddModal('ingest')}
-        onOpenInsights={() => handleOpenSettings('report')}
+        onOpenAddModal={handleOpenAddManual}
+        onOpenGoalModal={handleOpenGoalModal}
+        onOpenBookDrop={handleOpenAddIngest}
+        onOpenInsights={handleOpenInsights}
+        onOpenSettings={handleOpenSettingsTopbar}
         onOpenVocab={handleOpenVocab}
+        onOpenQuotesHub={handleOpenQuotesHub}
+        quotesCount={totalQuotesCount}
         onOpenCurated={handleOpenCurated}
         onOpenGenres={handleOpenGenres}
         onOpenBin={handleOpenBin}
+        onOpenShelvesView={handleOpenShelvesView}
+        onOpenHubsView={handleOpenHubsView}
+        onSelectViewMode={handleSelectViewModeFromSidebar}
+        currentViewMode={viewMode}
         binCount={trashedBooks.length + trashedShelves.length}
+        theme={theme}
+        onToggleTheme={handleToggleQuickTheme}
+        syncStatusLabel={sidebarSyncLabel}
+        isSyncing={syncBanner.status === 'syncing'}
         activePage={
           isVocabOpen
             ? 'vocab'
-            : isCuratedPageOpen
-              ? 'curated'
-              : isGenresPageOpen
-                ? 'genres'
-                : isBinOpen
-                  ? 'bin'
-                  : 'library'
+            : isQuotesHubOpen
+              ? 'quotes'
+              : isCuratedPageOpen
+                ? 'curated'
+                : isGenresPageOpen
+                  ? 'genres'
+                  : isBinOpen
+                    ? 'bin'
+                    : 'library'
         }
         isOpen={isSidebarOpen}
-        onToggleSidebar={() => setIsSidebarOpen(!isSidebarOpen)}
+        onToggleSidebar={handleToggleSidebar}
         onSetOpen={setIsSidebarOpen}
         swipeEnabled={swipeDrawerEnabled}
-        canSwipe={
-          !selectedBook &&
-          !readingBook &&
-          !isAddModalOpen &&
-          !isSettingsOpen &&
-          !isGoalModalOpen &&
-          !isInsightsOpen &&
-          !isAuthModalOpen &&
-          !isIsbnScannerOpen
-        }
+        canSwipe={!anyModalOpen}
       />
 
       {/* Main Area */}
@@ -827,16 +1282,19 @@ function PustakHubAppContent() {
           searchQuery={searchQuery}
           onSearchChange={setSearchQuery}
           viewMode={viewMode}
-          onViewModeChange={setViewMode}
-          onOpenSettings={handleOpenSettings}
+          onViewModeChange={handleViewModeChange}
+          onOpenSettings={handleOpenSettingsTopbar}
           onOpenVocab={handleOpenVocab}
-          onOpenIsbnScanner={() => setIsIsbnScannerOpen(true)}
-          onOpenAuthModal={() => handleOpenSettings('sync')}
+          onOpenQuotesHub={handleOpenQuotesHub}
+          onOpenIsbnScanner={handleOpenIsbnScanner}
+          onOpenAuthModal={handleOpenAuthSync}
           isFilterPanelOpen={isFilterPanelOpen}
-          onToggleFilterPanel={() => setIsFilterPanelOpen(!isFilterPanelOpen)}
+          onToggleFilterPanel={handleToggleFilterPanel}
           activeFilterCount={activeFilterCount}
           isSidebarOpen={isSidebarOpen}
-          onToggleSidebar={() => setIsSidebarOpen(!isSidebarOpen)}
+          onToggleSidebar={handleToggleSidebar}
+          canGoBack={canGoBackTopbar}
+          onBack={handleGoBackTopbar}
         />
 
         {/* Collapsible Filter Panel */}
@@ -859,8 +1317,8 @@ function PustakHubAppContent() {
           />
         )}
 
-        {/* Scrollable Main Content (with bottom clearance for Petal Browser floating dock) */}
-        <main className="flex-1 overflow-y-auto overscroll-contain p-4 sm:p-6 pb-28 md:pb-8">
+        {/* Scrollable Main Content (with bottom clearance for floating bottom dock on mobile & PC) */}
+        <main ref={mainScrollRef} className="flex-1 overflow-y-auto overscroll-contain p-3.5 sm:p-6 pb-28">
           {/* Dedicated Curated List Banner */}
           {activeShelf && (
             <div className="m3-animate-in mb-4 p-3.5 sm:p-4 rounded-[24px] bg-[var(--surface2)] border border-[var(--border)] shadow-xs flex items-center justify-between gap-2.5 sm:gap-4">
@@ -870,10 +1328,11 @@ function PustakHubAppContent() {
                 </M3ShapeBadge>
                 <div className="min-w-0">
                   <div className="flex items-center gap-2 flex-wrap">
-                    <span className="text-[10px] font-bold uppercase tracking-wider text-[var(--amber)] px-2.5 py-0.5 rounded-full bg-[var(--amber)]/12 border border-[var(--amber)]/25">
+                    <span className="text-[11px] font-bold uppercase tracking-wider text-[var(--amber)]">
                       Curated List
                     </span>
-                    <span className="text-xs text-[var(--text3)] font-mono">
+                    <span className="text-[var(--text3)]" aria-hidden="true">·</span>
+                    <span className="text-xs text-[var(--text3)] font-mono tabular-nums">
                       {filteredBooks.length} {filteredBooks.length === 1 ? 'book' : 'books'}
                     </span>
                   </div>
@@ -905,10 +1364,11 @@ function PustakHubAppContent() {
                 </M3ShapeBadge>
                 <div className="min-w-0">
                   <div className="flex items-center gap-2 flex-wrap">
-                    <span className="text-[10px] font-bold uppercase tracking-wider text-[var(--amber)] px-2.5 py-0.5 rounded-full bg-[var(--amber)]/12 border border-[var(--amber)]/25">
+                    <span className="text-[11px] font-bold uppercase tracking-wider text-[var(--amber)]">
                       Genre
                     </span>
-                    <span className="text-xs text-[var(--text3)] font-mono">
+                    <span className="text-[var(--text3)]" aria-hidden="true">·</span>
+                    <span className="text-xs text-[var(--text3)] font-mono tabular-nums">
                       {filteredBooks.length} {filteredBooks.length === 1 ? 'book' : 'books'}
                     </span>
                   </div>
@@ -931,53 +1391,254 @@ function PustakHubAppContent() {
             </div>
           )}
 
-          {/* Stats Bar - Only shown on All Books view */}
-          {currentFilter === 'all' && (
-            <StatsBar
-              books={activeBooks}
-              onFilterChange={setCurrentFilter}
-              onSortChange={setSortBy}
-              showToast={showToast}
-            />
+          {/* Featured Carousel + Editorial Summary (shared height across all 5 views so switching never jumps) */}
+          {currentFilter === 'all' && !searchQuery.trim() && (
+            <>
+              <ContinueReadingHero
+                readingBooks={activeReadingBooks}
+                allBooks={activeBooks}
+                onOpenReader={handleOpenReader}
+                onSelectBook={handleSelectBook}
+                onToggleFavorite={handleToggleFavorite}
+              />
+              <StatsBar
+                totalBooks={counts.all || 0}
+                readingCount={counts.reading || 0}
+                completedCount={counts.completed || 0}
+                totalPagesRead={completedPagesCount}
+                onFilterChange={handleStatsFilterChange}
+                onSortChange={setSortBy}
+                showToast={showToast}
+              />
+            </>
           )}
 
-          {/* Books List / Grid */}
-          {isSeedingLibrary && filteredBooks.length === 0 ? (
-            <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 xl:grid-cols-7 gap-2.5 sm:gap-3.5">
-              {Array.from({ length: 14 }).map((_, i) => (
-                <div
-                  key={i}
-                  className="bg-[var(--surface)] border border-[var(--border)] rounded-[20px] h-[208px] sm:h-[224px] animate-pulse"
-                />
+          {/* Clean Horizontal Status Filter Bar & 4-Mode Library Layout Switcher (Shelves 1st, Poster 2nd, List, Hubs) */}
+          <div className="mb-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            {/* Segmented Status Filter Tabs */}
+            <div className="flex items-center gap-1 overflow-x-auto no-scrollbar pb-0.5">
+              {[
+                { id: 'all', label: 'All', count: counts['all'] || 0 },
+                { id: 'reading', label: 'Reading', count: counts['reading'] || 0 },
+                { id: 'planned', label: 'To Read', count: counts['planned'] || 0 },
+                { id: 'completed', label: 'Finished', count: counts['completed'] || 0 },
+                { id: 'paused', label: 'On Hold', count: counts['paused'] || 0 },
+                { id: 'favorites', label: 'Favorites', count: counts['favorites'] || 0 },
+              ].map((tab) => {
+                const isActive = currentFilter === tab.id && viewMode !== 'shelves';
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => {
+                      if (currentFilter !== tab.id || viewMode === 'shelves' || viewMode === 'hubs') {
+                        pushNavSnapshot();
+                      }
+                      startTransition(() => {
+                        setCurrentFilter(tab.id);
+                        if (viewMode === 'shelves' || viewMode === 'hubs') {
+                          setViewMode('grid');
+                        }
+                      });
+                    }}
+                    className={`m3-press px-3.5 py-2 rounded-xl text-xs font-semibold flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 transition-colors ${
+                      isActive
+                        ? 'bg-[var(--surface2)] text-[var(--amber)] shadow-2xs border border-[var(--amber)]/35'
+                        : 'text-[var(--text3)] hover:text-[var(--text)] hover:bg-[var(--surface)] border border-transparent'
+                    }`}
+                  >
+                    {tab.id === 'favorites' && (
+                      <Heart
+                        className={`w-3 h-3 ${isActive ? 'fill-rose-400 text-rose-400' : ''}`}
+                      />
+                    )}
+                    <span>{tab.label}</span>
+                    <span className="text-[10px] font-mono tabular-nums opacity-65">
+                      {tab.count}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* 4-Mode Layout Switcher: Shelves · Poster · List · Hubs */}
+            <div className="flex items-center gap-0.5 bg-[var(--surface)] border border-[var(--border)] p-1 rounded-xl self-start sm:self-auto shrink-0 overflow-x-auto max-w-full">
+              {(
+                [
+                  { id: 'shelves', label: 'Shelves', icon: Library },
+                  { id: 'grid', label: 'Poster', icon: LayoutGrid },
+                  { id: 'list', label: 'List', icon: List },
+                  { id: 'hubs', label: 'Hubs', icon: Users },
+                ] as const
+              ).map((m) => {
+                const Icon = m.icon;
+                const isActive = viewMode === m.id;
+                return (
+                  <button
+                    key={m.id}
+                    type="button"
+                    onClick={() => handleViewModeChange(m.id)}
+                    className={`m3-press px-2.5 py-1.5 rounded-lg text-[11px] font-semibold flex items-center gap-1.5 cursor-pointer whitespace-nowrap transition-colors ${
+                      isActive
+                        ? 'bg-[var(--surface3)] text-[var(--amber)] shadow-2xs'
+                        : 'text-[var(--text3)] hover:text-[var(--text)]'
+                    }`}
+                  >
+                    <Icon className="w-3.5 h-3.5" />
+                    <span>{m.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Books List / Poster Grid / Tactile Shelves / Author-Series Hubs */}
+          {viewMode === 'shelves' ? (
+            <BookshelvesView
+              books={activeBooks}
+              shelves={activeShelves}
+              onSelectBook={handleSelectBook}
+              onOpenReader={handleOpenReader}
+              onFilterChange={handleShelfFilterChange}
+              onAddShelf={handleAddShelf}
+              onToggleBookInShelf={handleToggleBookInShelf}
+              showToast={showToast}
+            />
+          ) : viewMode === 'hubs' ? (
+            <AuthorSeriesHubsView
+              books={activeBooks}
+              onSelectAuthor={handleSelectAuthorHub}
+              onSelectSeries={handleSelectSeriesHub}
+              onSelectBook={handleSelectBook}
+            />
+          ) : isSeedingLibrary && filteredBooks.length === 0 ? (
+            <div className="grid grid-cols-[repeat(auto-fill,minmax(84px,1fr))] sm:grid-cols-[repeat(auto-fill,minmax(98px,1fr))] lg:grid-cols-[repeat(auto-fill,minmax(106px,1fr))] gap-x-2.5 gap-y-3.5 sm:gap-x-3 sm:gap-y-4">
+              {Array.from({ length: 16 }).map((_, i) => (
+                <div key={i} className="space-y-1.5">
+                  <div className="aspect-[5/7] w-full bg-[var(--surface)] border border-[var(--border)] rounded-[12px] animate-pulse" />
+                  <div className="h-2.5 w-3/4 bg-[var(--surface2)] rounded animate-pulse" />
+                  <div className="h-2 w-1/2 bg-[var(--surface)] rounded animate-pulse" />
+                </div>
               ))}
             </div>
           ) : filteredBooks.length === 0 ? (
-            <div className="m3-animate-in flex flex-col items-center justify-center py-20 text-center px-4">
+            <div className="m3-animate-in flex flex-col items-center justify-center py-16 text-center px-4">
               <M3ShapeBadge shape="sunny" className="w-20 h-20 mb-4">
-                <BookOpen className="w-8 h-8 text-[var(--amber)]" />
+                {currentFilter === 'favorites' ? (
+                  <Heart className="w-8 h-8 text-rose-400" />
+                ) : (
+                  <BookOpen className="w-8 h-8 text-[var(--amber)]" />
+                )}
               </M3ShapeBadge>
               <h3 className="font-serif-title font-bold text-lg sm:text-xl text-[var(--text2)] mb-1">
-                No books match your view
+                {currentFilter === 'favorites'
+                  ? 'No favorite books yet'
+                  : 'No books match your view'}
               </h3>
               <p className="text-xs text-[var(--text3)] max-w-sm mb-5">
-                {searchQuery
-                  ? `No results for "${searchQuery}". Try a different keyword.`
-                  : 'Add your first book using the sidebar button.'}
+                {currentFilter === 'favorites'
+                  ? 'Tap any book cover and press the heart icon in the preview sheet to mark it as a favorite.'
+                  : searchQuery
+                    ? `No local results for "${searchQuery}". Try typo-tolerant keywords or search OpenLibrary below.`
+                    : 'Add your first book using the sidebar button.'}
               </p>
-              <button
-                onClick={() => {
-                  setEditingBook(null);
-                  setIsAddModalOpen(true);
-                }}
-                className="m3-morph-pill px-5 py-2.5 bg-[var(--amber)] text-[var(--amber-contrast)] font-extrabold text-xs hover:bg-[var(--amber-light)] cursor-pointer shadow-sm"
-              >
-                Add a Book
-              </button>
+              <div className="flex flex-wrap items-center justify-center gap-2.5">
+                <button
+                  onClick={() => {
+                    setEditingBook(null);
+                    setIsAddModalOpen(true);
+                  }}
+                  className="m3-morph-pill px-5 py-2.5 bg-[var(--amber)] text-[var(--amber-contrast)] font-extrabold text-xs hover:bg-[var(--amber-light)] cursor-pointer shadow-sm"
+                >
+                  Add a Book
+                </button>
+                {searchQuery.trim().length >= 2 && !loadStrictOfflineMode() && (
+                  <button
+                    type="button"
+                    onClick={handleSearchOpenLibrary}
+                    disabled={isSearchingOpenLib}
+                    className="m3-press px-4 py-2.5 rounded-full bg-[var(--surface2)] hover:bg-[var(--surface3)] border border-[var(--border)] text-xs font-bold text-sky-400 flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Globe className="w-3.5 h-3.5" />
+                    <span>
+                      {isSearchingOpenLib
+                        ? 'Searching OpenLibrary...'
+                        : `Discover "${searchQuery.trim()}" on OpenLibrary`}
+                    </span>
+                  </button>
+                )}
+              </div>
+
+              {/* Shelf OpenLibrary Live Discovery Results */}
+              {openLibResults.length > 0 && (
+                <div className="mt-6 w-full max-w-2xl text-left bg-[var(--surface)] border border-[var(--border)] rounded-2xl p-3.5 space-y-2.5">
+                  <div className="flex items-center justify-between px-1">
+                    <span className="text-[11px] font-bold text-sky-400 flex items-center gap-1.5">
+                      <Globe className="w-3.5 h-3.5" />
+                      OpenLibrary Global Catalog Matches
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setOpenLibResults([])}
+                      className="text-[10px] text-[var(--text3)] hover:text-[var(--text)] cursor-pointer"
+                    >
+                      Dismiss
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    {openLibResults.map((item) => (
+                      <div
+                        key={item.key}
+                        className="p-2.5 rounded-xl bg-[var(--surface2)] flex items-center justify-between gap-2.5"
+                      >
+                        <div className="min-w-0">
+                          <div className="font-bold text-xs text-[var(--text)] truncate">
+                            {item.title}
+                          </div>
+                          <div className="text-[10px] text-[var(--text2)] truncate">
+                            {item.author} {item.year ? `• ${item.year}` : ''}
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const nowIso = new Date().toISOString();
+                            const newBook: Book = {
+                              id: uid(),
+                              title: item.title,
+                              author: item.author,
+                              genre: 'General',
+                              totalPages: item.pages || 280,
+                              pagesRead: 0,
+                              status: 'planned',
+                              notes: '',
+                              rating: 0,
+                              publishedYear: item.year,
+                              isbn: item.isbn,
+                              coverUrl: item.coverUrl,
+                              format: 'epub',
+                              addedAt: Date.now(),
+                              updatedAt: nowIso,
+                              deletedAt: null,
+                            };
+                            handleSaveBook(newBook);
+                            showToast(`Added "${item.title}" from OpenLibrary! 📚`);
+                          }}
+                          className="m3-press px-2.5 py-1.5 rounded-xl bg-[var(--amber)] text-[var(--amber-contrast)] text-[10px] font-extrabold flex items-center gap-1 cursor-pointer shrink-0"
+                        >
+                          <Plus className="w-3 h-3" />
+                          <span>Add</span>
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
           ) : (
             <>
               {viewMode === 'grid' ? (
-                <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 xl:grid-cols-7 gap-2.5 sm:gap-3.5">
+                <div className="grid grid-cols-[repeat(auto-fill,minmax(84px,1fr))] sm:grid-cols-[repeat(auto-fill,minmax(98px,1fr))] lg:grid-cols-[repeat(auto-fill,minmax(106px,1fr))] gap-x-2.5 gap-y-3.5 sm:gap-x-3 sm:gap-y-4">
                   {displayedBooks.map((book, idx) => (
                     <BookCardGrid
                       key={book.id}
@@ -988,13 +1649,15 @@ function PustakHubAppContent() {
                   ))}
                 </div>
               ) : (
-                <div className="space-y-2">
+                <div className="grid grid-cols-1 lg:grid-cols-2 gap-2.5">
                   {displayedBooks.map((book, idx) => (
                     <BookCardList
                       key={book.id}
                       book={book}
                       index={idx}
                       onSelect={handleSelectBook}
+                      onOpenReader={handleOpenReader}
+                      onQuickAddPages={handleQuickAddPages}
                     />
                   ))}
                 </div>
@@ -1004,7 +1667,7 @@ function PustakHubAppContent() {
               {visibleCount < filteredBooks.length && (
                 <div className="flex flex-col items-center justify-center pt-8 pb-4">
                   <button
-                    onClick={() => setVisibleCount((prev) => prev + 30)}
+                    onClick={() => setVisibleCount((prev) => prev + 24)}
                     className="m3-press px-7 py-2.5 rounded-full bg-[var(--surface2)] hover:bg-[var(--surface3)] border border-[var(--amber-dim)] text-[var(--amber)] text-xs font-bold shadow-xs cursor-pointer"
                   >
                     Load More Books ({filteredBooks.length - visibleCount} remaining)
@@ -1061,6 +1724,19 @@ function PustakHubAppContent() {
             />
           )}
 
+          {isQuotesHubOpen && (
+            <QuotesHubPage
+              onBack={() => setIsQuotesHubOpen(false)}
+              books={activeBooks}
+              onUpdateBook={handleSaveBook}
+              onSelectBook={(b) => {
+                setIsQuotesHubOpen(false);
+                setSelectedBook(b);
+              }}
+              showToast={showToast}
+            />
+          )}
+
           {isBinOpen && (
             <BinPage
               onBack={() => setIsBinOpen(false)}
@@ -1075,6 +1751,24 @@ function PustakHubAppContent() {
           )}
         </Suspense>
       </div>
+
+      {/* EhsaanPlay Blurred-Backdrop Book Preview Sheet */}
+      <BookPreviewModal
+        book={previewBook}
+        onClose={() => setPreviewBook(null)}
+        onUpdateBook={handleSaveBook}
+        onOpenFullDetail={(b) => {
+          setPreviewBook(null);
+          setSelectedBook(b);
+        }}
+        onOpenReader={(b) => {
+          setPreviewBook(null);
+          setReadingBook(b);
+        }}
+        shelves={activeShelves}
+        onToggleBookInShelf={handleToggleBookInShelf}
+        showToast={showToast}
+      />
 
       <Suspense fallback={null}>
         {/* Unified Add / Ingest Book Modal (Merged with BookDrop) */}
@@ -1096,10 +1790,11 @@ function PustakHubAppContent() {
           />
         )}
 
-        {/* Book Detail Dedicated Page */}
+        {/* ReadEra Premium Book Detail Dedicated Page */}
         {selectedBook && (
           <BookDetailPage
             book={selectedBook}
+            allBooks={activeBooks}
             onBack={() => setSelectedBook(null)}
             onUpdateBook={handleSaveBook}
             onDeleteBook={handleDeleteBook}
@@ -1107,6 +1802,21 @@ function PustakHubAppContent() {
             onOpenReader={() => {
               setReadingBook(selectedBook);
               setSelectedBook(null);
+            }}
+            onSelectRelatedBook={(rel) => setSelectedBook(rel)}
+            onFilterByAuthor={(authorName) => {
+              pushNavSnapshot();
+              setSelectedBook(null);
+              setSearchQuery(authorName);
+              setCurrentFilter('all');
+              setViewMode('grid');
+              showToast(`Showing books by ${authorName}`);
+            }}
+            onFilterBySeries={(seriesName) => {
+              pushNavSnapshot();
+              setSelectedBook(null);
+              setCurrentFilter(`series:${seriesName}`);
+              setViewMode('grid');
             }}
             showToast={showToast}
           />
@@ -1166,7 +1876,9 @@ function PustakHubAppContent() {
             books={activeBooks}
             onImportBooks={(imported) => {
               const nowIso = new Date().toISOString();
-              const mergedImport = imported.map((b) => ensureBookTimestamp(b, nowIso));
+              const mergedImport = dedupeBooksById(
+                imported.map((b) => ensureBookTimestamp(b, nowIso))
+              );
               setBooks(mergedImport);
               saveBooks(mergedImport);
             }}

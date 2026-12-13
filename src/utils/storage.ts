@@ -1,5 +1,8 @@
 import { Book, ReadingGoal, ThemeMode, Shelf, BookStatus } from '../types/book';
-import { searchGoogleBooks } from './googleBooks';
+import {
+  fetchVerifiedBookMetadata,
+  isGenericSynopsis,
+} from './googleBooks';
 
 const STORAGE_KEYS = {
   BOOKS: 'pustak_books_v7',
@@ -387,11 +390,30 @@ export function hasSavedBooks(): boolean {
   }
 }
 
+export function dedupeBooksById(books: Book[]): Book[] {
+  const map = new Map<string, Book>();
+  for (const raw of books) {
+    if (!raw || typeof raw !== 'object') continue;
+    const id = raw.id && String(raw.id).trim() ? String(raw.id) : uid();
+    const candidate: Book = raw.id === id ? raw : { ...raw, id };
+    const existing = map.get(id);
+    if (!existing) {
+      map.set(id, candidate);
+      continue;
+    }
+    const existingTs = existing.updatedAt ? Date.parse(existing.updatedAt) || 0 : existing.addedAt || 0;
+    const candidateTs = candidate.updatedAt ? Date.parse(candidate.updatedAt) || 0 : candidate.addedAt || 0;
+    const winner = candidateTs > existingTs ? candidate : existing;
+    map.set(id, winner);
+  }
+  return Array.from(map.values());
+}
+
 export async function getSampleBooksAsync(): Promise<Book[]> {
   const mod = await import('../data/notionLibrary.json');
   const rawBooks = (mod.default?.books || mod.books || []) as Book[];
   const enriched = rawBooks.map((b, idx) => enrichBook(b, idx));
-  return deduplicateBooks(enriched);
+  return dedupeBooksById(deduplicateBooks(enriched));
 }
 
 export function loadBooks(): Book[] {
@@ -400,7 +422,7 @@ export function loadBooks(): Book[] {
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
-    return parsed;
+    return dedupeBooksById(parsed);
   } catch {
     return [];
   }
@@ -408,7 +430,7 @@ export function loadBooks(): Book[] {
 
 export function saveBooks(books: Book[]): void {
   try {
-    localStorage.setItem(STORAGE_KEYS.BOOKS, JSON.stringify(books));
+    localStorage.setItem(STORAGE_KEYS.BOOKS, JSON.stringify(dedupeBooksById(books)));
   } catch (e) {
     console.warn('LocalStorage save failed:', e);
   }
@@ -545,8 +567,8 @@ export function saveShelves(shelves: Shelf[]): void {
   }
 }
 
-// Compress cover image to small WebP/JPEG data URL for snappy storage & rendering (~4KB - 15KB max)
-export async function compressImage(file: File, maxW = 300, quality = 0.55): Promise<string> {
+// Compress uploaded cover image to crisp retina-ready WebP/JPEG data URL while preserving aspect ratio
+export async function compressImage(file: File, maxW = 600, quality = 0.85): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = (e) => {
@@ -791,89 +813,92 @@ export function generateStylizedCanvasCover(title: string, author: string, genre
 }
 
 /**
- * Attempts to fetch a real book cover from Google Books or OpenLibrary.
+ * Returns true if the book's cover was manually uploaded by the user
+ * (data:image/ upload or explicitly tagged coverSource: 'manual') so automated
+ * refreshes never overwrite user-curated covers.
  */
-export async function fetchOnlineCover(title: string, author: string, isbn?: string): Promise<string | null> {
-  if (!title || title.trim().length < 2) return null;
-
-  // 1. Google Books API
-  try {
-    const q = `${title} ${author}`.trim();
-    const results = await searchGoogleBooks(q, 1);
-    if (results.length > 0 && results[0].coverUrl) {
-      return results[0].coverUrl;
-    }
-  } catch (e) {
-    console.warn('Google books fetch cover failed:', e);
-  }
-
-  // 2. OpenLibrary Search API
-  try {
-    const cleanQuery = encodeURIComponent(`${title} ${author}`.trim());
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 4000);
-    const res = await fetch(`https://openlibrary.org/search.json?q=${cleanQuery}&limit=1`, {
-      signal: controller.signal,
-    });
-    clearTimeout(timer);
-    if (res.ok) {
-      const data = await res.json();
-      if (data.docs && data.docs.length > 0) {
-        const doc = data.docs[0];
-        if (doc.cover_i) {
-          return `https://covers.openlibrary.org/b/id/${doc.cover_i}-M.jpg`;
-        }
-        if (doc.isbn && Array.isArray(doc.isbn) && doc.isbn.length > 0) {
-          return `https://covers.openlibrary.org/b/isbn/${doc.isbn[0]}-M.jpg`;
-        }
-      }
-    }
-  } catch (e) {
-    console.warn('OpenLibrary search failed:', e);
-  }
-
-  return null;
+export function isManualCover(book: Pick<Book, 'coverUrl' | 'coverSource'>): boolean {
+  if (book.coverSource === 'manual') return true;
+  if (book.coverUrl && book.coverUrl.trim().startsWith('data:image/')) return true;
+  return false;
 }
 
 /**
- * Checks all books in the library and fetches + compresses covers for any book that lacks a cover.
+ * Attempts to fetch a strictly title-verified, high-resolution 2:3 publisher book cover
+ * from Apple Books, Google Books, and OpenLibrary.
+ */
+export async function fetchOnlineCover(
+  title: string,
+  author: string,
+  isbn?: string
+): Promise<string | null> {
+  if (!title || title.trim().length < 2) return null;
+  try {
+    const meta = await fetchVerifiedBookMetadata(title, author, isbn);
+    return meta.coverUrl;
+  } catch (e) {
+    console.warn('Verified cover fetch failed:', e);
+    return null;
+  }
+}
+
+/**
+ * Checks books in the library and fetches strictly title-verified high-res covers
+ * (plus real publisher synopses when only boilerplate/empty text exists).
+ * Never overwrites manually uploaded covers.
  */
 export async function fetchAllMissingCovers(
   books: Book[],
-  onProgress?: (current: number, total: number, bookTitle: string) => void
+  onProgress?: (current: number, total: number, bookTitle: string) => void,
+  options?: { reverifyExternal?: boolean }
 ): Promise<{ updatedBooks: Book[]; fetchedCount: number; savedKb: number }> {
   let fetchedCount = 0;
   let completed = 0;
   const totalSavedBytes = 0;
   const updatedBooks: Book[] = books.map((b) => ({ ...b }));
-  const concurrency = 6;
+  const concurrency = 4;
+  const reverifyExternal = Boolean(options?.reverifyExternal);
 
   for (let start = 0; start < updatedBooks.length; start += concurrency) {
     const batch = updatedBooks.slice(start, start + concurrency);
     await Promise.all(
       batch.map(async (book) => {
-        const needsCover = !book.coverUrl || !book.coverUrl.trim();
-        if (needsCover) {
+        const manual = isManualCover(book);
+        const missingCover = !book.coverUrl || !book.coverUrl.trim();
+        const needsCover = !manual && (missingCover || reverifyExternal);
+        const needsSynopsis = isGenericSynopsis(book.synopsis);
+
+        if (needsCover || needsSynopsis) {
           try {
-            const rawCoverUrl = await fetchOnlineCover(book.title, book.author || '', book.isbn);
-            let finalCompressedCover: string | null = null;
-
-            if (rawCoverUrl) {
-              finalCompressedCover = await compressCoverUrl(rawCoverUrl, 300, 0.55);
-            }
-
-            if (!finalCompressedCover) {
-              finalCompressedCover = generateStylizedCanvasCover(book.title, book.author || 'Unknown Author', book.genre);
-            }
-
-            if (finalCompressedCover) {
-              book.coverUrl = finalCompressedCover;
+            const meta = await fetchVerifiedBookMetadata(
+              book.title,
+              book.author || '',
+              book.isbn
+            );
+            let changed = false;
+            if (needsCover && meta.coverUrl && meta.coverUrl !== book.coverUrl) {
+              book.coverUrl = meta.coverUrl;
+              book.coverSource = 'online';
               fetchedCount++;
+              changed = true;
+            }
+            if (needsSynopsis && meta.synopsis && meta.synopsis.length > 40) {
+              book.synopsis = meta.synopsis;
+              changed = true;
+            }
+            if (!book.publishedYear && meta.publishedYear) {
+              book.publishedYear = meta.publishedYear;
+              changed = true;
+            }
+            if (!book.isbn && meta.isbn) {
+              book.isbn = meta.isbn;
+              changed = true;
+            }
+            if (changed) {
+              book.updatedAt = new Date().toISOString();
             }
           } catch (e) {
-            console.warn(`Failed cover fetch for "${book.title}":`, e);
-            book.coverUrl = generateStylizedCanvasCover(book.title, book.author || 'Unknown Author', book.genre);
-            fetchedCount++;
+            console.warn(`Failed verified metadata fetch for "${book.title}":`, e);
           }
         }
         completed++;

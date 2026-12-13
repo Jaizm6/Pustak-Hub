@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import {
+  ArrowLeft,
   X,
   Sparkles,
   Image,
@@ -516,16 +517,25 @@ export const AddBookModal: React.FC<AddBookModalProps> = ({
     <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/75 backdrop-blur-xs select-none">
       <div className="m3-animate-in bg-[var(--surface)] border border-[var(--border)] rounded-[32px] w-full max-w-2xl max-h-[92vh] flex flex-col shadow-2xl overflow-hidden">
         {/* Header */}
-        <div className="px-5 py-3.5 border-b border-[var(--border)] flex items-center justify-between bg-[var(--surface2)]">
-          <div className="flex items-center gap-2.5">
-            <M3ShapeBadge shape="clover4" className="w-9 h-9">
+        <div className="px-4 sm:px-5 py-3 border-b border-[var(--border)] flex items-center justify-between gap-2 bg-[var(--surface2)]">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Go back"
+              title="Back"
+              className="m3-press w-9 h-9 rounded-full bg-[var(--surface)] hover:bg-[var(--surface3)] text-[var(--amber)] flex items-center justify-center cursor-pointer shrink-0 transition-colors"
+            >
+              <ArrowLeft className="w-4 h-4 stroke-[2.25]" />
+            </button>
+            <M3ShapeBadge shape="clover4" className="w-9 h-9 shrink-0">
               {editingBook ? <PenTool className="w-4 h-4 text-[var(--amber)]" /> : <BookOpen className="w-4 h-4 text-[var(--amber)]" />}
             </M3ShapeBadge>
-            <div>
-              <h2 className="font-serif-title font-bold text-sm sm:text-base text-[var(--text)]">
+            <div className="min-w-0">
+              <h2 className="font-serif-title font-bold text-sm sm:text-base text-[var(--text)] truncate">
                 {editingBook ? 'Edit Book Details' : 'Add to Library'}
               </h2>
-              <p className="text-[10px] text-[var(--text3)]">
+              <p className="text-[10px] text-[var(--text3)] truncate">
                 {editingBook
                   ? 'Update book metadata, notes, and cover'
                   : 'Manual entry, Google Books search, or batch BookDrop file ingest'}
@@ -533,8 +543,10 @@ export const AddBookModal: React.FC<AddBookModalProps> = ({
             </div>
           </div>
           <button
+            type="button"
             onClick={onClose}
-            className="m3-press p-1.5 rounded-full text-[var(--text3)] hover:text-[var(--text)] hover:bg-[var(--surface3)] cursor-pointer"
+            aria-label="Close"
+            className="m3-press p-1.5 rounded-full text-[var(--text3)] hover:text-[var(--text)] hover:bg-[var(--surface3)] cursor-pointer shrink-0"
           >
             <X className="w-4 h-4" />
           </button>

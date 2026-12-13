@@ -6,16 +6,9 @@ import {
   Download,
   Upload,
   AlertCircle,
-  Settings as SettingsIcon,
   Palette,
   Info,
   Check,
-  Moon,
-  Sun,
-  CircleDot,
-  Scroll,
-  Trees,
-  Coffee,
   ChevronRight,
   HardDrive,
   BarChart3,
@@ -24,23 +17,35 @@ import {
   FileSpreadsheet,
   FileText,
   Copy,
-  Clock,
-  TrendingUp,
   ShieldCheck,
-  CheckCircle2,
   Layers,
-  LogIn,
   Zap,
   PanelLeftOpen,
   RefreshCw,
 } from 'lucide-react';
-import { Book, ThemeMode } from '../types/book';
+import { Book, BookStatus, ThemeMode } from '../types/book';
 import { PustakSyncPayload, SyncStatusBannerState } from '../types/sync';
-import { compressAllBookCovers, fetchAllMissingCovers, kbSize } from '../utils/storage';
-import { M3ShapeBadge, M3ExpressiveLoader } from './M3Shapes';
+import { compressAllBookCovers, fetchAllMissingCovers, kbSize, uid } from '../utils/storage';
+import { M3ExpressiveLoader } from './M3Shapes';
 import { SyncBackupPanel } from './SyncBackupPanel';
 import { APP_LOGO_OPTIONS, AppLogoId, DEFAULT_APP_LOGO_ID } from '../lib/appLogos';
-import { PushtakLogo, useAppLogo } from './PushtakLogo';
+import { PushtakLogo, PushtakBrandWordmark, useAppLogo } from './PushtakLogo';
+import {
+  PRESET_BOOK_PACKS,
+  instantiatePresetPack,
+  loadStrictOfflineMode,
+  saveStrictOfflineMode,
+} from '../utils/presetCollections';
+
+export type ScreenView =
+  | 'main'
+  | 'sync'
+  | 'theme'
+  | 'report'
+  | 'about'
+  | 'storage'
+  | 'behaviour'
+  | 'importer';
 
 interface SettingsModalProps {
   isOpen: boolean;
@@ -61,7 +66,347 @@ interface SettingsModalProps {
   onApplyMergedPayload?: (payload: PustakSyncPayload) => void;
 }
 
-export type ScreenView = 'main' | 'sync' | 'theme' | 'report' | 'about' | 'storage';
+interface SettingsRowDef {
+  id: Exclude<ScreenView, 'main'>;
+  group: 'personalize' | 'data' | 'advanced';
+  title: string;
+  keywords: string;
+  icon: React.FC<{ className?: string }>;
+  circleBg: string;
+  rightValue?: string;
+}
+
+interface PalettePreviewSpec {
+  id: ThemeMode;
+  name: string;
+  desc: string;
+  isLight: boolean;
+  background: string;
+  secondaryBackground: string;
+  border: string;
+  selectedBackground: string;
+  heading: string;
+  paragraph: string;
+  secondaryParagraph: string;
+  accent: string;
+  accentForeground: string;
+}
+
+const PALETTE_PREVIEWS: PalettePreviewSpec[] = [
+  {
+    id: 'dark',
+    name: 'Navy Dark',
+    desc: 'Obsidian cinema dark',
+    isLight: false,
+    background: '#090A0F',
+    secondaryBackground: '#11131B',
+    border: 'rgba(255,255,255,0.1)',
+    selectedBackground: 'rgba(232,166,62,0.16)',
+    heading: '#F7F7FA',
+    paragraph: '#C2C5D0',
+    secondaryParagraph: '#838899',
+    accent: '#E8A63E',
+    accentForeground: '#090A0F',
+  },
+  {
+    id: 'amoled',
+    name: 'AMOLED Black',
+    desc: 'Pure OLED zero-pixel black',
+    isLight: false,
+    background: '#000000',
+    secondaryBackground: '#0A0A0A',
+    border: '#2A2A2A',
+    selectedBackground: 'rgba(229,168,59,0.18)',
+    heading: '#FFFFFF',
+    paragraph: '#D0D0D0',
+    secondaryParagraph: '#9E9E9E',
+    accent: '#E5A83B',
+    accentForeground: '#000000',
+  },
+  {
+    id: 'sage',
+    name: 'Forest Sage',
+    desc: 'Calming green botanical',
+    isLight: false,
+    background: '#0B1612',
+    secondaryBackground: '#11221C',
+    border: '#2A4A3E',
+    selectedBackground: 'rgba(123,184,143,0.2)',
+    heading: '#EBF5F0',
+    paragraph: '#B8C8BF',
+    secondaryParagraph: '#889C91',
+    accent: '#7BB88F',
+    accentForeground: '#0B1612',
+  },
+  {
+    id: 'espresso',
+    name: 'Espresso Roast',
+    desc: 'Warm roasted sepia',
+    isLight: false,
+    background: '#140F0D',
+    secondaryBackground: '#1C1714',
+    border: '#443B35',
+    selectedBackground: 'rgba(216,139,72,0.2)',
+    heading: '#F7EFE8',
+    paragraph: '#CFBFB4',
+    secondaryParagraph: '#A08F83',
+    accent: '#D88B48',
+    accentForeground: '#140F0D',
+  },
+  {
+    id: 'parchment',
+    name: 'Warm Parchment',
+    desc: 'Cozy antique paper',
+    isLight: true,
+    background: '#EAE3CD',
+    secondaryBackground: '#F4EEDD',
+    border: '#C8B896',
+    selectedBackground: 'rgba(140,83,17,0.14)',
+    heading: '#281D13',
+    paragraph: '#5C4F42',
+    secondaryParagraph: '#685848',
+    accent: '#8C5311',
+    accentForeground: '#FFFFFF',
+  },
+  {
+    id: 'light',
+    name: 'Crisp Light',
+    desc: 'Warm cream daytime',
+    isLight: true,
+    background: '#F5EFE4',
+    secondaryBackground: '#FDFAF4',
+    border: '#D8CCBA',
+    selectedBackground: 'rgba(154,96,16,0.14)',
+    heading: '#1E1610',
+    paragraph: '#5A5048',
+    secondaryParagraph: '#6A6056',
+    accent: '#9A6010',
+    accentForeground: '#FFFFFF',
+  },
+  {
+    id: 'white',
+    name: 'Pure White',
+    desc: 'Clean minimal white',
+    isLight: true,
+    background: '#FFFFFF',
+    secondaryBackground: '#F8F9FA',
+    border: '#DEE2E6',
+    selectedBackground: 'rgba(217,119,6,0.14)',
+    heading: '#111827',
+    paragraph: '#4B5563',
+    secondaryParagraph: '#6B7280',
+    accent: '#D97706',
+    accentForeground: '#FFFFFF',
+  },
+];
+
+const FONT_OPTIONS = [
+  {
+    id: 'outfit',
+    name: 'Outfit + Jakarta',
+    desc: 'Modern M3 Geometric',
+    sampleFont: "'Outfit', sans-serif",
+  },
+  {
+    id: 'jakarta',
+    name: 'Plus Jakarta Sans',
+    desc: 'Clean Humanist UI',
+    sampleFont: "'Plus Jakarta Sans', sans-serif",
+  },
+  {
+    id: 'lora',
+    name: 'Lora Editorial',
+    desc: 'Warm Literary Serif',
+    sampleFont: "'Lora', Georgia, serif",
+  },
+  {
+    id: 'mono',
+    name: 'JetBrains Mono',
+    desc: 'Technical Studio',
+    sampleFont: "'JetBrains Mono', monospace",
+  },
+];
+
+/** JivanOS rounded-[22px] tonal card container with optional uppercase caption */
+function SettingsCard({
+  caption,
+  children,
+}: {
+  caption?: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <div className="space-y-1.5">
+      {caption && (
+        <p className="px-3 text-[11px] font-bold uppercase tracking-wider text-[var(--text3)]">
+          {caption}
+        </p>
+      )}
+      <div className="rounded-[22px] bg-[var(--surface)] border border-[var(--border)] overflow-hidden divide-y divide-[var(--border)]/75 shadow-2xs">
+        {children}
+      </div>
+    </div>
+  );
+}
+
+/** JivanOS clean two-column settings row inside SettingsCard */
+function CardRow({
+  title,
+  description,
+  control,
+}: {
+  title: string;
+  description?: string;
+  control: React.ReactNode;
+}) {
+  return (
+    <div className="px-4 py-3.5 min-h-[56px] flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
+      <div className="min-w-0 flex-1 pr-1">
+        <p className="text-[14px] font-medium text-[var(--text)] leading-snug">{title}</p>
+        {description && (
+          <p className="text-[12px] text-[var(--text3)] mt-0.5 leading-relaxed">{description}</p>
+        )}
+      </div>
+      <div className="shrink-0 flex items-center gap-2">{control}</div>
+    </div>
+  );
+}
+
+/** JivanOS pill toggle switch */
+function M3Switch({
+  checked,
+  onChange,
+  label,
+}: {
+  checked: boolean;
+  onChange: (next: boolean) => void;
+  label: string;
+}) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      aria-label={label}
+      onClick={() => onChange(!checked)}
+      className={`w-11 h-6 rounded-full transition-colors p-0.5 flex items-center shrink-0 cursor-pointer ${
+        checked ? 'bg-emerald-600 justify-end' : 'bg-[var(--surface3)] border border-[var(--border2)] justify-start'
+      }`}
+    >
+      <span className="w-5 h-5 rounded-full bg-white shadow-xs block" />
+    </button>
+  );
+}
+
+/** JivanLekh-style Miniature Workspace Preview Card for Light & Dark Palettes */
+function MiniWorkspacePreview({
+  palette,
+  active,
+  onClick,
+}: {
+  palette: PalettePreviewSpec;
+  active: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className="flex flex-col items-start gap-1.5 group w-full text-left cursor-pointer"
+    >
+      <div
+        className={`w-full rounded-[18px] border-2 overflow-hidden transition-all shadow-2xs ${
+          active
+            ? 'border-emerald-500 ring-2 ring-emerald-500/20'
+            : 'border-[var(--border)] opacity-90 group-hover:opacity-100'
+        }`}
+        style={{ backgroundColor: palette.background }}
+      >
+        <div className="grid grid-cols-12 h-24">
+          {/* Mini Left Sidebar */}
+          <div
+            className="col-span-4 p-2 border-r flex flex-col justify-between"
+            style={{
+              backgroundColor: palette.secondaryBackground,
+              borderColor: palette.border,
+            }}
+          >
+            <div className="space-y-1.5">
+              <div className="flex items-center gap-1">
+                <span
+                  className="w-2.5 h-2.5 rounded-[4px] shrink-0"
+                  style={{ backgroundColor: palette.accent }}
+                />
+                <span
+                  className="h-1.5 w-8 rounded-full"
+                  style={{ backgroundColor: palette.heading }}
+                />
+              </div>
+              <div
+                className="h-3 rounded px-1 flex items-center"
+                style={{ backgroundColor: palette.selectedBackground }}
+              >
+                <span
+                  className="h-1 w-7 rounded-full"
+                  style={{ backgroundColor: palette.accent }}
+                />
+              </div>
+              <div
+                className="h-1.5 w-7 rounded-full opacity-50"
+                style={{ backgroundColor: palette.secondaryParagraph }}
+              />
+            </div>
+            <div
+              className="h-1.5 w-5 rounded-full opacity-40"
+              style={{ backgroundColor: palette.secondaryParagraph }}
+            />
+          </div>
+
+          {/* Mini Library Canvas */}
+          <div className="col-span-8 p-2.5 flex flex-col justify-between">
+            <div className="space-y-1.5">
+              <div
+                className="h-2.5 w-3/4 rounded-full"
+                style={{ backgroundColor: palette.heading }}
+              />
+              <div className="grid grid-cols-3 gap-1 pt-0.5">
+                <div
+                  className="h-7 rounded-[4px] opacity-85"
+                  style={{ backgroundColor: palette.secondaryBackground, border: `1px solid ${palette.border}` }}
+                />
+                <div
+                  className="h-7 rounded-[4px] opacity-85"
+                  style={{ backgroundColor: palette.secondaryBackground, border: `1px solid ${palette.border}` }}
+                />
+                <div
+                  className="h-7 rounded-[4px] opacity-85"
+                  style={{ backgroundColor: palette.secondaryBackground, border: `1px solid ${palette.border}` }}
+                />
+              </div>
+            </div>
+            <div className="flex items-center justify-between gap-1">
+              <span
+                className="text-[9.5px] font-semibold truncate"
+                style={{ color: palette.secondaryParagraph }}
+              >
+                {palette.name}
+              </span>
+              <span
+                className="px-1.5 py-0.5 rounded-md text-[8px] font-bold shrink-0"
+                style={{
+                  backgroundColor: palette.accent,
+                  color: palette.accentForeground,
+                }}
+              >
+                {active ? 'Active' : 'Apply'}
+              </span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </button>
+  );
+}
 
 export const SettingsModal: React.FC<SettingsModalProps> = ({
   isOpen,
@@ -87,6 +432,22 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [importError, setImportError] = useState<string | null>(null);
   const [isCompressingCovers, setIsCompressingCovers] = useState(false);
   const [compressionProgress, setCompressionProgress] = useState({ current: 0, total: 0 });
+  const [strictOfflineMode, setStrictOfflineMode] = useState<boolean>(() =>
+    loadStrictOfflineMode()
+  );
+  const [activeFont, setActiveFont] = useState<string>(
+    () => document.documentElement.getAttribute('data-font') || 'outfit'
+  );
+  const [isFetchingCovers, setIsFetchingCovers] = useState(false);
+  const [fetchStatusTitle, setFetchStatusTitle] = useState('');
+
+  useEffect(() => {
+    if (isOpen) {
+      setCurrentScreen(initialScreen);
+      setSearchQuery('');
+      setActiveFont(document.documentElement.getAttribute('data-font') || 'outfit');
+    }
+  }, [isOpen, initialScreen]);
 
   const coverKbTotal = useMemo(() => {
     return books.reduce((acc, b) => acc + (b.coverUrl ? kbSize(b.coverUrl) : 0), 0);
@@ -101,58 +462,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     return (coverKbTotal / booksWithCovers.length).toFixed(1);
   }, [coverKbTotal, booksWithCovers]);
 
-  const handleCompressAllCovers = async () => {
-    setIsCompressingCovers(true);
-    setCompressionProgress({ current: 0, total: books.length });
-    showToast('Compressing all book covers to single-digit KB...');
-    try {
-      const { updatedBooks, compressedCount, savedKb } = await compressAllBookCovers(
-        books,
-        (current, total) => setCompressionProgress({ current, total })
-      );
-      onImportBooks(updatedBooks);
-      showToast(`Optimized ${compressedCount} book covers! Saved ~${savedKb} KB ⚡`);
-    } catch {
-      showToast('Cover compression encountered an issue.');
-    } finally {
-      setIsCompressingCovers(false);
-    }
-  };
-  const [isFetchingCovers, setIsFetchingCovers] = useState(false);
-  const [fetchStatusTitle, setFetchStatusTitle] = useState('');
-
   const booksMissingCovers = useMemo(() => {
     return books.filter((b) => !b.coverUrl || !b.coverUrl.trim());
   }, [books]);
-
-  const handleFetchMissingCovers = async () => {
-    setIsFetchingCovers(true);
-    setCompressionProgress({ current: 0, total: books.length });
-    showToast('Fetching covers from Google Books & OpenLibrary...');
-    try {
-      const { updatedBooks, fetchedCount } = await fetchAllMissingCovers(
-        books,
-        (current, total, title) => {
-          setCompressionProgress({ current, total });
-          setFetchStatusTitle(title);
-        }
-      );
-      onImportBooks(updatedBooks);
-      showToast(`Successfully fetched & compressed covers for ${fetchedCount} books! 📚✨`);
-    } catch {
-      showToast('Error during online cover fetch.');
-    } finally {
-      setIsFetchingCovers(false);
-      setFetchStatusTitle('');
-    }
-  };
-
-  useEffect(() => {
-    if (isOpen) {
-      setCurrentScreen(initialScreen);
-      setSearchQuery('');
-    }
-  }, [isOpen, initialScreen]);
 
   // Aggregate stats for Reading Report
   const reportMetrics = useMemo(() => {
@@ -169,7 +481,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     );
     const totalHours = Math.floor(totalMinutes / 60);
 
-    // Genre distribution
     const genreMap: Record<string, number> = {};
     books.forEach((b) => {
       const g = b.genre || 'Other';
@@ -179,7 +490,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       .sort((a, b) => b[1] - a[1])
       .slice(0, 4);
 
-    // Rated average
     const ratedBooks = books.filter((b) => (b.rating || 0) > 0);
     const avgRating =
       ratedBooks.length > 0
@@ -213,7 +523,143 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     return { count: books.length, totalQuotes, totalNotes, kb };
   }, [books]);
 
+  const activePalette = useMemo(
+    () => PALETTE_PREVIEWS.find((p) => p.id === theme) || PALETTE_PREVIEWS[0],
+    [theme]
+  );
+
+  const darkPalettes = useMemo(() => PALETTE_PREVIEWS.filter((p) => !p.isLight), []);
+  const lightPalettes = useMemo(() => PALETTE_PREVIEWS.filter((p) => p.isLight), []);
+
+  const settingsRows: SettingsRowDef[] = useMemo(
+    () => [
+      {
+        id: 'theme',
+        group: 'personalize',
+        title: 'Display & appearance',
+        keywords: 'theme palette dark light amoled parchment sage espresso logo icon accent font typography',
+        icon: Palette,
+        circleBg: 'bg-violet-500',
+        rightValue: activePalette.name,
+      },
+      {
+        id: 'report',
+        group: 'personalize',
+        title: 'Reading reports & analytics',
+        keywords: 'reading report stats velocity streak wrapped csv markdown export analytics',
+        icon: BarChart3,
+        circleBg: 'bg-amber-500',
+        rightValue: `${reportMetrics.completedCount} done`,
+      },
+      {
+        id: 'behaviour',
+        group: 'personalize',
+        title: 'Behaviour, gestures & privacy',
+        keywords: 'swipe gesture left panel drawer mobile strict offline privacy network block',
+        icon: PanelLeftOpen,
+        circleBg: 'bg-teal-500',
+        rightValue: strictOfflineMode ? 'Offline' : swipeDrawerEnabled ? 'Swipe on' : 'Swipe off',
+      },
+      {
+        id: 'sync',
+        group: 'data',
+        title: 'Backup & sync',
+        keywords: 'sync google drive dropbox telegram e2ee auto backup cloud account snapshots',
+        icon: RefreshCw,
+        circleBg: 'bg-sky-500',
+        rightValue: syncBanner.status === 'syncing' ? 'Syncing…' : 'Ready',
+      },
+      {
+        id: 'importer',
+        group: 'data',
+        title: 'Import & export library',
+        keywords: 'import export json backup restore goodreads storygraph csv preset packs starter',
+        icon: FileSpreadsheet,
+        circleBg: 'bg-emerald-500',
+        rightValue: 'JSON / CSV',
+      },
+      {
+        id: 'storage',
+        group: 'data',
+        title: 'Storage & cover cache',
+        keywords: 'storage memory cache cover compression verify fetch high-res localstorage',
+        icon: HardDrive,
+        circleBg: 'bg-indigo-500',
+        rightValue: `${storageMetrics.kb} KB`,
+      },
+      {
+        id: 'about',
+        group: 'advanced',
+        title: 'About Pushtak-Hub',
+        keywords: 'about version build architecture offline suite',
+        icon: Info,
+        circleBg: 'bg-slate-600',
+        rightValue: 'v1.2.0',
+      },
+    ],
+    [
+      activePalette.name,
+      reportMetrics.completedCount,
+      strictOfflineMode,
+      swipeDrawerEnabled,
+      syncBanner.status,
+      storageMetrics.kb,
+    ]
+  );
+
+  const filteredRows = useMemo(() => {
+    const q = searchQuery.toLowerCase().trim();
+    if (!q) return settingsRows;
+    return settingsRows.filter(
+      (r) =>
+        r.title.toLowerCase().includes(q) ||
+        r.keywords.toLowerCase().includes(q) ||
+        (r.rightValue && r.rightValue.toLowerCase().includes(q))
+    );
+  }, [settingsRows, searchQuery]);
+
   if (!isOpen) return null;
+
+  const handleCompressAllCovers = async () => {
+    setIsCompressingCovers(true);
+    setCompressionProgress({ current: 0, total: books.length });
+    showToast('Compressing all book covers to single-digit KB...');
+    try {
+      const { updatedBooks, compressedCount, savedKb } = await compressAllBookCovers(
+        books,
+        (current, total) => setCompressionProgress({ current, total })
+      );
+      onImportBooks(updatedBooks);
+      showToast(`Optimized ${compressedCount} book covers! Saved ~${savedKb} KB`);
+    } catch {
+      showToast('Cover compression encountered an issue.');
+    } finally {
+      setIsCompressingCovers(false);
+    }
+  };
+
+  const handleFetchMissingCovers = async (reverifyExternal = true) => {
+    setIsFetchingCovers(true);
+    setCompressionProgress({ current: 0, total: books.length });
+    showToast('Verifying high-res 2:3 covers & synopses across Apple Books, Google Books & OpenLibrary...');
+    try {
+      const { updatedBooks, fetchedCount } = await fetchAllMissingCovers(
+        books,
+        (current, total, title) => {
+          setCompressionProgress({ current, total });
+          setFetchStatusTitle(title);
+        },
+        { reverifyExternal }
+      );
+      onImportBooks(updatedBooks);
+      showToast(`Verified library covers: updated ${fetchedCount} books with high-res 2:3 covers!`);
+    } catch {
+      showToast('Error during online cover verification.');
+    } finally {
+      setIsFetchingCovers(false);
+      setFetchStatusTitle('');
+    }
+  };
 
   const handleExportJSON = () => {
     const dataStr =
@@ -227,7 +673,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     document.body.appendChild(downloadAnchor);
     downloadAnchor.click();
     downloadAnchor.remove();
-    showToast('Library backup exported to JSON file! 📁');
+    showToast('Library backup exported to JSON file!');
   };
 
   const handleImportJSON = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -241,7 +687,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         const parsed = JSON.parse(ev.target?.result as string);
         if (!Array.isArray(parsed)) throw new Error('Invalid backup file structure.');
         onImportBooks(parsed);
-        showToast(`Imported ${parsed.length} books successfully! 🎉`);
+        showToast(`Imported ${parsed.length} books successfully!`);
         onClose();
       } catch {
         setImportError('Failed to parse backup file. Please select a valid Pushtak-Hub JSON backup.');
@@ -250,9 +696,183 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     reader.readAsText(file);
   };
 
+  const handleImportGoodreadsCSV = (e: React.ChangeEvent<HTMLInputElement>) => {
+    setImportError(null);
+    const file = e.target.files?.[0];
+    if (!file) return;
 
+    const parseCsvLine = (line: string): string[] => {
+      const cells: string[] = [];
+      let cur = '';
+      let inQuotes = false;
+      for (let i = 0; i < line.length; i++) {
+        const ch = line[i];
+        if (ch === '"') {
+          if (inQuotes && line[i + 1] === '"') {
+            cur += '"';
+            i++;
+          } else {
+            inQuotes = !inQuotes;
+          }
+        } else if (ch === ',' && !inQuotes) {
+          cells.push(cur.trim());
+          cur = '';
+        } else {
+          cur += ch;
+        }
+      }
+      cells.push(cur.trim());
+      return cells;
+    };
 
-  // CSV Report Export
+    const reader = new FileReader();
+    reader.onload = (ev) => {
+      try {
+        const raw = (ev.target?.result as string) || '';
+        const lines = raw
+          .split(/\r?\n/)
+          .map((l) => l.trim())
+          .filter(Boolean);
+        if (lines.length < 2) throw new Error('CSV file has no book rows.');
+
+        const headers = parseCsvLine(lines[0]).map((h) => h.toLowerCase());
+        const findCol = (...names: string[]) =>
+          headers.findIndex((h) => names.some((n) => h === n || h.includes(n)));
+
+        const titleIdx = findCol('title');
+        const authorIdx = findCol('author', 'authors');
+        const ratingIdx = findCol('my rating', 'star rating', 'rating');
+        const avgRatingIdx = findCol('average rating');
+        const pagesIdx = findCol('number of pages', 'pages');
+        const yearIdx = findCol('year published', 'original publication year');
+        const shelfIdx = findCol('exclusive shelf', 'read status', 'status');
+        const dateReadIdx = findCol('date read', 'last date read');
+        const reviewIdx = findCol('my review', 'review', 'notes');
+        const isbnIdx = findCol('isbn13', 'isbn/uid', 'isbn');
+
+        if (titleIdx === -1) {
+          throw new Error('Could not find a Title column in the CSV.');
+        }
+
+        const nowIso = new Date().toISOString();
+        const importedBooks: Book[] = [];
+
+        for (let r = 1; r < lines.length; r++) {
+          const cols = parseCsvLine(lines[r]);
+          const title = (cols[titleIdx] || '').replace(/^="|"$/g, '').trim();
+          if (!title) continue;
+
+          const author =
+            authorIdx >= 0 ? (cols[authorIdx] || 'Unknown Author').trim() : 'Unknown Author';
+          const rawShelf = shelfIdx >= 0 ? (cols[shelfIdx] || '').toLowerCase() : '';
+          let status: BookStatus = 'planned';
+          if (rawShelf.includes('currently') || rawShelf === 'reading') {
+            status = 'reading';
+          } else if (rawShelf === 'read' || rawShelf === 'completed' || rawShelf === 'finished') {
+            status = 'completed';
+          } else if (rawShelf.includes('hold') || rawShelf.includes('pause') || rawShelf.includes('did-not-finish')) {
+            status = 'paused';
+          }
+
+          const totalPages =
+            pagesIdx >= 0 ? Math.max(0, parseInt(cols[pagesIdx] || '0', 10) || 0) : 0;
+          const pagesRead = status === 'completed' ? totalPages : 0;
+          const rating =
+            ratingIdx >= 0
+              ? Math.min(5, Math.max(0, Math.round(parseFloat(cols[ratingIdx] || '0') || 0)))
+              : 0;
+          const globalRating =
+            avgRatingIdx >= 0 ? parseFloat(cols[avgRatingIdx] || '0') || undefined : undefined;
+          const publishedYear =
+            yearIdx >= 0 ? parseInt(cols[yearIdx] || '0', 10) || undefined : undefined;
+          const finishDate =
+            dateReadIdx >= 0 && cols[dateReadIdx]
+              ? cols[dateReadIdx].replace(/\//g, '-').slice(0, 10)
+              : undefined;
+          const notes = reviewIdx >= 0 ? (cols[reviewIdx] || '').trim() : '';
+          const isbn =
+            isbnIdx >= 0 ? (cols[isbnIdx] || '').replace(/[="]/g, '').trim() : undefined;
+
+          importedBooks.push({
+            id: uid(),
+            title,
+            author,
+            genre: 'General',
+            totalPages,
+            pagesRead,
+            status,
+            finishDate,
+            notes,
+            rating,
+            globalRating,
+            publishedYear,
+            isbn,
+            format: 'epub',
+            addedAt: Date.now() - r * 1000,
+            updatedAt: nowIso,
+            deletedAt: null,
+          });
+        }
+
+        if (importedBooks.length === 0) {
+          throw new Error('No valid books found in CSV.');
+        }
+
+        onImportBooks([...importedBooks, ...books]);
+        showToast(`Imported ${importedBooks.length} books from Goodreads / StoryGraph CSV!`);
+      } catch (err: any) {
+        setImportError(err?.message || 'Failed to parse Goodreads / StoryGraph CSV file.');
+      }
+    };
+    reader.readAsText(file);
+  };
+
+  const handleExportGoodreadsCSV = () => {
+    const headers = [
+      'Title',
+      'Author',
+      'ISBN13',
+      'My Rating',
+      'Average Rating',
+      'Number of Pages',
+      'Year Published',
+      'Date Read',
+      'Exclusive Shelf',
+      'My Review',
+    ];
+    const rows = books.map((b) => {
+      const shelf =
+        b.status === 'reading'
+          ? 'currently-reading'
+          : b.status === 'completed'
+            ? 'read'
+            : 'to-read';
+      return [
+        `"${(b.title || '').replace(/"/g, '""')}"`,
+        `"${(b.author || '').replace(/"/g, '""')}"`,
+        `"${(b.isbn || '').replace(/"/g, '""')}"`,
+        b.rating || 0,
+        b.globalRating || '',
+        b.totalPages || 0,
+        b.publishedYear || '',
+        b.finishDate || '',
+        shelf,
+        `"${(b.notes || '').replace(/"/g, '""')}"`,
+      ].join(',');
+    });
+    const csvContent = [headers.join(','), ...rows].join('\n');
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `pushtak_hub_goodreads_export_${new Date().toISOString().split('T')[0]}.csv`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+    showToast('Exported Goodreads-compatible CSV library!');
+  };
+
   const handleExportCSVReport = () => {
     const headers = [
       'Title',
@@ -295,26 +915,25 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     a.click();
     a.remove();
     URL.revokeObjectURL(url);
-    showToast('Reading report CSV exported! 📊');
+    showToast('Reading report CSV exported!');
   };
 
-  // Markdown Report Export
   const handleExportMarkdownReport = () => {
     const dateStr = new Date().toISOString().split('T')[0];
     const completed = books.filter((b) => b.status === 'completed');
     const reading = books.filter((b) => b.status === 'reading');
 
-    let md = `# 📚 Pushtak-Hub Reading Report (${dateStr})\n\n`;
-    md += `## 📊 Executive Summary\n`;
+    let md = `# Pushtak-Hub Reading Report (${dateStr})\n\n`;
+    md += `## Executive Summary\n`;
     md += `- **Total Books in Library:** ${books.length}\n`;
     md += `- **Books Completed:** ${completed.length} (${reportMetrics.completionRate}%)\n`;
     md += `- **Currently Reading:** ${reading.length}\n`;
     md += `- **Total Pages Read:** ${reportMetrics.totalPagesRead.toLocaleString()} pages\n`;
     md += `- **Total Reading Time:** ~${reportMetrics.totalHours} hours\n`;
-    md += `- **Active Reading Streak:** 🔥 ${reportMetrics.streakDays} Days\n`;
+    md += `- **Active Reading Streak:** ${reportMetrics.streakDays} Days\n`;
     md += `- **Average Rating:** ${reportMetrics.avgRating} / 5.0\n\n`;
 
-    md += `## 📖 Library Reading Log\n\n`;
+    md += `## Library Reading Log\n\n`;
     md += `| Title | Author | Status | Progress | Rating | Genre |\n`;
     md += `| :--- | :--- | :--- | :--- | :--- | :--- |\n`;
     books.forEach((b) => {
@@ -332,934 +951,918 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     a.click();
     a.remove();
     URL.revokeObjectURL(url);
-    showToast('Reading report Markdown exported! 📝');
+    showToast('Reading report Markdown exported!');
   };
 
-  // Quick Copy Text Summary
   const handleCopySummary = async () => {
-    const text = `📚 Pushtak-Hub Reading Report: ${reportMetrics.completedCount} books completed • ${reportMetrics.totalPagesRead.toLocaleString()} pages read • 🔥 ${reportMetrics.streakDays}-day streak!`;
+    const text = `Pushtak-Hub Reading Report: ${reportMetrics.completedCount} books completed · ${reportMetrics.totalPagesRead.toLocaleString()} pages read · ${reportMetrics.streakDays}-day streak`;
     try {
       await navigator.clipboard.writeText(text);
-      showToast('Report summary copied to clipboard! 📋');
+      showToast('Report summary copied to clipboard!');
     } catch {
       showToast('Could not copy to clipboard.');
     }
   };
 
-  const themeOptions: Array<{
-    id: ThemeMode;
-    label: string;
-    desc: string;
-    icon: React.FC<any>;
-    bg: string;
-    chipColor: string;
-  }> = [
-    {
-      id: 'dark',
-      label: 'Navy Dark',
-      desc: 'Classic deep indigo reading environment',
-      icon: Moon,
-      bg: 'bg-indigo-950/70 text-indigo-400 border border-indigo-500/20',
-      chipColor: '#0a0d14',
-    },
-    {
-      id: 'amoled',
-      label: 'AMOLED Black',
-      desc: 'Pure zero-pixel black for OLED battery saving',
-      icon: CircleDot,
-      bg: 'bg-neutral-900 text-neutral-300 border border-neutral-700/30',
-      chipColor: '#000000',
-    },
-    {
-      id: 'parchment',
-      label: 'Warm Parchment',
-      desc: 'Cozy antique paper tone, easy on eyes',
-      icon: Scroll,
-      bg: 'bg-amber-950/40 text-amber-400 border border-amber-500/20',
-      chipColor: '#f7f2e7',
-    },
-    {
-      id: 'sage',
-      label: 'Forest Sage',
-      desc: 'Calming green botanical aesthetic',
-      icon: Trees,
-      bg: 'bg-emerald-950/40 text-emerald-400 border border-emerald-500/20',
-      chipColor: '#17221d',
-    },
-    {
-      id: 'espresso',
-      label: 'Espresso Roast',
-      desc: 'Warm roasted coffee & sepia atmosphere',
-      icon: Coffee,
-      bg: 'bg-orange-950/40 text-orange-400 border border-orange-500/20',
-      chipColor: '#1c1512',
-    },
-    {
-      id: 'light',
-      label: 'Crisp Light',
-      desc: 'High contrast clean daytime mode',
-      icon: Sun,
-      bg: 'bg-amber-100 text-amber-900 border border-amber-300/40',
-      chipColor: '#ffffff',
-    },
-    {
-      id: 'white',
-      label: 'Pure White',
-      desc: 'Clean minimal white background with sharp dark typography',
-      icon: Sun,
-      bg: 'bg-neutral-100 text-neutral-900 border border-neutral-300/60',
-      chipColor: '#ffffff',
-    },
-  ];
-
-  const activeThemeObj = themeOptions.find((t) => t.id === theme) || themeOptions[0];
-
-  const searchFilter = (title: string, desc: string) => {
-    if (!searchQuery) return true;
-    const q = searchQuery.toLowerCase().trim();
-    return title.toLowerCase().includes(q) || desc.toLowerCase().includes(q);
+  const sectionTitles: Record<ScreenView, string> = {
+    main: 'Settings',
+    theme: 'Display & appearance',
+    report: 'Reading reports & analytics',
+    behaviour: 'Behaviour, gestures & privacy',
+    sync: 'Backup & sync',
+    importer: 'Import & export library',
+    storage: 'Storage & cover cache',
+    about: 'About Pushtak-Hub',
   };
 
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-black/75 backdrop-blur-sm select-none">
-      <div className="m3-animate-in bg-[var(--surface)] border border-[var(--border)] rounded-[32px] w-full max-w-lg h-[90vh] max-h-[720px] flex flex-col shadow-2xl overflow-hidden font-sans text-xs">
-        {/* Header Bar */}
-        <div className="px-4 py-3.5 bg-[var(--surface2)] border-b border-[var(--border)] flex items-center justify-between flex-shrink-0">
-          <div className="flex items-center gap-3">
-            {currentScreen !== 'main' ? (
-              <button
-                onClick={() => setCurrentScreen('main')}
-                className="m3-press p-1.5 rounded-full hover:bg-[var(--surface3)] text-[var(--amber)] cursor-pointer"
-                title="Back to Settings"
-              >
-                <ArrowLeft className="w-5 h-5 stroke-[2.2]" />
-              </button>
-            ) : (
-              <M3ShapeBadge shape="clover4" className="w-9 h-9">
-                <SettingsIcon className="w-4 h-4 text-[var(--amber)]" />
-              </M3ShapeBadge>
-            )}
-            <div>
-              <h2 className="font-bold text-sm text-[var(--amber)]">
-                {currentScreen === 'main' && 'Settings'}
-                {currentScreen === 'sync' && 'Sync & Backup'}
-                {currentScreen === 'theme' && 'Appearance & Theme'}
-                {currentScreen === 'report' && 'Reading & Library Report'}
-                {currentScreen === 'storage' && 'Storage & Memory'}
-                {currentScreen === 'about' && (
-                  <span>
-                    About Pushtak-
-                    <span
-                      className="transition-colors duration-200"
-                      style={{ color: activeLogo.accent }}
-                    >
-                      Hub
-                    </span>
-                  </span>
-                )}
-              </h2>
-              <p className="text-[10px] text-[var(--text3)]">
-                {currentScreen === 'main' && 'Sync & Backup, Theme, Reading Reports & Preferences'}
-                {currentScreen === 'sync' && 'Silent auto-sync, Drive E2EE & rolling backups'}
-                {currentScreen === 'theme' && 'Personalize reading palette, app logo & brand accent'}
-                {currentScreen === 'report' && 'Annual reading velocity, statistics & report downloads'}
-                {currentScreen === 'storage' && 'Local database allocation & cache'}
-                {currentScreen === 'about' && 'App version & offline architecture'}
-              </p>
-            </div>
-          </div>
+  const renderGroupCard = (rows: SettingsRowDef[]) => (
+    <div className="rounded-[22px] bg-[var(--surface)] border border-[var(--border)] overflow-hidden divide-y divide-[var(--border)]/75 shadow-2xs">
+      {rows.map((row) => {
+        const Icon = row.icon;
+        return (
           <button
-            onClick={onClose}
-            className="m3-press p-1.5 rounded-full hover:bg-[var(--surface3)] text-[var(--text2)] hover:text-[var(--text)] cursor-pointer"
+            key={row.id}
+            type="button"
+            onClick={() => setCurrentScreen(row.id)}
+            className="w-full min-h-[56px] px-4 py-2.5 hover:bg-[var(--surface2)] active:bg-[var(--surface3)] transition flex items-center justify-between gap-3 text-left group cursor-pointer"
           >
-            <X className="w-5 h-5" />
+            <div className="flex items-center gap-3 min-w-0 flex-1">
+              <span
+                className={`w-8 h-8 rounded-full ${row.circleBg} text-white flex items-center justify-center shrink-0 shadow-2xs`}
+              >
+                <Icon className="w-4 h-4" />
+              </span>
+              <span className="text-[14.5px] font-medium text-[var(--text)] truncate">
+                {row.title}
+              </span>
+            </div>
+            <div className="flex items-center gap-1.5 shrink-0 max-w-[44%]">
+              {row.rightValue && (
+                <span className="text-[12.5px] text-[var(--text3)] truncate tabular-nums">
+                  {row.rightValue}
+                </span>
+              )}
+              <ChevronRight className="w-4 h-4 text-[var(--text3)] opacity-60 group-hover:opacity-100 transition shrink-0" />
+            </div>
           </button>
+        );
+      })}
+    </div>
+  );
+
+  return (
+    <div className="fixed inset-0 z-50 bg-[var(--bg)] text-[var(--text)] flex flex-col select-none">
+      {/* Unified Clean Top Bar (JivanOS Single-Row Back + Title) */}
+      <header className="shrink-0 h-14 px-3 sm:px-5 bg-[var(--surface)]/95 backdrop-blur-md border-b border-[var(--border)] flex items-center justify-between gap-3">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <button
+            type="button"
+            onClick={() => {
+              if (currentScreen !== 'main') {
+                setCurrentScreen('main');
+              } else {
+                onClose();
+              }
+            }}
+            className="m3-press w-9 h-9 rounded-full bg-[var(--surface2)] hover:bg-[var(--surface3)] text-[var(--amber)] flex items-center justify-center cursor-pointer shrink-0 transition-colors"
+            aria-label={currentScreen !== 'main' ? 'Back to Settings' : 'Go Back'}
+            title={currentScreen !== 'main' ? 'Back to Settings' : 'Go Back'}
+          >
+            <ArrowLeft className="w-4 h-4 stroke-[2.25]" />
+          </button>
+          <h1 className="text-[17px] sm:text-lg font-bold tracking-tight text-[var(--text)] truncate">
+            {currentScreen === 'about' ? (
+              <span>
+                About <PushtakBrandWordmark />
+              </span>
+            ) : (
+              sectionTitles[currentScreen]
+            )}
+          </h1>
         </div>
 
-        {/* Content Area */}
-        <div className="flex-1 overflow-y-auto overscroll-contain p-4 space-y-4">
-          {currentScreen === 'main' && (
-            <>
-              {/* M3 Capsule Search Bar */}
-              <div className="bg-[var(--surface2)] border border-[var(--border)] rounded-full px-3.5 py-2 flex items-center gap-2 text-xs focus-within:border-[var(--amber)] transition-colors">
-                <Search className="w-4 h-4 text-[var(--text3)] flex-shrink-0" />
+        <button
+          type="button"
+          onClick={onClose}
+          aria-label="Close Settings"
+          className="m3-press w-9 h-9 rounded-full hover:bg-[var(--surface2)] text-[var(--text3)] hover:text-[var(--text)] flex items-center justify-center transition-colors cursor-pointer shrink-0"
+        >
+          <X className="w-5 h-5" />
+        </button>
+      </header>
+
+      {/* Main Scrollable JivanOS Settings Canvas */}
+      <div className="flex-1 overflow-y-auto overscroll-contain">
+        <div className="max-w-2xl mx-auto px-3.5 sm:px-6 py-4 sm:py-6 pb-16 w-full min-w-0">
+          {currentScreen === 'main' ? (
+            /* ===================== JIVANOS SETTINGS HUB ===================== */
+            <div className="space-y-3.5 w-full min-w-0 m3-animate-in">
+              {/* Pill Search Bar */}
+              <div className="h-11 px-3.5 rounded-full bg-[var(--surface)] border border-[var(--border)] flex items-center gap-2.5 shadow-2xs focus-within:ring-2 focus-within:ring-emerald-500/25 focus-within:border-emerald-500/60 transition">
+                <Search className="w-4 h-4 text-[var(--text3)] shrink-0 pointer-events-none" />
                 <input
                   type="text"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Search settings, themes, reports..."
-                  className="bg-transparent text-[var(--text)] placeholder-[var(--text3)] outline-none w-full min-w-0"
+                  placeholder="Search settings"
+                  aria-label="Search settings"
+                  className="w-full h-full bg-transparent border-0 text-[14px] text-[var(--text)] placeholder:text-[var(--text3)] outline-none"
                 />
                 {searchQuery && (
-                  <button onClick={() => setSearchQuery('')} className="text-[var(--text3)] hover:text-[var(--text)] cursor-pointer">
+                  <button
+                    type="button"
+                    onClick={() => setSearchQuery('')}
+                    aria-label="Clear search"
+                    className="w-6 h-6 rounded-full bg-[var(--surface2)] text-[var(--text3)] hover:text-[var(--text)] flex items-center justify-center shrink-0 cursor-pointer"
+                  >
                     <X className="w-3.5 h-3.5" />
                   </button>
                 )}
               </div>
 
-              {/* Status Header Card */}
-              {!searchQuery && (
-                <div className="p-3.5 bg-gradient-to-r from-[var(--surface2)] to-[var(--surface3)] border border-[var(--border)] rounded-[24px] flex items-center gap-3">
-                  <PushtakLogo variant="tile" className="w-10 h-10" />
-                  <div className="flex-1 min-w-0">
-                    <div className="font-bold text-xs text-[var(--text)] truncate">
-                      Pushtak-
-                      <span
-                        className="transition-colors duration-200"
-                        style={{ color: activeLogo.accent }}
-                      >
-                        Hub
-                      </span>{' '}
-                      Suite • {activeThemeObj.label}
-                    </div>
-                    <div className="text-[10px] text-[var(--text2)] truncate flex items-center gap-1.5 mt-0.5">
-                      <ShieldCheck className="w-3.5 h-3.5 text-emerald-500 flex-shrink-0" />
-                      <span>{books.length} Books • {reportMetrics.completedCount} Completed • 🔥 {reportMetrics.streakDays}d Streak</span>
-                    </div>
-                  </div>
-                </div>
-              )}
-
               {importError && (
-                <div className="p-3 bg-red-500/10 border border-red-500/30 text-red-400 rounded-2xl flex items-center gap-2 text-xs">
-                  <AlertCircle className="w-4 h-4 flex-shrink-0" />
+                <div className="p-3.5 rounded-[22px] bg-red-500/10 border border-red-500/30 text-red-400 flex items-center gap-2 text-xs">
+                  <AlertCircle className="w-4 h-4 shrink-0" />
                   <span>{importError}</span>
                 </div>
               )}
 
-              {/* SECTION 1: APPEARANCE & THEME (Moved Under Settings) */}
-              {(searchFilter('theme', 'appearance color dark light parchment sage amoled logo icon accent') ||
-                searchFilter('color', 'palette')) && (
-                <div className="space-y-1.5">
-                  <div className="px-2 text-[10px] font-bold uppercase tracking-wider text-[var(--amber)] flex items-center justify-between">
-                    <span>Appearance & Theme</span>
-                    <span className="text-[9px] text-[var(--text3)] font-normal">Theme & App Logo</span>
+              {searchQuery.trim() ? (
+                filteredRows.length === 0 ? (
+                  <div className="p-8 text-center text-sm text-[var(--text3)] bg-[var(--surface)] rounded-[22px] border border-[var(--border)]">
+                    No settings matching &ldquo;{searchQuery}&rdquo;
                   </div>
-                  <div className="bg-[var(--surface2)] border border-[var(--border)] rounded-2xl overflow-hidden divide-y divide-[var(--border)]">
-                    <button
-                      onClick={() => setCurrentScreen('theme')}
-                      className="w-full p-3.5 flex items-center justify-between hover:bg-[var(--surface3)] active:bg-[var(--surface3)] transition-colors text-left cursor-pointer group"
-                    >
-                      <div className="flex items-center gap-3 min-w-0">
-                        <div className="w-9 h-9 rounded-xl bg-purple-500/15 border border-purple-500/30 text-purple-400 flex items-center justify-center flex-shrink-0">
-                          <Palette className="w-4.5 h-4.5" />
+                ) : (
+                  renderGroupCard(filteredRows)
+                )
+              ) : (
+                <div className="space-y-3.5 w-full min-w-0">
+                  {/* Single Compact Account / Library Profile Card */}
+                  <button
+                    type="button"
+                    onClick={() => setCurrentScreen('sync')}
+                    className="w-full rounded-[22px] px-4 py-3.5 bg-[var(--surface)] border border-[var(--border)] hover:bg-[var(--surface2)] active:bg-[var(--surface3)] transition flex items-center justify-between gap-3 text-left group shadow-2xs cursor-pointer"
+                  >
+                    <div className="flex items-center gap-3.5 min-w-0 flex-1">
+                      <PushtakLogo variant="tile" className="w-11 h-11 shrink-0" />
+                      <div className="min-w-0 flex-1">
+                        <div className="text-[15.5px] font-semibold text-[var(--text)] leading-tight truncate">
+                          <PushtakBrandWordmark /> Account
                         </div>
-                        <div className="min-w-0">
-                          <div className="font-semibold text-xs text-[var(--text)] group-hover:text-purple-400 transition-colors">
-                            Theme Style, App Logo & Brand Accent
-                          </div>
-                          <div className="text-[10px] text-[var(--text2)] truncate">
-                            Active: <strong className="text-[var(--text)] font-bold">{activeThemeObj.label}</strong> • Logo: <strong style={{ color: activeLogo.accent }}>{activeLogo.name}</strong>
-                          </div>
-                        </div>
+                        <p className="text-xs text-[var(--text3)] truncate mt-0.5">
+                          {books.length} books · {reportMetrics.completedCount} completed · Manage cloud &amp; sync
+                        </p>
                       </div>
-                      <div className="flex items-center gap-2 flex-shrink-0 ml-2">
-                        <div className="flex items-center gap-1.5 bg-[var(--surface3)] border border-[var(--border)] px-2.5 py-1 rounded-full">
-                          <div
-                            className="w-3 h-3 rounded-full border border-black/30"
-                            style={{ backgroundColor: activeLogo.accent }}
-                          />
-                          <span className="text-[10px] font-semibold text-[var(--text)]">
-                            {activeThemeObj.label}
-                          </span>
-                        </div>
-                        <ChevronRight className="w-4 h-4 text-[var(--text2)]" />
-                      </div>
-                    </button>
-                  </div>
-                </div>
-              )}
+                    </div>
+                    <ChevronRight className="w-4 h-4 text-[var(--text3)] opacity-60 group-hover:opacity-100 transition shrink-0" />
+                  </button>
 
-              {/* SECTION 2: READING & LIBRARY REPORT (Moved Under Settings) */}
-              {(searchFilter('report', 'reading stats analytics download csv') ||
-                searchFilter('statistics', 'velocity streak completion')) && (
-                <div className="space-y-1.5">
-                  <div className="px-2 text-[10px] font-bold uppercase tracking-wider text-[var(--amber)] flex items-center justify-between">
-                    <span>Reading Reports & Analytics</span>
-                    <span className="text-[9px] text-[var(--text3)] font-normal">Moved to Settings</span>
-                  </div>
-                  <div className="bg-[var(--surface2)] border border-[var(--border)] rounded-2xl overflow-hidden divide-y divide-[var(--border)]">
-                    <button
-                      onClick={() => setCurrentScreen('report')}
-                      className="w-full p-3.5 flex items-center justify-between hover:bg-[var(--surface3)] active:bg-[var(--surface3)] transition-colors text-left cursor-pointer group"
-                    >
-                      <div className="flex items-center gap-3 min-w-0">
-                        <div className="w-9 h-9 rounded-xl bg-amber-500/15 border border-amber-500/30 text-[var(--amber)] flex items-center justify-center flex-shrink-0">
-                          <BarChart3 className="w-4.5 h-4.5" />
-                        </div>
-                        <div className="min-w-0">
-                          <div className="font-semibold text-xs text-[var(--text)] group-hover:text-[var(--amber)] transition-colors">
-                            Reading Report & Progress Velocity
-                          </div>
-                          <div className="text-[10px] text-[var(--text2)] truncate">
-                            {reportMetrics.completedCount} books finished • {reportMetrics.totalPagesRead.toLocaleString()} pages • CSV/Markdown Export
-                          </div>
-                        </div>
-                      </div>
-                      <div className="flex items-center gap-1.5 flex-shrink-0 ml-2">
-                        <span className="text-[10px] bg-[var(--amber)]/15 border border-[var(--amber)]/30 text-[var(--amber)] px-2.5 py-0.5 rounded-full font-bold">
-                          View Report
-                        </span>
-                        <ChevronRight className="w-4 h-4 text-[var(--text2)]" />
-                      </div>
-                    </button>
-                  </div>
-                </div>
-              )}
-
-              {/* SECTION 3: LIBRARY DATA & BACKUP */}
-              {(searchFilter('export backup', 'save json') ||
-                searchFilter('import backup', 'restore library') ||
-                searchFilter('reset sample', 'starter books') ||
-                searchFilter('clear data', 'delete all')) && (
-                <div className="space-y-1.5">
-                  <div className="px-2 text-[10px] font-bold uppercase tracking-wider text-[var(--amber)]">
-                    Library Data & Backup
-                  </div>
-                  <div className="bg-[var(--surface2)] border border-[var(--border)] rounded-2xl overflow-hidden divide-y divide-[var(--border)]">
-                    {/* Export Backup */}
-                    {searchFilter('export backup', 'download json file') && (
-                      <button
-                        onClick={handleExportJSON}
-                        className="w-full p-3.5 flex items-center justify-between hover:bg-[var(--surface3)] active:bg-[var(--surface3)] transition-colors text-left cursor-pointer group"
-                      >
-                        <div className="flex items-center gap-3 min-w-0">
-                          <div className="w-9 h-9 rounded-xl bg-blue-500/15 border border-blue-500/30 text-blue-400 flex items-center justify-center flex-shrink-0">
-                            <Download className="w-4.5 h-4.5" />
-                          </div>
-                          <div className="min-w-0">
-                            <div className="font-semibold text-xs text-[var(--text)] group-hover:text-blue-400 transition-colors">
-                              Export Library Backup
-                            </div>
-                            <div className="text-[10px] text-[var(--text2)] truncate">
-                              Download {books.length} books, quotes & notes as JSON
-                            </div>
-                          </div>
-                        </div>
-                        <span className="text-[11px] font-bold text-blue-400 bg-blue-500/15 border border-blue-500/30 px-2.5 py-0.5 rounded-lg flex-shrink-0 ml-2">
-                          Export
-                        </span>
-                      </button>
-                    )}
-
-                    {/* Import Backup */}
-                    {searchFilter('import backup', 'restore json file') && (
-                      <label className="w-full p-3.5 flex items-center justify-between hover:bg-[var(--surface3)] active:bg-[var(--surface3)] transition-colors text-left cursor-pointer group">
-                        <div className="flex items-center gap-3 min-w-0">
-                          <div className="w-9 h-9 rounded-xl bg-sky-500/15 border border-sky-500/30 text-sky-400 flex items-center justify-center flex-shrink-0">
-                            <Upload className="w-4.5 h-4.5" />
-                          </div>
-                          <div className="min-w-0">
-                            <div className="font-semibold text-xs text-[var(--text)] group-hover:text-sky-400 transition-colors">
-                              Import Library Backup
-                            </div>
-                            <div className="text-[10px] text-[var(--text2)] truncate">
-                              Restore library from JSON backup file
-                            </div>
-                          </div>
-                        </div>
-                        <span className="text-[11px] font-bold text-sky-400 bg-sky-500/15 border border-sky-500/30 px-2.5 py-0.5 rounded-lg flex-shrink-0 ml-2">
-                          Import
-                        </span>
-                        <input type="file" accept=".json" onChange={handleImportJSON} className="hidden" />
-                      </label>
-                    )}
-
-                    {/* Unified Sync & Backup Hub */}
-                    <button
-                      onClick={() => setCurrentScreen('sync')}
-                      className="w-full p-3.5 flex items-center justify-between hover:bg-[var(--surface3)] active:bg-[var(--surface3)] transition-colors text-left cursor-pointer group"
-                    >
-                      <div className="flex items-center gap-3 min-w-0">
-                        <div className="w-9 h-9 rounded-xl bg-amber-500/15 border border-amber-500/30 text-[var(--amber)] flex items-center justify-center flex-shrink-0">
-                          <RefreshCw className="w-4.5 h-4.5" />
-                        </div>
-                        <div className="min-w-0">
-                          <div className="font-semibold text-xs text-[var(--text)] group-hover:text-[var(--amber)] transition-colors">
-                            Sync & Backup Hub
-                          </div>
-                          <div className="text-[10px] text-[var(--text2)] truncate">
-                            Auto-sync, Drive E2EE, Dropbox, Telegram & Local snapshots
-                          </div>
-                        </div>
-                      </div>
-                      <span className="text-[11px] font-bold text-[var(--amber)] bg-[var(--amber)]/15 border border-[var(--amber)]/30 px-2.5 py-0.5 rounded-lg flex-shrink-0 ml-2">
-                        Open
+                  {/* Group 1: Personalize */}
+                  <div className="space-y-1.5">
+                    <div className="px-1 flex items-center">
+                      <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[10.5px] font-bold uppercase tracking-wider bg-emerald-500/15 text-emerald-600 dark:text-emerald-300">
+                        Personalize
                       </span>
-                    </button>
+                    </div>
+                    {renderGroupCard(settingsRows.filter((r) => r.group === 'personalize'))}
+                  </div>
+
+                  {/* Group 2: Data & Privacy */}
+                  <div className="space-y-1.5">
+                    <div className="px-1 flex items-center">
+                      <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[10.5px] font-bold uppercase tracking-wider bg-sky-500/15 text-sky-600 dark:text-sky-300">
+                        Data &amp; Privacy
+                      </span>
+                    </div>
+                    {renderGroupCard(settingsRows.filter((r) => r.group === 'data'))}
+                  </div>
+
+                  {/* Group 3: Support & About */}
+                  <div className="space-y-1.5">
+                    <div className="px-1 flex items-center">
+                      <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[10.5px] font-bold uppercase tracking-wider bg-[var(--surface2)] text-[var(--text2)]">
+                        Support &amp; About
+                      </span>
+                    </div>
+                    {renderGroupCard(settingsRows.filter((r) => r.group === 'advanced'))}
                   </div>
                 </div>
               )}
+            </div>
+          ) : (
+            /* ===================== JIVANOS IN-PAGE SUBSCREENS ===================== */
+            <div key={currentScreen} className="space-y-4 w-full min-w-0 m3-animate-in">
+              {/* SUBSCREEN: DISPLAY & APPEARANCE */}
+              {currentScreen === 'theme' && (
+                <>
+                  {/* App Logo & Brand Accent Card */}
+                  <SettingsCard caption="App Logo & Brand Accent">
+                    <div className="p-3.5">
+                      <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                        {APP_LOGO_OPTIONS.map((opt) => {
+                          const isSelected = appLogoId === opt.id;
+                          return (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              onClick={() => {
+                                onAppLogoChange?.(opt.id);
+                                showToast(`Switched app logo to ${opt.name}`);
+                              }}
+                              className={`m3-press p-2.5 rounded-[18px] border flex items-center gap-2.5 text-left transition-all cursor-pointer ${
+                                isSelected
+                                  ? 'bg-[var(--surface2)] shadow-xs'
+                                  : 'bg-[var(--bg)]/60 border-[var(--border)] hover:bg-[var(--surface2)]'
+                              }`}
+                              style={
+                                isSelected
+                                  ? {
+                                      borderColor: opt.accent,
+                                      boxShadow: `0 0 0 1px ${opt.accent}55`,
+                                    }
+                                  : undefined
+                              }
+                            >
+                              <PushtakLogo variant="tile" logoId={opt.id} className="w-9 h-9" />
+                              <div className="min-w-0 flex-1">
+                                <div className="font-bold text-[11.5px] text-[var(--text)] truncate flex items-center gap-1">
+                                  <span className="truncate">{opt.name}</span>
+                                  {isSelected && (
+                                    <Check
+                                      className="w-3.5 h-3.5 shrink-0 stroke-[3]"
+                                      style={{ color: opt.accent }}
+                                    />
+                                  )}
+                                </div>
+                                <div className="text-[10.5px] font-serif-title font-bold text-[var(--text)] truncate">
+                                  <PushtakBrandWordmark logoId={opt.id} />
+                                </div>
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  </SettingsCard>
 
-              {/* SECTION 4: STORAGE, GESTURES & SYSTEM */}
-              {(searchFilter('storage', 'memory cache') ||
-                searchFilter('about', 'version') ||
-                searchFilter('swipe', 'gesture mobile left panel drawer')) && (
-                <div className="space-y-1.5">
-                  <div className="px-2 text-[10px] font-bold uppercase tracking-wider text-[var(--amber)]">
-                    System, Gestures & Storage
-                  </div>
-                  <div className="space-y-1">
-                    {onToggleSwipeDrawer &&
-                      searchFilter('swipe', 'gesture mobile left panel drawer') && (
-                        <button
-                          type="button"
+                  {/* Dark Palettes Visual Preview Grid */}
+                  <SettingsCard caption={`Dark Palettes (${darkPalettes.length})`}>
+                    <div className="p-3.5 grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      {darkPalettes.map((palette) => (
+                        <MiniWorkspacePreview
+                          key={palette.id}
+                          palette={palette}
+                          active={theme === palette.id}
                           onClick={() => {
-                            const next = !swipeDrawerEnabled;
-                            onToggleSwipeDrawer(next);
-                            showToast(
-                              next
-                                ? 'Mobile swipe gesture for left panel enabled'
-                                : 'Mobile swipe gesture for left panel disabled'
-                            );
+                            onThemeChange(palette.id);
+                            showToast(`Applied ${palette.name} theme`);
                           }}
-                          className="m3-seg-item w-full p-3.5 bg-[var(--surface2)] flex items-center justify-between hover:bg-[var(--surface3)] text-left cursor-pointer group"
-                        >
-                          <div className="flex items-center gap-3 min-w-0">
-                            <div className="w-9 h-9 rounded-[14px] bg-amber-500/15 border border-amber-500/30 text-[var(--amber)] flex items-center justify-center flex-shrink-0">
-                              <PanelLeftOpen className="w-4.5 h-4.5" />
-                            </div>
-                            <div className="min-w-0">
-                              <div className="font-semibold text-xs text-[var(--text)] group-hover:text-[var(--amber)] transition-colors">
-                                Swipe Gesture for Left Panel (Mobile)
-                              </div>
-                              <div className="text-[10px] text-[var(--text2)] truncate">
-                                Swipe left-to-right to open panel, right-to-left to close
-                              </div>
-                            </div>
-                          </div>
-                          <div
-                            className={`w-11 h-6 rounded-full p-0.5 transition-colors flex items-center flex-shrink-0 ml-2 ${
-                              swipeDrawerEnabled
-                                ? 'bg-[var(--amber)] justify-end'
-                                : 'bg-[var(--surface3)] border border-[var(--border2)] justify-start'
+                        />
+                      ))}
+                    </div>
+                  </SettingsCard>
+
+                  {/* Light Palettes Visual Preview Grid */}
+                  <SettingsCard caption={`Light Palettes (${lightPalettes.length})`}>
+                    <div className="p-3.5 grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      {lightPalettes.map((palette) => (
+                        <MiniWorkspacePreview
+                          key={palette.id}
+                          palette={palette}
+                          active={theme === palette.id}
+                          onClick={() => {
+                            onThemeChange(palette.id);
+                            showToast(`Applied ${palette.name} theme`);
+                          }}
+                        />
+                      ))}
+                    </div>
+                  </SettingsCard>
+
+                  {/* App Typography */}
+                  <SettingsCard caption="Typography & Font Style">
+                    <div className="p-3.5 grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      {FONT_OPTIONS.map((f) => {
+                        const isFontSelected = activeFont === f.id;
+                        return (
+                          <button
+                            key={f.id}
+                            type="button"
+                            onClick={() => {
+                              document.documentElement.setAttribute('data-font', f.id);
+                              setActiveFont(f.id);
+                              try {
+                                localStorage.setItem('pustak_app_font_v1', f.id);
+                              } catch {}
+                              showToast(`Switched app font to ${f.name}`);
+                            }}
+                            className={`m3-press p-3 rounded-[16px] border text-left transition-all cursor-pointer flex items-center justify-between gap-2 ${
+                              isFontSelected
+                                ? 'bg-[var(--surface2)] border-emerald-500 ring-1 ring-emerald-500/25'
+                                : 'bg-[var(--bg)]/60 border-[var(--border)] hover:bg-[var(--surface2)]'
                             }`}
                           >
-                            <span
-                              className={`w-5 h-5 rounded-full shadow-xs transition-transform ${
-                                swipeDrawerEnabled
-                                  ? 'bg-[var(--amber-contrast)]'
-                                  : 'bg-[var(--text3)]'
-                              }`}
-                            />
-                          </div>
-                        </button>
-                      )}
-
-                    {searchFilter('storage', 'memory cache') && (
-                      <button
-                        onClick={() => setCurrentScreen('storage')}
-                        className="m3-seg-item w-full p-3.5 bg-[var(--surface2)] flex items-center justify-between hover:bg-[var(--surface3)] text-left cursor-pointer group"
-                      >
-                        <div className="flex items-center gap-3 min-w-0">
-                          <div className="w-9 h-9 rounded-[14px] bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 flex items-center justify-center flex-shrink-0">
-                            <HardDrive className="w-4.5 h-4.5" />
-                          </div>
-                          <div className="min-w-0">
-                            <div className="font-semibold text-xs text-[var(--text)] group-hover:text-emerald-400 transition-colors">
-                              Storage & Device Memory
-                            </div>
-                            <div className="text-[10px] text-[var(--text2)] truncate">
-                              {storageMetrics.count} books • {storageMetrics.kb} KB local storage
-                            </div>
-                          </div>
-                        </div>
-                        <ChevronRight className="w-4 h-4 text-[var(--text2)] flex-shrink-0 ml-2" />
-                      </button>
-                    )}
-
-                    {searchFilter('about', 'version') && (
-                      <button
-                        onClick={() => setCurrentScreen('about')}
-                        className="m3-seg-item w-full p-3.5 bg-[var(--surface2)] flex items-center justify-between hover:bg-[var(--surface3)] text-left cursor-pointer group"
-                      >
-                        <div className="flex items-center gap-3 min-w-0">
-                          <div className="w-9 h-9 rounded-[14px] bg-neutral-500/15 border border-neutral-500/30 text-[var(--text2)] flex items-center justify-center flex-shrink-0">
-                            <Info className="w-4.5 h-4.5" />
-                          </div>
-                          <div className="min-w-0">
-                            <div className="font-semibold text-xs text-[var(--text)] group-hover:text-[var(--text)] transition-colors">
-                              About Pushtak-
-                              <span
-                                className="transition-colors duration-200"
-                                style={{ color: activeLogo.accent }}
+                            <div className="min-w-0">
+                              <div
+                                className="text-[13px] font-bold text-[var(--text)] truncate"
+                                style={{ fontFamily: f.sampleFont }}
                               >
-                                Hub
-                              </span>
+                                {f.name}
+                              </div>
+                              <div className="text-[11px] text-[var(--text3)] truncate">{f.desc}</div>
                             </div>
-                            <div className="text-[10px] text-[var(--text2)] truncate">
-                              Version 1.2.0 • Offline Book Suite
-                            </div>
-                          </div>
-                        </div>
-                        <ChevronRight className="w-4 h-4 text-[var(--text2)] flex-shrink-0 ml-2" />
-                      </button>
-                    )}
-                  </div>
-                </div>
-              )}
-            </>
-          )}
-
-          {/* SUBSCREEN: UNIFIED SYNC & BACKUP */}
-          {currentScreen === 'sync' && (
-            <SyncBackupPanel
-              syncBanner={syncBanner}
-              onOpenCloudSignIn={() => {
-                onOpenAuthModal?.();
-              }}
-              onApplyMergedPayload={(payload) => {
-                if (onApplyMergedPayload) {
-                  onApplyMergedPayload(payload);
-                } else if (Array.isArray(payload.books)) {
-                  onImportBooks(payload.books);
-                }
-              }}
-              showToast={showToast}
-            />
-          )}
-
-          {/* SUBSCREEN: THEME & COLOR PALETTE */}
-          {currentScreen === 'theme' && (
-            <div className="space-y-4">
-              {/* App Logo & Brand Accent Selector */}
-              <div className="space-y-2">
-                <div className="flex items-center justify-between px-1">
-                  <div>
-                    <div className="text-xs font-bold text-[var(--text)]">
-                      App Logo &amp; Brand Accent
-                    </div>
-                    <div className="text-[10px] text-[var(--text2)]">
-                      Syncs browser favicon and the{' '}
-                      <strong className="font-serif-title text-[var(--text)]">
-                        Pushtak-
-                        <span style={{ color: activeLogo.accent }}>Hub</span>
-                      </strong>{' '}
-                      wordmark color
-                    </div>
-                  </div>
-                  <span
-                    className="text-[10px] font-bold px-2.5 py-0.5 rounded-full border"
-                    style={{
-                      color: activeLogo.accent,
-                      borderColor: `${activeLogo.accent}44`,
-                      backgroundColor: `${activeLogo.accent}18`,
-                    }}
-                  >
-                    {activeLogo.name}
-                  </span>
-                </div>
-
-                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-                  {APP_LOGO_OPTIONS.map((opt) => {
-                    const isSelected = appLogoId === opt.id;
-                    return (
-                      <button
-                        key={opt.id}
-                        type="button"
-                        onClick={() => {
-                          onAppLogoChange?.(opt.id);
-                          showToast(`Switched app logo to ${opt.name} ✨`);
-                        }}
-                        className={`m3-press p-2.5 rounded-2xl border flex items-center gap-2.5 text-left transition-all cursor-pointer ${
-                          isSelected
-                            ? 'bg-[var(--surface3)] shadow-xs'
-                            : 'bg-[var(--surface2)] border-[var(--border)] hover:bg-[var(--surface3)]'
-                        }`}
-                        style={
-                          isSelected
-                            ? {
-                                borderColor: opt.accent,
-                                boxShadow: `0 0 0 1px ${opt.accent}55`,
-                              }
-                            : undefined
-                        }
-                      >
-                        <PushtakLogo variant="tile" logoId={opt.id} className="w-9 h-9" />
-                        <div className="min-w-0 flex-1">
-                          <div className="font-bold text-[11px] text-[var(--text)] truncate flex items-center gap-1">
-                            <span className="truncate">{opt.name}</span>
-                            {isSelected && (
-                              <Check
-                                className="w-3.5 h-3.5 shrink-0 stroke-[3]"
-                                style={{ color: opt.accent }}
-                              />
+                            {isFontSelected && (
+                              <Check className="w-4 h-4 text-emerald-500 shrink-0 stroke-[3]" />
                             )}
-                          </div>
-                          <div className="text-[10px] font-serif-title font-bold text-[var(--text2)] truncate">
-                            Pushtak-
-                            <span style={{ color: opt.accent }}>Hub</span>
-                          </div>
-                        </div>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </SettingsCard>
+                </>
+              )}
 
-              <div className="px-1 pt-1 text-[11px] text-[var(--text2)] font-medium">
-                Select your reading ambiance palette. Applied instantly across the entire interface:
-              </div>
-              <div className="bg-[var(--surface2)] border border-[var(--border)] rounded-2xl overflow-hidden divide-y divide-[var(--border)]">
-                {themeOptions.map((item) => {
-                  const ItemIcon = item.icon;
-                  const isActive = theme === item.id;
-                  return (
-                    <button
-                      key={item.id}
-                      onClick={() => {
-                        onThemeChange(item.id);
-                        showToast(`Applied ${item.label} theme ✨`);
-                      }}
-                      className={`w-full p-3.5 flex items-center justify-between transition-colors text-left cursor-pointer ${
-                        isActive ? 'bg-[var(--surface3)]' : 'hover:bg-[var(--surface3)]'
-                      }`}
-                    >
-                      <div className="flex items-center gap-3 min-w-0">
-                        <div className={`w-9 h-9 rounded-xl flex items-center justify-center flex-shrink-0 ${item.bg}`}>
-                          <ItemIcon className="w-4.5 h-4.5" />
-                        </div>
-                        <div className="min-w-0">
-                          <div className={`font-bold text-xs ${isActive ? 'text-[var(--amber)]' : 'text-[var(--text)]'}`}>
-                            {item.label}
-                          </div>
-                          <div className="text-[10px] text-[var(--text2)] truncate">{item.desc}</div>
-                        </div>
-                      </div>
+              {/* SUBSCREEN: BEHAVIOUR, GESTURES & PRIVACY */}
+              {currentScreen === 'behaviour' && (
+                <>
+                  <SettingsCard caption="Navigation & Gestures">
+                    {onToggleSwipeDrawer && (
+                      <CardRow
+                        title="Swipe gesture for left panel"
+                        description="Swipe from the left edge to open the sidebar drawer, and swipe left to dismiss."
+                        control={
+                          <M3Switch
+                            checked={swipeDrawerEnabled}
+                            label="Swipe gesture for left panel"
+                            onChange={(next) => {
+                              onToggleSwipeDrawer(next);
+                              showToast(
+                                next
+                                  ? 'Left panel swipe gesture enabled'
+                                  : 'Left panel swipe gesture disabled'
+                              );
+                            }}
+                          />
+                        }
+                      />
+                    )}
+                  </SettingsCard>
 
-                      <div className="ml-2 flex items-center gap-2.5 flex-shrink-0">
-                        <div
-                          className="w-4 h-4 rounded-full border border-black/40 shadow-xs"
-                          style={{ backgroundColor: item.chipColor }}
-                          title={`Color preview for ${item.label}`}
+                  <SettingsCard caption="Privacy & Network">
+                    <CardRow
+                      title="Strict offline privacy mode"
+                      description="Block all external book cover, metadata, OpenLibrary, and dictionary lookups."
+                      control={
+                        <M3Switch
+                          checked={strictOfflineMode}
+                          label="Strict offline privacy mode"
+                          onChange={(next) => {
+                            setStrictOfflineMode(next);
+                            saveStrictOfflineMode(next);
+                            showToast(
+                              next
+                                ? 'Strict Offline Privacy Mode enabled — external API lookups paused'
+                                : 'Strict Offline Privacy Mode disabled — live metadata lookups active'
+                            );
+                          }}
                         />
-                        <div
-                          className={`w-5 h-5 rounded-full border-2 flex items-center justify-center transition-all ${
-                            isActive
-                              ? 'border-[var(--amber)] bg-[var(--amber)] text-[var(--bg)]'
-                              : 'border-[var(--border2)] bg-transparent'
-                          }`}
+                      }
+                    />
+                  </SettingsCard>
+                </>
+              )}
+
+              {/* SUBSCREEN: UNIFIED SYNC & BACKUP */}
+              {currentScreen === 'sync' && (
+                <SyncBackupPanel
+                  syncBanner={syncBanner}
+                  onOpenCloudSignIn={() => {
+                    onOpenAuthModal?.();
+                  }}
+                  onApplyMergedPayload={(payload) => {
+                    if (onApplyMergedPayload) {
+                      onApplyMergedPayload(payload);
+                    } else if (Array.isArray(payload.books)) {
+                      onImportBooks(payload.books);
+                    }
+                  }}
+                  showToast={showToast}
+                />
+              )}
+
+              {/* SUBSCREEN: IMPORT & EXPORT LIBRARY */}
+              {currentScreen === 'importer' && (
+                <>
+                  {importError && (
+                    <div className="p-3.5 rounded-[22px] bg-red-500/10 border border-red-500/30 text-red-400 flex items-center gap-2 text-xs">
+                      <AlertCircle className="w-4 h-4 shrink-0" />
+                      <span>{importError}</span>
+                    </div>
+                  )}
+
+                  <SettingsCard caption="JSON Library Backups">
+                    <CardRow
+                      title="Export library backup"
+                      description={`Download ${books.length} books, quotes, highlights, and notes as JSON.`}
+                      control={
+                        <button
+                          type="button"
+                          onClick={handleExportJSON}
+                          className="m3-press h-9 px-3.5 rounded-full bg-sky-500/15 hover:bg-sky-500/25 border border-sky-500/30 text-sky-500 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
                         >
-                          {isActive && <Check className="w-3.5 h-3.5 stroke-[3]" />}
+                          <Download className="w-3.5 h-3.5" />
+                          Export JSON
+                        </button>
+                      }
+                    />
+                    <CardRow
+                      title="Import library backup"
+                      description="Restore books and reading history from a Pushtak-Hub JSON file."
+                      control={
+                        <label className="m3-press h-9 px-3.5 rounded-full bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-emerald-500 text-xs font-bold flex items-center gap-1.5 cursor-pointer">
+                          <Upload className="w-3.5 h-3.5" />
+                          Import JSON
+                          <input
+                            type="file"
+                            accept=".json"
+                            onChange={handleImportJSON}
+                            className="hidden"
+                          />
+                        </label>
+                      }
+                    />
+                  </SettingsCard>
+
+                  <SettingsCard caption="Goodreads & StoryGraph CSV">
+                    <CardRow
+                      title="Import Goodreads / StoryGraph CSV"
+                      description="Auto-maps shelves, star ratings, read dates, ISBNs, and reviews."
+                      control={
+                        <label className="m3-press h-9 px-3.5 rounded-full bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-emerald-500 text-xs font-bold flex items-center gap-1.5 cursor-pointer">
+                          <FileSpreadsheet className="w-3.5 h-3.5" />
+                          Import CSV
+                          <input
+                            type="file"
+                            accept=".csv,text/csv"
+                            onChange={handleImportGoodreadsCSV}
+                            className="hidden"
+                          />
+                        </label>
+                      }
+                    />
+                    <CardRow
+                      title="Export Goodreads-compatible CSV"
+                      description="Two-way portability for Goodreads, StoryGraph, and spreadsheets."
+                      control={
+                        <button
+                          type="button"
+                          onClick={handleExportGoodreadsCSV}
+                          className="m3-press h-9 px-3.5 rounded-full bg-teal-500/15 hover:bg-teal-500/25 border border-teal-500/30 text-teal-500 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                        >
+                          <Download className="w-3.5 h-3.5" />
+                          Export CSV
+                        </button>
+                      }
+                    />
+                  </SettingsCard>
+
+                  <SettingsCard caption={`1-Tap Preset Reading Packs (${PRESET_BOOK_PACKS.length})`}>
+                    {PRESET_BOOK_PACKS.map((pack) => (
+                      <CardRow
+                        key={pack.id}
+                        title={pack.name}
+                        description={`${pack.badge} · ${pack.subtitle}`}
+                        control={
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const fresh = instantiatePresetPack(pack, books);
+                              if (fresh.length === 0) {
+                                showToast(`All books from "${pack.name}" are already in your library!`);
+                                return;
+                              }
+                              onImportBooks([...fresh, ...books]);
+                              showToast(`Added ${fresh.length} books from "${pack.name}"`);
+                            }}
+                            className="m3-press h-8 px-3 rounded-full bg-[var(--amber)]/15 hover:bg-[var(--amber)]/25 border border-[var(--amber)]/35 text-[var(--amber)] text-xs font-bold cursor-pointer"
+                          >
+                            + Add Pack
+                          </button>
+                        }
+                      />
+                    ))}
+                  </SettingsCard>
+                </>
+              )}
+
+              {/* SUBSCREEN: READING REPORT & ANALYTICS */}
+              {currentScreen === 'report' && (
+                <>
+                  <SettingsCard caption="Reading Velocity & Progress">
+                    <div className="p-4 space-y-3.5">
+                      <div className="flex items-center justify-between">
+                        <div className="flex items-center gap-2">
+                          <Award className="w-4 h-4 text-[var(--amber)]" />
+                          <span className="font-bold text-[13.5px] text-[var(--text)]">
+                            Library Overview
+                          </span>
                         </div>
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          )}
-
-          {/* SUBSCREEN: READING REPORT & ANALYTICS */}
-          {currentScreen === 'report' && (
-            <div className="space-y-4">
-              {/* Executive Summary Card */}
-              <div className="p-4 bg-gradient-to-br from-[var(--surface2)] to-[var(--surface3)] border border-[var(--border)] rounded-2xl space-y-3">
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2">
-                    <Award className="w-4.5 h-4.5 text-[var(--amber)]" />
-                    <span className="font-bold text-xs text-[var(--text)]">Reading Velocity & Progress</span>
-                  </div>
-                  <span className="text-[10px] text-[var(--amber)] font-mono font-bold bg-[var(--amber)]/10 px-2 py-0.5 rounded-full">
-                    🔥 {reportMetrics.streakDays}-Day Streak
-                  </span>
-                </div>
-
-                {/* 4 Stat Boxes */}
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                  <div className="p-2.5 bg-[var(--surface)] border border-[var(--border)] rounded-xl text-center">
-                    <span className="block font-bold text-base text-[var(--amber)]">{reportMetrics.completedCount}</span>
-                    <span className="text-[10px] text-[var(--text3)]">Books Done</span>
-                  </div>
-                  <div className="p-2.5 bg-[var(--surface)] border border-[var(--border)] rounded-xl text-center">
-                    <span className="block font-bold text-base text-emerald-400">{reportMetrics.readingCount}</span>
-                    <span className="text-[10px] text-[var(--text3)]">Reading Now</span>
-                  </div>
-                  <div className="p-2.5 bg-[var(--surface)] border border-[var(--border)] rounded-xl text-center">
-                    <span className="block font-bold text-base text-sky-400">{reportMetrics.totalPagesRead.toLocaleString()}</span>
-                    <span className="text-[10px] text-[var(--text3)]">Pages Read</span>
-                  </div>
-                  <div className="p-2.5 bg-[var(--surface)] border border-[var(--border)] rounded-xl text-center">
-                    <span className="block font-bold text-base text-purple-400">~{reportMetrics.totalHours}h</span>
-                    <span className="text-[10px] text-[var(--text3)]">Reading Time</span>
-                  </div>
-                </div>
-
-                {/* Status Breakdown Bar */}
-                <div className="space-y-1.5 pt-1">
-                  <div className="flex items-center justify-between text-[10px] text-[var(--text2)]">
-                    <span>Library Status Distribution</span>
-                    <span className="font-semibold">{reportMetrics.completionRate}% Completed</span>
-                  </div>
-                  <div className="w-full h-2.5 bg-[var(--surface)] rounded-full overflow-hidden flex border border-[var(--border)]">
-                    <div
-                      className="h-full bg-emerald-500 transition-all duration-500"
-                      style={{ width: `${(reportMetrics.completedCount / Math.max(1, reportMetrics.total)) * 100}%` }}
-                      title={`Completed: ${reportMetrics.completedCount}`}
-                    />
-                    <div
-                      className="h-full bg-[var(--amber)] transition-all duration-500"
-                      style={{ width: `${(reportMetrics.readingCount / Math.max(1, reportMetrics.total)) * 100}%` }}
-                      title={`Reading: ${reportMetrics.readingCount}`}
-                    />
-                    <div
-                      className="h-full bg-sky-500 transition-all duration-500"
-                      style={{ width: `${(reportMetrics.plannedCount / Math.max(1, reportMetrics.total)) * 100}%` }}
-                      title={`Want to Read: ${reportMetrics.plannedCount}`}
-                    />
-                    <div
-                      className="h-full bg-neutral-500 transition-all duration-500"
-                      style={{ width: `${(reportMetrics.pausedCount / Math.max(1, reportMetrics.total)) * 100}%` }}
-                      title={`On Hold: ${reportMetrics.pausedCount}`}
-                    />
-                  </div>
-                  <div className="flex items-center justify-between text-[9px] text-[var(--text3)] px-0.5">
-                    <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-emerald-500" /> Done ({reportMetrics.completedCount})</span>
-                    <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-[var(--amber)]" /> Reading ({reportMetrics.readingCount})</span>
-                    <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-sky-500" /> Want ({reportMetrics.plannedCount})</span>
-                    <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-neutral-500" /> Hold ({reportMetrics.pausedCount})</span>
-                  </div>
-                </div>
-              </div>
-
-              {/* Top Genres Breakdown */}
-              {reportMetrics.topGenres.length > 0 && (
-                <div className="p-3.5 bg-[var(--surface2)] border border-[var(--border)] rounded-2xl space-y-2">
-                  <div className="font-bold text-xs text-[var(--text)] flex items-center justify-between">
-                    <span>Top Genres in Collection</span>
-                    <span className="text-[10px] text-[var(--text3)]">Average rating: ⭐ {reportMetrics.avgRating}</span>
-                  </div>
-                  <div className="grid grid-cols-2 gap-2">
-                    {reportMetrics.topGenres.map(([genreName, count]) => (
-                      <div key={genreName} className="p-2 bg-[var(--surface3)] rounded-xl flex items-center justify-between">
-                        <span className="text-[11px] font-medium text-[var(--text)] truncate">{genreName}</span>
-                        <span className="text-[10px] font-mono text-[var(--amber)] font-bold px-1.5 py-0.2 rounded bg-[var(--surface)]">
-                          {count}
+                        <span className="text-[11px] text-[var(--amber)] font-mono font-bold bg-[var(--amber)]/12 px-2.5 py-0.5 rounded-full">
+                          {reportMetrics.streakDays}-Day Streak
                         </span>
                       </div>
-                    ))}
+
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                        <div className="p-3 bg-[var(--bg)] rounded-2xl text-center">
+                          <span className="block font-bold text-lg text-[var(--amber)] tabular-nums">
+                            {reportMetrics.completedCount}
+                          </span>
+                          <span className="text-[11px] text-[var(--text3)]">Books Done</span>
+                        </div>
+                        <div className="p-3 bg-[var(--bg)] rounded-2xl text-center">
+                          <span className="block font-bold text-lg text-emerald-500 tabular-nums">
+                            {reportMetrics.readingCount}
+                          </span>
+                          <span className="text-[11px] text-[var(--text3)]">Reading Now</span>
+                        </div>
+                        <div className="p-3 bg-[var(--bg)] rounded-2xl text-center">
+                          <span className="block font-bold text-lg text-sky-500 tabular-nums">
+                            {reportMetrics.totalPagesRead.toLocaleString()}
+                          </span>
+                          <span className="text-[11px] text-[var(--text3)]">Pages Read</span>
+                        </div>
+                        <div className="p-3 bg-[var(--bg)] rounded-2xl text-center">
+                          <span className="block font-bold text-lg text-violet-500 tabular-nums">
+                            ~{reportMetrics.totalHours}h
+                          </span>
+                          <span className="text-[11px] text-[var(--text3)]">Reading Time</span>
+                        </div>
+                      </div>
+
+                      <div className="space-y-1.5 pt-1">
+                        <div className="flex items-center justify-between text-xs text-[var(--text2)]">
+                          <span>Status Distribution</span>
+                          <span className="font-semibold tabular-nums">
+                            {reportMetrics.completionRate}% Completed
+                          </span>
+                        </div>
+                        <div className="w-full h-2.5 bg-[var(--bg)] rounded-full overflow-hidden flex">
+                          <div
+                            className="h-full bg-emerald-500 transition-all duration-500"
+                            style={{
+                              width: `${(reportMetrics.completedCount / Math.max(1, reportMetrics.total)) * 100}%`,
+                            }}
+                          />
+                          <div
+                            className="h-full bg-[var(--amber)] transition-all duration-500"
+                            style={{
+                              width: `${(reportMetrics.readingCount / Math.max(1, reportMetrics.total)) * 100}%`,
+                            }}
+                          />
+                          <div
+                            className="h-full bg-sky-500 transition-all duration-500"
+                            style={{
+                              width: `${(reportMetrics.plannedCount / Math.max(1, reportMetrics.total)) * 100}%`,
+                            }}
+                          />
+                          <div
+                            className="h-full bg-neutral-500 transition-all duration-500"
+                            style={{
+                              width: `${(reportMetrics.pausedCount / Math.max(1, reportMetrics.total)) * 100}%`,
+                            }}
+                          />
+                        </div>
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-[10.5px] text-[var(--text3)] pt-0.5">
+                          <span className="flex items-center gap-1">
+                            <span className="w-2 h-2 rounded-full bg-emerald-500" /> Done ({reportMetrics.completedCount})
+                          </span>
+                          <span className="flex items-center gap-1">
+                            <span className="w-2 h-2 rounded-full bg-[var(--amber)]" /> Reading ({reportMetrics.readingCount})
+                          </span>
+                          <span className="flex items-center gap-1">
+                            <span className="w-2 h-2 rounded-full bg-sky-500" /> To Read ({reportMetrics.plannedCount})
+                          </span>
+                          <span className="flex items-center gap-1">
+                            <span className="w-2 h-2 rounded-full bg-neutral-500" /> On Hold ({reportMetrics.pausedCount})
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                  </SettingsCard>
+
+                  {/* Reading Wrapped Card */}
+                  <div
+                    className="p-4 rounded-[22px] bg-[var(--surface)] border relative overflow-hidden space-y-3 shadow-2xs"
+                    style={{
+                      backgroundImage: `linear-gradient(135deg, ${activeLogo.accent}18 0%, transparent 70%)`,
+                      borderColor: `${activeLogo.accent}44`,
+                    }}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2.5">
+                        <PushtakLogo variant="tile" className="w-9 h-9" />
+                        <div>
+                          <div className="text-[10.5px] font-bold uppercase tracking-wider text-[var(--amber)]">
+                            {new Date().getFullYear()} Reading Wrapped
+                          </div>
+                          <div className="font-serif-title font-bold text-sm text-[var(--text)]">
+                            <PushtakBrandWordmark /> Milestone Card
+                          </div>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          const topGenre = reportMetrics.topGenres[0]?.[0] || 'Literature';
+                          const recap = `Pushtak-Hub ${new Date().getFullYear()} Reading Wrapped\nBooks Completed: ${reportMetrics.completedCount}/${reportMetrics.total}\nPages Turned: ${reportMetrics.totalPagesRead.toLocaleString()} pages (~${reportMetrics.totalHours}h)\nTop Genre: ${topGenre}\nAvg Rating: ${reportMetrics.avgRating}/5.0 · ${reportMetrics.streakDays}-Day Streak`;
+                          try {
+                            await navigator.clipboard.writeText(recap);
+                            showToast('Copied Reading Wrapped card to clipboard!');
+                          } catch {
+                            showToast('Could not copy Reading Wrapped card');
+                          }
+                        }}
+                        className="m3-press px-3 py-1.5 rounded-full bg-[var(--bg)] hover:bg-[var(--surface2)] border border-[var(--border)] text-[11px] font-bold text-[var(--text)] flex items-center gap-1.5 cursor-pointer"
+                      >
+                        <Copy className="w-3.5 h-3.5 text-[var(--amber)]" />
+                        Share Wrapped
+                      </button>
+                    </div>
+
+                    <div className="grid grid-cols-3 gap-2">
+                      <div className="p-2.5 rounded-2xl bg-[var(--bg)]/80">
+                        <div className="text-[10px] uppercase tracking-wider text-[var(--text3)]">
+                          Top Genre
+                        </div>
+                        <div className="font-bold text-xs text-[var(--text)] truncate mt-0.5">
+                          {reportMetrics.topGenres[0]?.[0] || 'General'}
+                        </div>
+                      </div>
+                      <div className="p-2.5 rounded-2xl bg-[var(--bg)]/80">
+                        <div className="text-[10px] uppercase tracking-wider text-[var(--text3)]">
+                          Avg Score
+                        </div>
+                        <div className="font-bold text-xs text-[var(--amber)] mt-0.5">
+                          ★ {reportMetrics.avgRating} / 5.0
+                        </div>
+                      </div>
+                      <div className="p-2.5 rounded-2xl bg-[var(--bg)]/80">
+                        <div className="text-[10px] uppercase tracking-wider text-[var(--text3)]">
+                          Completion
+                        </div>
+                        <div className="font-bold text-xs text-emerald-500 mt-0.5">
+                          {reportMetrics.completionRate}% Rate
+                        </div>
+                      </div>
+                    </div>
                   </div>
-                </div>
+
+                  {/* Export Reading Reports */}
+                  <SettingsCard caption="Export & Share Reports">
+                    <CardRow
+                      title="Download CSV report"
+                      description="Full spreadsheet of progress, ratings, genres, and dates."
+                      control={
+                        <button
+                          type="button"
+                          onClick={handleExportCSVReport}
+                          className="m3-press h-8 px-3 rounded-full bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-500 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                        >
+                          <FileSpreadsheet className="w-3.5 h-3.5" />
+                          CSV
+                        </button>
+                      }
+                    />
+                    <CardRow
+                      title="Download Markdown report"
+                      description="Formatted reading log ready for Obsidian, Notion, or notes."
+                      control={
+                        <button
+                          type="button"
+                          onClick={handleExportMarkdownReport}
+                          className="m3-press h-8 px-3 rounded-full bg-sky-500/15 hover:bg-sky-500/25 text-sky-500 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                        >
+                          <FileText className="w-3.5 h-3.5" />
+                          Markdown
+                        </button>
+                      }
+                    />
+                    <CardRow
+                      title="Copy text summary"
+                      description="Copy a compact summary of your milestones to clipboard."
+                      control={
+                        <button
+                          type="button"
+                          onClick={handleCopySummary}
+                          className="m3-press h-8 px-3 rounded-full bg-[var(--surface2)] hover:bg-[var(--surface3)] text-[var(--text)] text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                        >
+                          <Copy className="w-3.5 h-3.5 text-[var(--amber)]" />
+                          Copy
+                        </button>
+                      }
+                    />
+                    {onOpenInsightsModal && (
+                      <CardRow
+                        title="Series & Activity Graph"
+                        description="Open detailed reading charts and series progression insights."
+                        control={
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onClose();
+                              onOpenInsightsModal();
+                            }}
+                            className="m3-press h-8 px-3 rounded-full bg-[var(--amber)]/15 hover:bg-[var(--amber)]/25 text-[var(--amber)] text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                          >
+                            <Layers className="w-3.5 h-3.5" />
+                            Open
+                          </button>
+                        }
+                      />
+                    )}
+                  </SettingsCard>
+                </>
               )}
 
-              {/* Export Reading Report Actions */}
-              <div className="p-3.5 bg-[var(--surface2)] border border-[var(--border)] rounded-2xl space-y-2.5">
-                <div className="font-bold text-xs text-[var(--amber)]">
-                  Export & Share Reading Report
-                </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  {/* Download CSV */}
-                  <button
-                    onClick={handleExportCSVReport}
-                    className="p-2.5 bg-[var(--surface3)] hover:bg-[var(--surface)] border border-[var(--border)] hover:border-[var(--amber)] rounded-xl flex items-center gap-2.5 text-left transition-all cursor-pointer group"
-                  >
-                    <div className="w-7 h-7 rounded-lg bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 flex items-center justify-center flex-shrink-0">
-                      <FileSpreadsheet className="w-4 h-4" />
-                    </div>
-                    <div className="min-w-0">
-                      <div className="font-bold text-[11px] text-[var(--text)] group-hover:text-emerald-400">
-                        Download CSV Report
+              {/* SUBSCREEN: STORAGE & COVER CACHE */}
+              {currentScreen === 'storage' && (
+                <>
+                  <SettingsCard caption="Local Vault Storage">
+                    <div className="p-4 space-y-3">
+                      <div className="w-full h-3 bg-[var(--bg)] rounded-full overflow-hidden flex">
+                        <div className="h-full bg-[var(--amber)] w-[65%]" title="Books data" />
+                        <div className="h-full bg-sky-400 w-[20%]" title="Quotes" />
+                        <div className="h-full bg-emerald-400 w-[15%]" title="Metadata" />
                       </div>
-                      <div className="text-[9px] text-[var(--text3)]">For Excel, Numbers, Sheets</div>
-                    </div>
-                  </button>
-
-                  {/* Download Markdown */}
-                  <button
-                    onClick={handleExportMarkdownReport}
-                    className="p-2.5 bg-[var(--surface3)] hover:bg-[var(--surface)] border border-[var(--border)] hover:border-[var(--amber)] rounded-xl flex items-center gap-2.5 text-left transition-all cursor-pointer group"
-                  >
-                    <div className="w-7 h-7 rounded-lg bg-blue-500/15 border border-blue-500/30 text-blue-400 flex items-center justify-center flex-shrink-0">
-                      <FileText className="w-4 h-4" />
-                    </div>
-                    <div className="min-w-0">
-                      <div className="font-bold text-[11px] text-[var(--text)] group-hover:text-blue-400">
-                        Download Markdown Report
+                      <div className="grid grid-cols-3 gap-2 text-center">
+                        <div className="p-2.5 bg-[var(--bg)] rounded-2xl">
+                          <span className="block font-bold text-sm text-[var(--amber)] tabular-nums">
+                            {storageMetrics.count}
+                          </span>
+                          <span className="text-[11px] text-[var(--text3)]">Saved Books</span>
+                        </div>
+                        <div className="p-2.5 bg-[var(--bg)] rounded-2xl">
+                          <span className="block font-bold text-sm text-sky-500 tabular-nums">
+                            {storageMetrics.totalQuotes}
+                          </span>
+                          <span className="text-[11px] text-[var(--text3)]">Quotes</span>
+                        </div>
+                        <div className="p-2.5 bg-[var(--bg)] rounded-2xl">
+                          <span className="block font-bold text-sm text-emerald-500 tabular-nums">
+                            {storageMetrics.kb} KB
+                          </span>
+                          <span className="text-[11px] text-[var(--text3)]">Total JSON</span>
+                        </div>
                       </div>
-                      <div className="text-[9px] text-[var(--text3)]">For Obsidian, Notion, Notes</div>
                     </div>
-                  </button>
-                </div>
+                  </SettingsCard>
 
-                {/* Copy Summary */}
-                <button
-                  onClick={handleCopySummary}
-                  className="w-full py-2 px-3 bg-[var(--surface3)] hover:bg-[var(--surface)] border border-[var(--border)] text-[var(--text2)] hover:text-[var(--text)] rounded-xl text-[11px] font-semibold flex items-center justify-center gap-2 transition-colors cursor-pointer"
-                >
-                  <Copy className="w-3.5 h-3.5 text-[var(--amber)]" />
-                  <span>Copy Reading Stats Summary to Clipboard</span>
-                </button>
-              </div>
+                  <SettingsCard caption="Cover Compression Engine">
+                    <div className="p-4 space-y-3">
+                      <div className="flex items-center justify-between">
+                        <span className="text-[13.5px] font-semibold text-[var(--text)] flex items-center gap-2">
+                          <Zap className="w-4 h-4 text-[var(--amber)]" />
+                          Single-Digit KB Thumbnails
+                        </span>
+                        <span className="text-[11px] text-emerald-500 font-mono font-bold">
+                          ~{avgCoverKb} KB avg
+                        </span>
+                      </div>
 
-              {/* Link to deep-dive series charts if available */}
-              {onOpenInsightsModal && (
-                <button
-                  onClick={() => {
-                    onClose();
-                    onOpenInsightsModal();
-                  }}
-                  className="w-full py-2.5 px-3 bg-[var(--surface2)] hover:bg-[var(--surface3)] border border-[var(--border)] hover:border-[var(--amber)] rounded-2xl text-[11px] font-bold text-[var(--amber)] flex items-center justify-center gap-2 transition-all cursor-pointer"
-                >
-                  <Layers className="w-4 h-4" />
-                  <span>View Detailed Calibre Series & BookFusion Activity Graph →</span>
-                </button>
+                      <div className="grid grid-cols-3 gap-2 text-center">
+                        <div className="p-2.5 bg-[var(--bg)] rounded-2xl">
+                          <span className="block font-bold text-sm text-[var(--amber)] tabular-nums">
+                            {booksWithCovers.length}
+                          </span>
+                          <span className="text-[11px] text-[var(--text3)]">Covers Stored</span>
+                        </div>
+                        <div className="p-2.5 bg-[var(--bg)] rounded-2xl">
+                          <span className="block font-bold text-sm text-sky-500 tabular-nums">
+                            {coverKbTotal} KB
+                          </span>
+                          <span className="text-[11px] text-[var(--text3)]">Total Size</span>
+                        </div>
+                        <div className="p-2.5 bg-[var(--bg)] rounded-2xl">
+                          <span className="block font-bold text-sm text-emerald-500 tabular-nums">
+                            {booksMissingCovers.length}
+                          </span>
+                          <span className="text-[11px] text-[var(--text3)]">Missing</span>
+                        </div>
+                      </div>
+
+                      <div className="space-y-2 pt-1">
+                        <button
+                          type="button"
+                          onClick={() => handleFetchMissingCovers(true)}
+                          disabled={isFetchingCovers || isCompressingCovers}
+                          className="m3-press w-full h-10 px-4 bg-[var(--amber)] hover:bg-[var(--amber-light)] text-[var(--amber-contrast)] font-bold rounded-full text-xs flex items-center justify-center gap-2 shadow-xs cursor-pointer disabled:opacity-50"
+                        >
+                          {isFetchingCovers ? (
+                            <>
+                              <M3ExpressiveLoader size="sm" />
+                              <span className="truncate">
+                                Verifying ({compressionProgress.current}/{compressionProgress.total}):{' '}
+                                {fetchStatusTitle || 'In progress...'}
+                              </span>
+                            </>
+                          ) : (
+                            <>
+                              <BookOpen className="w-4 h-4" />
+                              <span>
+                                Verify &amp; Fetch High-Res Covers (
+                                {booksMissingCovers.length > 0
+                                  ? `${booksMissingCovers.length} missing`
+                                  : 'All Books'}
+                                )
+                              </span>
+                            </>
+                          )}
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={handleCompressAllCovers}
+                          disabled={isCompressingCovers || isFetchingCovers}
+                          className="m3-press w-full h-10 px-4 bg-[var(--surface2)] hover:bg-[var(--surface3)] text-[var(--text)] font-semibold rounded-full text-xs flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
+                        >
+                          {isCompressingCovers ? (
+                            <>
+                              <M3ExpressiveLoader size="sm" className="text-[var(--amber)]" />
+                              <span>
+                                Re-Compressing ({compressionProgress.current}/{compressionProgress.total})...
+                              </span>
+                            </>
+                          ) : (
+                            <>
+                              <Zap className="w-4 h-4 text-[var(--amber)]" />
+                              <span>Batch Optimize All Stored Covers</span>
+                            </>
+                          )}
+                        </button>
+                      </div>
+                    </div>
+                  </SettingsCard>
+
+                  <SettingsCard caption="Privacy Architecture">
+                    <div className="p-4 flex items-start gap-3">
+                      <ShieldCheck className="w-5 h-5 text-emerald-500 shrink-0 mt-0.5" />
+                      <div>
+                        <p className="text-[13.5px] font-semibold text-[var(--text)]">
+                          Private &amp; Local-First Storage
+                        </p>
+                        <p className="text-xs text-[var(--text3)] mt-1 leading-relaxed">
+                          All books, reading notes, progress, and quotes are persisted locally inside your browser&apos;s storage engine. Cloud sync only runs when you explicitly connect a provider.
+                        </p>
+                      </div>
+                    </div>
+                  </SettingsCard>
+                </>
+              )}
+
+              {/* SUBSCREEN: ABOUT APP */}
+              {currentScreen === 'about' && (
+                <>
+                  <SettingsCard>
+                    <div className="p-6 text-center space-y-2.5">
+                      <div className="flex justify-center">
+                        <PushtakLogo variant="tile" className="w-16 h-16" />
+                      </div>
+                      <div>
+                        <h3 className="font-serif-title font-bold text-xl text-[var(--text)]">
+                          <PushtakBrandWordmark />
+                        </h3>
+                        <p className="text-xs text-[var(--text3)] font-mono mt-0.5">
+                          Version 1.2.0 (Build 2026.10)
+                        </p>
+                      </div>
+                      <p className="text-xs text-[var(--text2)] leading-relaxed max-w-md mx-auto">
+                        Offline-first book collection manager, reading progress tracker, quote vault, and vocabulary studio.
+                      </p>
+                    </div>
+                  </SettingsCard>
+
+                  <SettingsCard caption="Technical Details">
+                    <CardRow
+                      title="Architecture"
+                      control={<span className="text-xs font-medium text-[var(--text2)]">Local-First React SPA</span>}
+                    />
+                    <CardRow
+                      title="Storage Engine"
+                      control={<span className="text-xs font-medium text-[var(--text2)]">LocalStorage &amp; IndexedDB</span>}
+                    />
+                    <CardRow
+                      title="Active Theme & Logo"
+                      control={
+                        <span className="text-xs font-medium text-[var(--text2)]">
+                          {activePalette.name} · {activeLogo.name}
+                        </span>
+                      }
+                    />
+                  </SettingsCard>
+                </>
               )}
             </div>
           )}
-
-          {/* SUBSCREEN: STORAGE METRICS */}
-          {currentScreen === 'storage' && (
-            <div className="space-y-4">
-              <div className="p-4 bg-[var(--surface2)] border border-[var(--border)] rounded-2xl space-y-3">
-                <div className="flex items-center gap-2 font-bold text-xs text-[var(--amber)]">
-                  <HardDrive className="w-4 h-4" /> Device Local Storage Allocation
-                </div>
-                <div className="w-full h-3 bg-[var(--surface3)] rounded-full overflow-hidden flex border border-[var(--border)]">
-                  <div className="h-full bg-[var(--amber)] w-[65%]" title="Books data" />
-                  <div className="h-full bg-sky-400 w-[20%]" title="Quotes" />
-                  <div className="h-full bg-emerald-400 w-[15%]" title="Metadata" />
-                </div>
-                <div className="grid grid-cols-3 gap-2 text-center text-[10px]">
-                  <div className="p-2 bg-[var(--surface3)] border border-[var(--border)] rounded-xl">
-                    <span className="block font-bold text-xs text-[var(--amber)]">{storageMetrics.count}</span>
-                    <span className="text-[var(--text2)] font-medium">Saved Books</span>
-                  </div>
-                  <div className="p-2 bg-[var(--surface3)] border border-[var(--border)] rounded-xl">
-                    <span className="block font-bold text-xs text-sky-400">{storageMetrics.totalQuotes}</span>
-                    <span className="text-[var(--text2)] font-medium">Quotes</span>
-                  </div>
-                  <div className="p-2 bg-[var(--surface3)] border border-[var(--border)] rounded-xl">
-                    <span className="block font-bold text-xs text-emerald-400">{storageMetrics.kb} KB</span>
-                    <span className="text-[var(--text2)] font-medium">Total JSON</span>
-                  </div>
-                </div>
-              </div>
-
-              {/* Cover Compression Engine Section */}
-              <div className="p-4 bg-[var(--surface2)] border border-[var(--border)] rounded-2xl space-y-3">
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2 font-bold text-xs text-[var(--amber)]">
-                    <Zap className="w-4 h-4 text-[var(--amber)]" /> Cover Compression Engine
-                  </div>
-                  <span className="text-[10px] text-emerald-400 font-mono font-bold bg-emerald-500/10 px-2 py-0.5 rounded-full border border-emerald-500/20">
-                    Single-Digit KB Mode
-                  </span>
-                </div>
-
-                <p className="text-[10px] text-[var(--text2)] leading-relaxed">
-                  All book covers are compressed using canvas WebP/JPEG encoding into ultra-compact ~4KB–15KB high-definition thumbnails.
-                </p>
-
-                <div className="grid grid-cols-3 gap-2 text-center text-[10px]">
-                  <div className="p-2 bg-[var(--surface3)] border border-[var(--border)] rounded-xl">
-                    <span className="block font-bold text-xs text-[var(--amber)]">{booksWithCovers.length}</span>
-                    <span className="text-[var(--text2)] font-medium">Covers Stored</span>
-                  </div>
-                  <div className="p-2 bg-[var(--surface3)] border border-[var(--border)] rounded-xl">
-                    <span className="block font-bold text-xs text-sky-400">{coverKbTotal} KB</span>
-                    <span className="text-[var(--text2)] font-medium">Total Cover Size</span>
-                  </div>
-                  <div className="p-2 bg-[var(--surface3)] border border-[var(--border)] rounded-xl">
-                    <span className="block font-bold text-xs text-emerald-400">{avgCoverKb} KB</span>
-                    <span className="text-[var(--text2)] font-medium">Avg Size / Cover</span>
-                  </div>
-                </div>
-
-                <div className="space-y-2 pt-1">
-                  <button
-                    onClick={handleFetchMissingCovers}
-                    disabled={isFetchingCovers || isCompressingCovers}
-                    className="m3-press w-full py-2.5 px-4 bg-[var(--amber)] hover:bg-[var(--amber-light)] text-[var(--amber-contrast)] font-extrabold rounded-full text-xs flex items-center justify-center gap-2 shadow-sm cursor-pointer disabled:opacity-50"
-                  >
-                    {isFetchingCovers ? (
-                      <>
-                        <M3ExpressiveLoader size="sm" />
-                        <span className="truncate">Fetching Covers ({compressionProgress.current}/{compressionProgress.total}): {fetchStatusTitle || 'In progress...'}</span>
-                      </>
-                    ) : (
-                      <>
-                        <BookOpen className="w-4 h-4" />
-                        <span>Fetch & Compress Missing Covers ({booksMissingCovers.length} books)</span>
-                      </>
-                    )}
-                  </button>
-
-                  <button
-                    onClick={handleCompressAllCovers}
-                    disabled={isCompressingCovers || isFetchingCovers}
-                    className="m3-press w-full py-2.5 px-4 bg-[var(--surface3)] hover:bg-[var(--surface)] border border-[var(--border)] text-[var(--text)] font-bold rounded-full text-xs flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
-                  >
-                    {isCompressingCovers ? (
-                      <>
-                        <M3ExpressiveLoader size="sm" className="text-[var(--amber)]" />
-                        <span>Re-Compressing ({compressionProgress.current}/{compressionProgress.total})...</span>
-                      </>
-                    ) : (
-                      <>
-                        <Zap className="w-4 h-4 text-[var(--amber)]" />
-                        <span>Batch Re-Compress & Optimize All Stored Covers</span>
-                      </>
-                    )}
-                  </button>
-                </div>
-              </div>
-
-              <div className="bg-[var(--surface2)] border border-[var(--border)] rounded-[24px] p-4 space-y-2 text-[11px] text-[var(--text2)]">
-                <div className="font-bold text-[var(--text)] flex items-center gap-2">
-                  <ShieldCheck className="w-4 h-4 text-emerald-500" /> Private & Local-First Storage
-                </div>
-                <p className="leading-relaxed text-[10px] text-[var(--text2)]">
-                  All books, reading notes, progress, and quotes are persisted locally inside your browser's HTML5 LocalStorage engine. Your data never leaves your device.
-                </p>
-              </div>
-            </div>
-          )}
-
-          {/* SUBSCREEN: ABOUT APP */}
-          {currentScreen === 'about' && (
-            <div className="space-y-4 text-center py-2 m3-animate-in">
-              <div className="flex justify-center">
-                <PushtakLogo variant="tile" className="w-16 h-16" />
-              </div>
-              <div>
-                <h3 className="font-serif-title font-bold text-xl text-[var(--text)]">
-                  Pushtak-
-                  <span
-                    className="transition-colors duration-200"
-                    style={{ color: activeLogo.accent }}
-                  >
-                    Hub
-                  </span>
-                </h3>
-                <p className="text-[10px] text-[var(--text2)] font-mono">Version 1.2.0 (Build 2026.10)</p>
-              </div>
-
-              <div className="bg-[var(--surface2)] border border-[var(--border)] rounded-[24px] p-4 text-left space-y-2.5 text-xs">
-                <div className="font-bold text-[var(--amber)] text-xs">About App</div>
-                <p className="text-[11px] text-[var(--text2)] leading-relaxed">
-                  Pushtak-Hub is a high-performance offline book collection manager, reading report generator, and quote repository inspired by Calibre-Web, BookFusion, and Koodo Reader.
-                </p>
-                <div className="pt-2 border-t border-[var(--border)] flex items-center justify-between text-[10px] text-[var(--text2)]">
-                  <span>Architecture</span>
-                  <span className="font-medium text-[var(--text)]">Local-First React SPA</span>
-                </div>
-                <div className="flex items-center justify-between text-[10px] text-[var(--text2)]">
-                  <span>Storage Engine</span>
-                  <span className="font-medium text-[var(--text)]">HTML5 LocalStorage API</span>
-                </div>
-              </div>
-            </div>
-          )}
-        </div>
-
-        {/* Footer */}
-        <div className="p-3.5 bg-[var(--surface2)] border-t border-[var(--border)] flex justify-end flex-shrink-0">
-          <button
-            onClick={onClose}
-            className="m3-press px-6 py-2 bg-[var(--amber)] hover:bg-[var(--amber-light)] text-[var(--amber-contrast)] font-extrabold rounded-full shadow-md cursor-pointer text-xs"
-          >
-            Done
-          </button>
         </div>
       </div>
     </div>

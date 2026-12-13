@@ -78,10 +78,22 @@ export const ReaderModal: React.FC<ReaderModalProps> = ({
   const [fontSize, setFontSize] = useState<number>(17);
   const [readerTheme, setReaderTheme] = useState<ReaderTheme>('mint');
   const [readerLayout, setReaderLayout] = useState<ReaderLayout>('single');
-  const [fontFamily, setFontFamily] = useState<'serif' | 'sans' | 'dyslexic'>('serif');
+  const [fontFamily, setFontFamily] = useState<'serif' | 'sans' | 'dyslexic' | 'custom'>('serif');
+  const [customFontName, setCustomFontName] = useState<string | null>(null);
+  const [marginMode, setMarginMode] = useState<'compact' | 'standard' | 'wide'>('standard');
   const [lineSpacing, setLineSpacing] = useState<number>(1.85);
   const [isBionicMode, setIsBionicMode] = useState<boolean>(false);
   const [isMobileAppearanceOpen, setIsMobileAppearanceOpen] = useState<boolean>(false);
+
+  // ReadEra Pro Page Thumbnail Scrubber & Return-to-Previous-Page Anchor
+  const [isThumbnailStripOpen, setIsThumbnailStripOpen] = useState<boolean>(false);
+  const [previousPageAnchor, setPreviousPageAnchor] = useState<number | null>(null);
+  const [dictDefinitionCard, setDictDefinitionCard] = useState<{
+    word: string;
+    phonetic?: string;
+    partOfSpeech?: string;
+    definition: string;
+  } | null>(null);
 
   // PDF & View Mode State
   const [pdfRecord, setPdfRecord] = useState<{ blob: Blob; url: string; fileName: string } | null>(null);
@@ -358,12 +370,33 @@ export const ReaderModal: React.FC<ReaderModalProps> = ({
   const handlePageChange = (newVal: number, totalFromPdf?: number) => {
     const total = totalFromPdf || book.totalPages || 9999;
     const clamped = Math.max(0, Math.min(total, newVal));
+    if (Math.abs(clamped - currentPages) >= 4) {
+      setPreviousPageAnchor(currentPages);
+    }
     setCurrentPages(clamped);
     if (onUpdateProgress) {
       onUpdateProgress(book.id, clamped);
     }
     if (totalFromPdf && totalFromPdf !== book.totalPages && onUpdateBook) {
       onUpdateBook({ ...book, totalPages: totalFromPdf });
+    }
+  };
+
+  // ReadEra Pro Custom Typography ("My Fonts" .ttf / .otf / .woff2) Upload
+  const handleUploadCustomFont = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const buffer = await file.arrayBuffer();
+      const cleanName = file.name.replace(/\.(ttf|otf|woff2?)$/i, '').replace(/[^a-zA-Z0-9_-]/g, '') || 'MyCustomBookFont';
+      const fontFace = new FontFace(cleanName, buffer);
+      await fontFace.load();
+      (document.fonts as any).add(fontFace);
+      setCustomFontName(cleanName);
+      setFontFamily('custom');
+      showToast(`Loaded custom font "${cleanName}" ✓`);
+    } catch {
+      showToast('Could not load font file. Please select a valid .ttf, .otf, or .woff2 font.');
     }
   };
 
@@ -452,15 +485,47 @@ export const ReaderModal: React.FC<ReaderModalProps> = ({
     setIsQuoteCardOpen(true);
   };
 
-  const handleLookupWord = () => {
+  const handleLookupWord = async () => {
     if (!selectedText) return;
     const cleanWord = selectedText.replace(/[^a-zA-Z]/g, '').toLowerCase();
     if (!cleanWord) return;
 
+    const capitalized = cleanWord.charAt(0).toUpperCase() + cleanWord.slice(1);
+    let definition = `Saved from "${book.title}" (p. ${currentPages || 1}).`;
+    let phonetic: string | undefined;
+    let partOfSpeech: string | undefined;
+
+    const isStrictOffline = localStorage.getItem('pustak_strict_offline_v1') === 'true';
+    if (!isStrictOffline) {
+      try {
+        const res = await fetch(
+          `https://api.dictionaryapi.dev/api/v2/entries/en/${encodeURIComponent(cleanWord)}`
+        );
+        if (res.ok) {
+          const data = await res.json();
+          const first = data?.[0];
+          phonetic = first?.phonetic || first?.phonetics?.find((p: any) => p.text)?.text;
+          const meaning = first?.meanings?.[0];
+          partOfSpeech = meaning?.partOfSpeech;
+          const defText = meaning?.definitions?.[0]?.definition;
+          if (defText) definition = defText;
+        }
+      } catch {}
+    }
+
+    setDictDefinitionCard({
+      word: capitalized,
+      phonetic,
+      partOfSpeech,
+      definition,
+    });
+
     const vocabItem: VocabWord = {
       id: uid(),
-      word: cleanWord.charAt(0).toUpperCase() + cleanWord.slice(1),
-      definition: `Defined during reading "${book.title}".`,
+      word: capitalized,
+      definition,
+      phonetic,
+      partOfSpeech,
       contextSentence: selectedText,
       bookTitle: book.title,
       createdAt: Date.now(),
@@ -471,7 +536,7 @@ export const ReaderModal: React.FC<ReaderModalProps> = ({
     if (onUpdateBook) {
       onUpdateBook({ ...book, vocabWords: updated });
     }
-    showToast(`Added "${vocabItem.word}" to Vocabulary Vault! 📖`);
+    showToast(`Defined "${capitalized}" & added to Unified Vocabulary Vault! 📖`);
     setSelectedText('');
   };
 
@@ -618,16 +683,17 @@ export const ReaderModal: React.FC<ReaderModalProps> = ({
           <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
             {/* Dedicated Exit / Back Button - Always First and Always Clickable */}
             <button
+              type="button"
               onClick={() => {
                 if ('speechSynthesis' in window) window.speechSynthesis.cancel();
                 onClose();
               }}
-              title="Exit Reader (Esc)"
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-black/15 hover:bg-black/25 active:scale-95 text-xs font-bold shrink-0 transition-colors cursor-pointer border border-current/20 shadow-xs"
-              aria-label="Exit Reader"
+              title="Back to Library (Esc)"
+              className="m3-press flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-black/15 hover:bg-black/25 text-xs font-bold shrink-0 transition-colors cursor-pointer border border-current/20 shadow-xs"
+              aria-label="Go Back"
             >
-              <ArrowLeft className="w-4 h-4" />
-              <span className="text-[11px] font-bold">Exit</span>
+              <ArrowLeft className="w-4 h-4 stroke-[2.25]" />
+              <span className="text-[11px] font-bold">Back</span>
             </button>
 
             {/* View Mode Switcher (PDF Document vs Text Reader) if PDF available */}
@@ -835,8 +901,8 @@ export const ReaderModal: React.FC<ReaderModalProps> = ({
                 </button>
               </div>
 
-              {/* Typography Size Controls */}
-              <div className="flex items-center bg-black/10 rounded-lg p-0.5 text-xs">
+              {/* Typography Size, Custom Font ("My Fonts") & Margin Controls */}
+              <div className="flex items-center bg-black/10 rounded-lg p-0.5 text-xs gap-0.5">
                 <button
                   onClick={() => setFontSize((s) => Math.max(12, s - 2))}
                   className="px-2 py-0.5 font-bold hover:bg-black/10 rounded cursor-pointer"
@@ -851,6 +917,32 @@ export const ReaderModal: React.FC<ReaderModalProps> = ({
                   title="Larger text"
                 >
                   A+
+                </button>
+                <label
+                  title="ReadEra Pro 'My Fonts': Load custom .ttf / .otf / .woff2 font file"
+                  className="px-2 py-0.5 font-bold hover:bg-black/15 rounded cursor-pointer text-[10px] text-[var(--amber)] border-l border-current/15"
+                >
+                  {customFontName ? `Font: ${customFontName.slice(0, 8)}` : '+Font'}
+                  <input
+                    type="file"
+                    accept=".ttf,.otf,.woff,.woff2"
+                    onChange={handleUploadCustomFont}
+                    className="hidden"
+                  />
+                </label>
+                <button
+                  onClick={() => {
+                    const order: Array<'compact' | 'standard' | 'wide'> = [
+                      'compact',
+                      'standard',
+                      'wide',
+                    ];
+                    setMarginMode(order[(order.indexOf(marginMode) + 1) % order.length]);
+                  }}
+                  title={`Page Margin Crop: ${marginMode.toUpperCase()} (Click to cycle)`}
+                  className="px-1.5 py-0.5 font-mono text-[10px] hover:bg-black/15 rounded cursor-pointer border-l border-current/15"
+                >
+                  {marginMode === 'compact' ? 'Narrow' : marginMode === 'wide' ? 'Cropped' : 'Std'}
                 </button>
               </div>
             </div>
@@ -1069,6 +1161,37 @@ export const ReaderModal: React.FC<ReaderModalProps> = ({
           </div>
         )}
 
+        {/* ReadEra Pro In-Reader Instant Dictionary Definition Card */}
+        {dictDefinitionCard && (
+          <div className="mx-4 sm:mx-6 mt-3 p-3.5 bg-[var(--surface2)] border border-emerald-500/40 rounded-2xl text-xs space-y-1.5 relative animate-in fade-in z-20">
+            <button
+              onClick={() => setDictDefinitionCard(null)}
+              className="absolute top-2.5 right-2.5 p-1 text-[var(--text2)] hover:text-[var(--text)] cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+            <div className="flex items-center gap-2 flex-wrap">
+              <span className="font-serif-title font-bold text-sm text-emerald-400">
+                {dictDefinitionCard.word}
+              </span>
+              {dictDefinitionCard.phonetic && (
+                <span className="font-mono text-[11px] text-[var(--text3)]">
+                  {dictDefinitionCard.phonetic}
+                </span>
+              )}
+              {dictDefinitionCard.partOfSpeech && (
+                <span className="text-[10px] italic text-[var(--amber)]">
+                  {dictDefinitionCard.partOfSpeech}
+                </span>
+              )}
+              <span className="text-[10px] text-emerald-400/90 font-medium">
+                · Saved to Unified Vocabulary Vault ✓
+              </span>
+            </div>
+            <p className="text-[var(--text)] leading-relaxed">{dictDefinitionCard.definition}</p>
+          </div>
+        )}
+
         {/* Gemini Analysis Output Banner */}
         {aiExplanation && (
           <div className="mx-4 sm:mx-6 mt-3 p-4 bg-[var(--surface2)] border border-[var(--amber)] rounded-xl text-xs space-y-2 relative animate-in fade-in z-20">
@@ -1260,19 +1383,31 @@ export const ReaderModal: React.FC<ReaderModalProps> = ({
             <div
               ref={contentContainerRef}
               onMouseUp={handleTextSelection}
-              className={`flex-1 overflow-y-auto px-5 sm:px-12 py-8 selection:bg-[var(--amber)] selection:text-black ${
+              className={`flex-1 overflow-y-auto py-8 selection:bg-[var(--amber)] selection:text-black ${
+                marginMode === 'compact'
+                  ? 'px-3 sm:px-6'
+                  : marginMode === 'wide'
+                    ? 'px-8 sm:px-20'
+                    : 'px-5 sm:px-12'
+              } ${
                 readerLayout === 'spread'
                   ? 'columns-1 md:columns-2 gap-12 max-w-5xl mx-auto w-full rule-divider'
-                  : 'max-w-3xl mx-auto w-full'
+                  : marginMode === 'compact'
+                    ? 'max-w-4xl mx-auto w-full'
+                    : marginMode === 'wide'
+                      ? 'max-w-2xl mx-auto w-full'
+                      : 'max-w-3xl mx-auto w-full'
               }`}
               style={{
                 fontSize: `${fontSize}px`,
                 fontFamily:
-                  fontFamily === 'serif'
-                    ? "'Playfair Display', Georgia, serif"
-                    : fontFamily === 'dyslexic'
-                    ? "'Comic Sans MS', 'OpenDyslexic', 'Inter', system-ui, sans-serif"
-                    : "'Inter', system-ui, sans-serif",
+                  fontFamily === 'custom' && customFontName
+                    ? `'${customFontName}', Georgia, serif`
+                    : fontFamily === 'serif'
+                      ? "'Lora', Georgia, serif"
+                      : fontFamily === 'dyslexic'
+                        ? "'Comic Sans MS', 'OpenDyslexic', 'Plus Jakarta Sans', system-ui, sans-serif"
+                        : "'Plus Jakarta Sans', system-ui, sans-serif",
                 lineHeight: lineSpacing,
               }}
             >
@@ -1280,6 +1415,75 @@ export const ReaderModal: React.FC<ReaderModalProps> = ({
             </div>
           )}
         </div>
+
+        {/* ReadEra Pro Visual Page Thumbnail Scrubber Strip & Return-to-Previous-Page Pill */}
+        {isThumbnailStripOpen && book.totalPages > 0 && (
+          <div className="px-4 py-2.5 bg-black/25 border-t border-current/15 flex flex-col gap-2 select-none shrink-0 z-20">
+            <div className="flex items-center justify-between text-[11px]">
+              <span className="font-bold text-[var(--amber)]">
+                Visual Page Thumbnail Strip ({book.totalPages} pages)
+              </span>
+              <div className="flex items-center gap-2">
+                {previousPageAnchor !== null && previousPageAnchor !== currentPages && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const target = previousPageAnchor;
+                      setPreviousPageAnchor(null);
+                      handlePageChange(target);
+                    }}
+                    className="px-2.5 py-0.5 rounded-full bg-[var(--amber)] text-black font-bold text-[10px] cursor-pointer"
+                  >
+                    ↩ Return to p. {previousPageAnchor}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setIsThumbnailStripOpen(false)}
+                  className="opacity-75 hover:opacity-100 cursor-pointer"
+                >
+                  Hide
+                </button>
+              </div>
+            </div>
+            <div className="flex items-center gap-2 overflow-x-auto pb-1">
+              {Array.from({ length: Math.min(24, Math.max(6, book.totalPages)) }).map((_, idx) => {
+                const total = book.totalPages || 1;
+                const count = Math.min(24, Math.max(6, total));
+                const pageNum = Math.max(
+                  1,
+                  Math.min(total, Math.round(((idx + 1) / count) * total))
+                );
+                const isCurrent = Math.abs(currentPages - pageNum) <= Math.ceil(total / count / 2);
+                const hasHighlightOnPage = highlights.some(
+                  (h) => Number(h.page) === pageNum
+                );
+                return (
+                  <button
+                    key={idx}
+                    type="button"
+                    onClick={() => handlePageChange(pageNum)}
+                    className={`w-12 h-16 rounded-lg border flex flex-col items-center justify-between p-1.5 shrink-0 cursor-pointer transition-all ${
+                      isCurrent
+                        ? 'bg-[var(--amber)]/25 border-[var(--amber)] scale-105 font-bold'
+                        : 'bg-black/20 border-current/20 opacity-75 hover:opacity-100'
+                    }`}
+                  >
+                    <div className="w-full space-y-0.5">
+                      <div className="h-0.5 w-full bg-current/30 rounded" />
+                      <div className="h-0.5 w-4/5 bg-current/30 rounded" />
+                      <div className="h-0.5 w-full bg-current/30 rounded" />
+                    </div>
+                    {hasHighlightOnPage && (
+                      <span className="w-2 h-2 rounded-full bg-[var(--amber)]" title="Has highlight" />
+                    )}
+                    <span className="font-mono text-[10px] tabular-nums">p.{pageNum}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
 
         {/* Footer: Live Progress Slider & Session Status */}
         <div
@@ -1291,11 +1495,31 @@ export const ReaderModal: React.FC<ReaderModalProps> = ({
               <Clock className="w-3.5 h-3.5 opacity-70" />
               <span className="font-medium text-[11px]">{formattedTimeLeft}</span>
             </div>
-            {sessionMinutes > 0 && (
-              <span className="text-[10px] opacity-75 font-mono hidden sm:inline">
-                ({sessionMinutes}m this session)
-              </span>
+            {book.totalPages > 0 && (
+              <button
+                type="button"
+                onClick={() => setIsThumbnailStripOpen(!isThumbnailStripOpen)}
+                className="px-2.5 py-0.5 rounded-full bg-black/15 hover:bg-black/25 text-[10px] font-bold cursor-pointer"
+                title="Toggle ReadEra Pro Page Thumbnail Strip"
+              >
+                {isThumbnailStripOpen ? 'Hide Pages' : 'Page Thumbnails'}
+              </button>
             )}
+            {previousPageAnchor !== null &&
+              previousPageAnchor !== currentPages &&
+              !isThumbnailStripOpen && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const target = previousPageAnchor;
+                    setPreviousPageAnchor(null);
+                    handlePageChange(target);
+                  }}
+                  className="px-2.5 py-0.5 rounded-full bg-[var(--amber)] text-black font-bold text-[10px] cursor-pointer"
+                >
+                  ↩ p. {previousPageAnchor}
+                </button>
+              )}
           </div>
 
           {/* Quick Exit link in footer as backup for mobile */}

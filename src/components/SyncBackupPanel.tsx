@@ -293,10 +293,10 @@ export const SyncBackupPanel: React.FC<SyncBackupPanelProps> = ({
       </div>
 
       {/* TOP AUTO-SYNC & RULES CARD (360px Safe Mobile-First Alignment) */}
-      <div className="p-3.5 bg-gradient-to-br from-[var(--surface2)] to-[var(--surface3)] border border-[var(--border)] rounded-[22px] space-y-2.5">
+      <div className="p-3.5 bg-gradient-to-br from-[var(--surface2)] to-[var(--surface3)] border border-[var(--border)] rounded-2xl space-y-2.5">
         <div className="flex items-center justify-between gap-2.5">
           <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-8 h-8 rounded-xl bg-[var(--amber)]/15 border border-[var(--amber)]/30 text-[var(--amber)] flex items-center justify-center shrink-0">
+            <div className="w-8 h-8 rounded-xl bg-[var(--amber)]/15 text-[var(--amber)] flex items-center justify-center shrink-0">
               <RefreshCw
                 className={`w-4 h-4 ${
                   syncBanner.status === 'syncing' ? 'animate-spin' : ''

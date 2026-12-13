@@ -1,8 +1,8 @@
 import React, { useState } from 'react';
-import { X, LogOut, CheckCircle2, ShieldCheck } from 'lucide-react';
+import { ArrowLeft, X, LogOut, CheckCircle2, ShieldCheck } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { updateProviderStatus } from '../utils/syncStorage';
-import { PushtakLogo, useAppLogo } from './PushtakLogo';
+import { PushtakLogo, PushtakBrandWordmark } from './PushtakLogo';
 
 interface AuthModalProps {
   isOpen: boolean;
@@ -13,7 +13,6 @@ interface AuthModalProps {
 export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, showToast }) => {
   const { user, loading, loginWithGoogle, logout } = useAuth();
   const [error, setError] = useState<string | null>(null);
-  const activeLogo = useAppLogo();
 
   if (!isOpen) return null;
 
@@ -61,33 +60,38 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, showToast
     <div className="fixed inset-0 z-50 flex items-center justify-center p-3 bg-black/75 backdrop-blur-sm select-none">
       <div className="m3-animate-in bg-[var(--surface)] border border-[var(--border)] rounded-[32px] w-full max-w-sm p-5 shadow-2xl flex flex-col space-y-4 font-sans text-xs">
         {/* Header */}
-        <div className="flex items-center justify-between pb-2.5 border-b border-[var(--border)]">
-          <div className="flex items-center gap-2.5">
-            <PushtakLogo variant="tile" className="w-9 h-9" />
-            <div>
-              <h3 className="font-bold text-sm text-[var(--text)]">
+        <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-[var(--border)]">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Go back"
+              title="Back"
+              className="m3-press w-9 h-9 rounded-full bg-[var(--surface2)] hover:bg-[var(--surface3)] text-[var(--amber)] flex items-center justify-center cursor-pointer shrink-0 transition-colors"
+            >
+              <ArrowLeft className="w-4 h-4 stroke-[2.25]" />
+            </button>
+            <PushtakLogo variant="tile" className="w-8 h-8 shrink-0" />
+            <div className="min-w-0">
+              <h3 className="font-bold text-sm text-[var(--text)] truncate">
                 {user ? (
                   'Google Profile'
                 ) : (
                   <span>
-                    Sign In to Pushtak-
-                    <span
-                      className="transition-colors duration-200"
-                      style={{ color: activeLogo.accent }}
-                    >
-                      Hub
-                    </span>
+                    Sign In to <PushtakBrandWordmark />
                   </span>
                 )}
               </h3>
-              <p className="text-[10px] text-[var(--text3)]">
+              <p className="text-[10px] text-[var(--text3)] truncate">
                 {user ? 'Direct Google OAuth · AppData Sync Ready' : 'Connect Google Drive App Data sync'}
               </p>
             </div>
           </div>
           <button
+            type="button"
             onClick={onClose}
-            className="m3-press p-1.5 rounded-full hover:bg-[var(--surface3)] text-[var(--text2)] hover:text-[var(--text)] cursor-pointer"
+            aria-label="Close"
+            className="m3-press p-1.5 rounded-full hover:bg-[var(--surface3)] text-[var(--text2)] hover:text-[var(--text)] cursor-pointer shrink-0"
           >
             <X className="w-4 h-4" />
           </button>

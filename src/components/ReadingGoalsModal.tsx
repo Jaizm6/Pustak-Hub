@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { X, Award, BookOpen, FileText } from 'lucide-react';
+import { ArrowLeft, X, Award, BookOpen, FileText } from 'lucide-react';
 import { ReadingGoal } from '../types/book';
 import { M3ShapeBadge } from './M3Shapes';
 
@@ -47,13 +47,19 @@ export const ReadingGoalsModal: React.FC<ReadingGoalsModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-xs">
-      <div className="m3-animate-in bg-[var(--surface)] border border-[var(--border)] rounded-[32px] w-full max-w-md p-5 shadow-2xl space-y-5">
+      <div className="m3-animate-in bg-[var(--surface)] border border-[var(--border)] rounded-[28px] w-full max-w-md p-5 shadow-2xl space-y-5">
         {/* Header */}
         <div className="flex items-center justify-between border-b border-[var(--border)] pb-3">
           <div className="flex items-center gap-2.5">
-            <M3ShapeBadge shape="sunny" className="w-9 h-9">
-              <Award className="w-4.5 h-4.5 text-[var(--amber)]" />
-            </M3ShapeBadge>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Go Back"
+              title="Go Back"
+              className="m3-press w-9 h-9 rounded-full bg-[var(--surface2)] hover:bg-[var(--surface3)] text-[var(--amber)] flex items-center justify-center cursor-pointer shrink-0 transition-colors"
+            >
+              <ArrowLeft className="w-4 h-4 stroke-[2.25]" />
+            </button>
             <h3 className="font-serif-title font-bold text-lg text-[var(--text)]">
               {goal.year} Reading Challenge
             </h3>
@@ -66,10 +72,10 @@ export const ReadingGoalsModal: React.FC<ReadingGoalsModalProps> = ({
           </button>
         </div>
 
-        {/* Dual Progress Cards */}
+        {/* Dual Progress Cards (Single-Elevation Tonal) */}
         <div className="space-y-3">
           {/* Books Progress */}
-          <div className="p-3.5 bg-[var(--surface2)] border border-[var(--border)] rounded-[22px] space-y-2">
+          <div className="p-3.5 bg-[var(--surface2)] rounded-2xl space-y-2">
             <div className="flex justify-between items-center text-xs">
               <span className="font-semibold text-[var(--text2)] flex items-center gap-1.5">
                 <BookOpen className="w-3.5 h-3.5 text-[var(--amber)]" />
@@ -92,7 +98,7 @@ export const ReadingGoalsModal: React.FC<ReadingGoalsModalProps> = ({
           </div>
 
           {/* Pages Progress */}
-          <div className="p-3.5 bg-[var(--surface2)] border border-[var(--border)] rounded-[22px] space-y-2">
+          <div className="p-3.5 bg-[var(--surface2)] rounded-2xl space-y-2">
             <div className="flex justify-between items-center text-xs">
               <span className="font-semibold text-[var(--text2)] flex items-center gap-1.5">
                 <FileText className="w-3.5 h-3.5 text-[var(--amber)]" />

@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { X, Camera, Scan, BookOpen, Search, Check, AlertCircle, Loader2 } from 'lucide-react';
+import { ArrowLeft, X, Camera, Scan, BookOpen, Search, Check, AlertCircle, Loader2 } from 'lucide-react';
 import { Html5QrcodeScanner, Html5QrcodeSupportedFormats } from 'html5-qrcode';
 import { Book } from '../types/book';
 import { uid } from '../utils/storage';
@@ -210,19 +210,30 @@ export const IsbnScannerModal: React.FC<IsbnScannerModalProps> = ({
     <div className="fixed inset-0 z-50 flex items-center justify-center p-3 bg-black/80 backdrop-blur-sm animate-in fade-in duration-200 select-none">
       <div className="bg-[var(--surface)] border border-[var(--border)] rounded-3xl w-full max-w-md max-h-[90vh] flex flex-col shadow-2xl overflow-hidden font-sans text-xs">
         {/* Header */}
-        <div className="px-4 py-3 bg-[var(--surface2)] border-b border-[var(--border)] flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <div className="w-8 h-8 rounded-full bg-[var(--amber)]/15 border border-[var(--amber)]/30 flex items-center justify-center text-[var(--amber)]">
+        <div className="px-4 py-3 bg-[var(--surface2)] border-b border-[var(--border)] flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Go back"
+              title="Back"
+              className="m3-press w-9 h-9 rounded-full bg-[var(--surface)] hover:bg-[var(--surface3)] text-[var(--amber)] flex items-center justify-center cursor-pointer shrink-0 transition-colors"
+            >
+              <ArrowLeft className="w-4 h-4 stroke-[2.25]" />
+            </button>
+            <div className="w-8 h-8 rounded-full bg-[var(--amber)]/15 border border-[var(--amber)]/30 flex items-center justify-center text-[var(--amber)] shrink-0">
               <Scan className="w-4.5 h-4.5" />
             </div>
-            <div>
-              <h3 className="font-bold text-sm text-[var(--amber)]">ISBN Barcode Scanner</h3>
-              <p className="text-[10px] text-[var(--text3)]">Scan physical book barcodes to instant-add</p>
+            <div className="min-w-0">
+              <h3 className="font-bold text-sm text-[var(--amber)] truncate">ISBN Barcode Scanner</h3>
+              <p className="text-[10px] text-[var(--text3)] truncate">Scan physical book barcodes to instant-add</p>
             </div>
           </div>
           <button
+            type="button"
             onClick={onClose}
-            className="p-1.5 rounded-full hover:bg-[var(--surface3)] text-[var(--text2)] hover:text-[var(--text)] transition-colors cursor-pointer"
+            aria-label="Close"
+            className="p-1.5 rounded-full hover:bg-[var(--surface3)] text-[var(--text2)] hover:text-[var(--text)] transition-colors cursor-pointer shrink-0"
           >
             <X className="w-5 h-5" />
           </button>

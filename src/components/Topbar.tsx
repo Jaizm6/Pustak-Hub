@@ -1,25 +1,32 @@
-import React, { useState } from 'react';
+import React, { useState, memo } from 'react';
 import {
+  ArrowLeft,
   Search,
   LayoutGrid,
   List,
+  Users,
   Settings,
   SlidersHorizontal,
   X,
   Menu,
   Scan,
   User as UserIcon,
+  Quote as QuoteIcon,
+  Library,
 } from 'lucide-react';
-import { PushtakLogo, useAppLogo } from './PushtakLogo';
+import { PushtakLogo, PushtakBrandWordmark } from './PushtakLogo';
+
+export type LibraryViewMode = 'shelves' | 'grid' | 'list' | 'hubs';
 
 interface TopbarProps {
   title: string;
   searchQuery: string;
   onSearchChange: (q: string) => void;
-  viewMode: 'grid' | 'list';
-  onViewModeChange: (mode: 'grid' | 'list') => void;
+  viewMode: LibraryViewMode;
+  onViewModeChange: (mode: LibraryViewMode) => void;
   onOpenSettings: (screen?: 'main' | 'sync' | 'theme' | 'report' | 'storage' | 'about') => void;
   onOpenVocab: () => void;
+  onOpenQuotesHub?: () => void;
   onOpenIsbnScanner?: () => void;
   onOpenAuthModal?: () => void;
   isFilterPanelOpen: boolean;
@@ -27,15 +34,18 @@ interface TopbarProps {
   activeFilterCount: number;
   isSidebarOpen: boolean;
   onToggleSidebar: () => void;
+  canGoBack?: boolean;
+  onBack?: () => void;
 }
 
-export const Topbar: React.FC<TopbarProps> = ({
+export const Topbar: React.FC<TopbarProps> = memo(({
   title,
   searchQuery,
   onSearchChange,
   viewMode,
   onViewModeChange,
   onOpenSettings,
+  onOpenQuotesHub,
   onOpenIsbnScanner,
   onOpenAuthModal,
   isFilterPanelOpen,
@@ -43,44 +53,62 @@ export const Topbar: React.FC<TopbarProps> = ({
   activeFilterCount,
   isSidebarOpen,
   onToggleSidebar,
+  canGoBack = false,
+  onBack,
 }) => {
   const [isSearchExpanded, setIsSearchExpanded] = useState(false);
-  const activeLogo = useAppLogo();
 
   return (
-    <header className="sticky top-0 z-20 bg-[var(--surface)]/92 backdrop-blur-md border-b border-[var(--border)] pl-2 sm:pl-3 pr-3 sm:pr-5 py-2 sm:py-2.5 flex items-center justify-between gap-2 select-none min-w-0">
-      {/* Pushtak-Hub Branding on Topbar */}
-      <div className="flex items-center gap-1.5 sm:gap-2.5 min-w-0">
+    <header className="sticky top-0 z-20 h-14 bg-[var(--bg)]/95 border-b border-[var(--border)]/70 px-2 sm:px-4 flex items-center justify-between gap-1 sm:gap-2 select-none min-w-0 overflow-hidden">
+      {/* Top-Left Navigation Slot (Consistent <- Back when opened/filtered, plus Menu Drawer toggle) */}
+      <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 shrink-0">
+        {canGoBack && onBack && (
+          <button
+            type="button"
+            onClick={onBack}
+            title="Go Back"
+            aria-label="Go Back"
+            className="m3-press w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-[var(--surface2)] hover:bg-[var(--surface3)] text-[var(--amber)] flex items-center justify-center transition-colors cursor-pointer shrink-0"
+          >
+            <ArrowLeft className="w-4 h-4 stroke-[2.25]" />
+          </button>
+        )}
         <button
           onClick={onToggleSidebar}
           title={isSidebarOpen ? 'Toggle Left Panel' : 'Open Left Panel'}
           aria-label="Toggle Sidebar Menu"
-          className="m3-press p-2 rounded-2xl text-[var(--amber)] hover:bg-[var(--surface2)] active:rounded-full cursor-pointer flex-shrink-0"
+          className={`${
+            canGoBack ? 'hidden sm:flex' : 'flex'
+          } m3-press w-8 h-8 sm:w-9 sm:h-9 rounded-full items-center justify-center text-[var(--text2)] hover:text-[var(--text)] hover:bg-[var(--surface2)]/80 transition-colors cursor-pointer flex-shrink-0`}
         >
-          <Menu className="w-5 h-5 stroke-[2.2]" />
+          <Menu className="w-5 h-5 stroke-[2]" />
         </button>
-        <PushtakLogo variant="tile" className="w-8 h-8 sm:w-9 sm:h-9" />
-        <h2 className="font-serif-title text-base sm:text-xl font-bold text-[var(--text)] tracking-tight truncate">
-          Pushtak-
-          <span
-            className="transition-colors duration-200"
-            style={{ color: activeLogo.accent }}
-          >
-            Hub
-          </span>
-        </h2>
+        <div
+          className={`items-center gap-1.5 sm:gap-2 min-w-0 ${
+            isSearchExpanded ? 'hidden sm:flex' : 'flex'
+          }`}
+        >
+          <PushtakLogo variant="tile" className="w-7 h-7 sm:w-8.5 sm:h-8.5 shrink-0" />
+          <h2 className="font-serif-title text-[15px] sm:text-[19px] font-bold text-[var(--text)] tracking-tight whitespace-nowrap shrink-0">
+            <PushtakBrandWordmark />
+          </h2>
+        </div>
         {title !== 'Pushtak-Hub' && title !== 'Pustak Hub' && (
-          <span className="text-xs sm:text-sm font-medium text-[var(--text2)] border-l border-[var(--border)] pl-2.5 ml-0.5 truncate hidden sm:inline-block">
+          <span className="text-xs sm:text-[13px] font-medium text-[var(--text3)] border-l border-[var(--border2)] pl-2.5 ml-0.5 truncate hidden md:inline-block">
             {title}
           </span>
         )}
       </div>
 
-      {/* Right Controls Container */}
-      <div className="flex items-center gap-1.5 sm:gap-2 flex-shrink-0">
-        {/* Search Expansion Container (M3 Capsule Search) */}
+      {/* Right Controls Container — Fits cleanly inside 360px+ mobile with zero right-edge clipping */}
+      <div
+        className={`flex items-center gap-0.5 sm:gap-1 min-w-0 ${
+          isSearchExpanded ? 'flex-1 sm:flex-initial justify-end' : 'flex-shrink-0'
+        }`}
+      >
+        {/* Search Expansion Container (M3 Frosted Capsule Search) */}
         {isSearchExpanded ? (
-          <div className="m3-animate-in flex items-center gap-1.5 bg-[var(--surface2)] border border-[var(--amber)] rounded-full px-3 py-1.5 w-44 sm:w-64 shadow-xs">
+          <div className="m3-animate-in flex items-center gap-1.5 bg-[var(--surface2)]/90 border border-[var(--amber)]/60 rounded-full px-3 py-1.5 flex-1 max-w-full sm:flex-none sm:w-64 shadow-sm min-w-0">
             <Search className="w-3.5 h-3.5 text-[var(--amber)] flex-shrink-0" />
             <input
               type="text"
@@ -95,7 +123,8 @@ export const Topbar: React.FC<TopbarProps> = ({
                 setIsSearchExpanded(false);
                 if (searchQuery) onSearchChange('');
               }}
-              className="m3-press p-0.5 rounded-full text-[var(--text3)] hover:text-[var(--text)] cursor-pointer"
+              aria-label="Clear and close search"
+              className="m3-press p-0.5 rounded-full text-[var(--text3)] hover:text-[var(--text)] cursor-pointer shrink-0"
             >
               <X className="w-3.5 h-3.5" />
             </button>
@@ -104,71 +133,88 @@ export const Topbar: React.FC<TopbarProps> = ({
           <button
             onClick={() => setIsSearchExpanded(true)}
             title="Search Books"
-            className={`m3-press p-2 sm:p-2.5 border rounded-2xl hover:rounded-full flex items-center justify-center cursor-pointer ${
+            aria-label="Search Books"
+            className={`m3-press w-8 h-8 sm:w-9 sm:h-9 rounded-full flex items-center justify-center transition-colors cursor-pointer shrink-0 ${
               searchQuery
-                ? 'bg-[var(--amber)]/18 border-[var(--amber)] text-[var(--amber)] rounded-full'
-                : 'bg-[var(--surface2)] border-[var(--border)] text-[var(--text2)] hover:text-[var(--text)] hover:bg-[var(--surface3)]'
+                ? 'bg-[var(--amber)]/18 text-[var(--amber)]'
+                : 'text-[var(--text2)] hover:text-[var(--text)] hover:bg-[var(--surface2)]/80'
             }`}
           >
-            <Search className="w-4 h-4" />
+            <Search className="w-[17px] h-[17px] sm:w-[18px] sm:h-[18px]" />
           </button>
         )}
 
-        {/* Connected Button Group for Quick Utilities */}
-        <div className="flex items-center gap-1 bg-[var(--surface2)]/70 p-0.5 rounded-[18px] border border-[var(--border)]">
-          {/* ISBN Barcode Scanner Button */}
-          {onOpenIsbnScanner && (
-            <button
-              onClick={onOpenIsbnScanner}
-              title="Scan ISBN Barcode"
-              aria-label="Scan ISBN Barcode"
-              className="m3-press p-1.5 sm:p-2 hover:bg-[var(--surface3)] rounded-xl hover:rounded-2xl text-[var(--amber)] flex items-center justify-center cursor-pointer"
-            >
-              <Scan className="w-4 h-4" />
-            </button>
+        {/* ISBN Barcode Scanner Button (Desktop/Tablet; mobile uses Add Book / FAB) */}
+        {onOpenIsbnScanner && (
+          <button
+            onClick={onOpenIsbnScanner}
+            title="Scan ISBN Barcode"
+            aria-label="Scan ISBN Barcode"
+            className="hidden sm:flex m3-press w-9 h-9 rounded-full text-[var(--text2)] hover:text-[var(--amber)] hover:bg-[var(--surface2)]/80 items-center justify-center transition-colors cursor-pointer shrink-0"
+          >
+            <Scan className="w-[18px] h-[18px]" />
+          </button>
+        )}
+
+        {/* Quotes & Citations Hub Quick Button */}
+        {onOpenQuotesHub && (
+          <button
+            onClick={onOpenQuotesHub}
+            title="Open Global Quotes & Citations Hub"
+            aria-label="Open Global Quotes & Citations Hub"
+            className="hidden md:flex m3-press w-9 h-9 rounded-full text-[var(--text2)] hover:text-[var(--amber)] hover:bg-[var(--surface2)]/80 items-center justify-center transition-colors cursor-pointer shrink-0"
+          >
+            <QuoteIcon className="w-[17px] h-[17px]" />
+          </button>
+        )}
+
+        {/* 4-Mode View Cycle Button (Shelves · Poster · List · Hubs) */}
+        <button
+          onClick={() => {
+            const order: LibraryViewMode[] = ['shelves', 'grid', 'list', 'hubs'];
+            const next = order[(order.indexOf(viewMode) + 1) % order.length];
+            onViewModeChange(next);
+          }}
+          title={`Current layout: ${viewMode.toUpperCase()} — Click to cycle (Shelves · Poster · List · Hubs)`}
+          aria-label="Cycle Library View Mode"
+          className="m3-press w-8 h-8 sm:w-9 sm:h-9 rounded-full text-[var(--text2)] hover:text-[var(--amber)] hover:bg-[var(--surface2)]/80 flex items-center justify-center transition-colors cursor-pointer shrink-0"
+        >
+          {viewMode === 'shelves' && <Library className="w-[17px] h-[17px] sm:w-[18px] sm:h-[18px]" />}
+          {viewMode === 'grid' && <LayoutGrid className="w-[17px] h-[17px] sm:w-[18px] sm:h-[18px]" />}
+          {viewMode === 'list' && <List className="w-[17px] h-[17px] sm:w-[18px] sm:h-[18px]" />}
+          {viewMode === 'hubs' && <Users className="w-[17px] h-[17px] sm:w-[18px] sm:h-[18px]" />}
+        </button>
+
+        {/* Filter & Sort Toggle Button */}
+        <button
+          onClick={onToggleFilterPanel}
+          title="Filter & Sort Library"
+          aria-label="Filter & Sort Library"
+          className={`m3-press h-8 sm:h-9 min-w-[32px] sm:min-w-[36px] px-1.5 sm:px-2 rounded-full flex items-center justify-center gap-1 transition-colors cursor-pointer shrink-0 ${
+            isFilterPanelOpen || activeFilterCount > 0
+              ? 'bg-[var(--amber)]/18 text-[var(--amber)] font-semibold'
+              : 'text-[var(--text2)] hover:text-[var(--text)] hover:bg-[var(--surface2)]/80'
+          }`}
+        >
+          <SlidersHorizontal className="w-[16px] h-[16px] sm:w-[17px] sm:h-[17px]" />
+          {activeFilterCount > 0 && (
+            <span className="w-4 h-4 bg-[var(--amber)] text-[var(--amber-contrast)] rounded-full text-[9px] font-black flex items-center justify-center tabular-nums">
+              {activeFilterCount}
+            </span>
           )}
+        </button>
 
-          {/* Single View Mode Toggle Button */}
-          <button
-            onClick={() => onViewModeChange(viewMode === 'grid' ? 'list' : 'grid')}
-            title={viewMode === 'grid' ? 'Switch to List View' : 'Switch to Grid View'}
-            aria-label="Toggle View Mode"
-            className="m3-press p-1.5 sm:p-2 hover:bg-[var(--surface3)] rounded-xl hover:rounded-2xl text-[var(--amber)] flex items-center justify-center cursor-pointer"
-          >
-            {viewMode === 'grid' ? (
-              <LayoutGrid className="w-4 h-4" />
-            ) : (
-              <List className="w-4 h-4" />
-            )}
-          </button>
-
-          {/* Filter & Sort Toggle Button */}
-          <button
-            onClick={onToggleFilterPanel}
-            title="Filter & Sort Library"
-            className={`m3-press p-1.5 sm:p-2 rounded-xl hover:rounded-2xl flex items-center gap-1 cursor-pointer ${
-              isFilterPanelOpen || activeFilterCount > 0
-                ? 'bg-[var(--amber)]/20 text-[var(--amber)] font-bold rounded-2xl'
-                : 'text-[var(--text2)] hover:text-[var(--text)] hover:bg-[var(--surface3)]'
-            }`}
-          >
-            <SlidersHorizontal className="w-4 h-4" />
-            {activeFilterCount > 0 && (
-              <span className="w-4 h-4 bg-[var(--amber)] text-[var(--amber-contrast)] rounded-full text-[9px] font-black flex items-center justify-center">
-                {activeFilterCount}
-              </span>
-            )}
-          </button>
-        </div>
+        {/* Subtle Hairline Divider */}
+        <div className="hidden sm:block w-px h-5 bg-[var(--border2)] mx-1" />
 
         {/* Settings Button */}
         <button
           onClick={() => onOpenSettings()}
           title="Settings & Backup"
           aria-label="Open Settings"
-          className="m3-press p-2 sm:p-2.5 bg-[var(--surface2)] border border-[var(--border)] hover:border-[var(--amber-dim)] hover:bg-[var(--surface3)] rounded-2xl hover:rounded-full text-[var(--amber)] flex items-center justify-center cursor-pointer shadow-2xs"
+          className="m3-press w-8 h-8 sm:w-9 sm:h-9 rounded-full text-[var(--text2)] hover:text-[var(--text)] hover:bg-[var(--surface2)]/80 flex items-center justify-center transition-colors cursor-pointer shrink-0"
         >
-          <Settings className="w-4 h-4" />
+          <Settings className="w-[17px] h-[17px] sm:w-[18px] sm:h-[18px]" />
         </button>
 
         {/* User Account & Cloud Sync Button */}
@@ -177,12 +223,14 @@ export const Topbar: React.FC<TopbarProps> = ({
             onClick={onOpenAuthModal}
             title="User Account & Cloud Sync"
             aria-label="User Account & Cloud Sync"
-            className="m3-press p-2 sm:p-2.5 bg-[var(--surface2)] border border-[var(--border)] hover:border-[var(--amber)] hover:bg-[var(--surface3)] rounded-full text-[var(--amber)] flex items-center justify-center cursor-pointer shadow-2xs"
+            className="m3-press w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-[var(--surface2)]/80 hover:bg-[var(--surface3)] border border-[var(--border2)] text-[var(--amber)] flex items-center justify-center transition-colors cursor-pointer shrink-0 ml-0.5"
           >
-            <UserIcon className="w-4 h-4" />
+            <UserIcon className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
           </button>
         )}
       </div>
     </header>
   );
-};
+});
+
+Topbar.displayName = 'Topbar';

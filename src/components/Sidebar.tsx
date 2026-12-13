@@ -1,24 +1,36 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, memo } from 'react';
 import {
   BookOpen,
   Clock,
   Bookmark,
-  CheckCircle2,
-  PauseCircle,
   Plus,
   Tag,
-  Award,
-  PanelLeftClose,
-  Layers,
-  Sparkles,
   BarChart3,
   BookMarked,
   GraduationCap,
   Trash2,
+  Quote as QuoteIcon,
+  Users,
+  Library,
+  LayoutGrid,
+  List,
+  ChevronDown,
+  ChevronRight,
+  ChevronUp,
+  PanelLeftClose,
+  Home,
+  Star,
+  RefreshCw,
+  Moon,
+  Sun,
+  Settings,
+  Award,
 } from 'lucide-react';
-import { ReadingGoal, Shelf } from '../types/book';
+import { Book, ReadingGoal, Shelf, ThemeMode } from '../types/book';
 import { GLOBAL_GENRES, normalizeGenre } from '../utils/genres';
-import { PushtakLogo, useAppLogo } from './PushtakLogo';
+import { PushtakLogo, PushtakBrandWordmark } from './PushtakLogo';
+import { M3ShapeBadge } from './M3Shapes';
+import type { LibraryViewMode } from './Topbar';
 
 interface SidebarProps {
   currentFilter: string;
@@ -28,18 +40,32 @@ interface SidebarProps {
   readingGoal: ReadingGoal;
   seriesList?: { name: string; count: number }[];
   shelves?: Shelf[];
+  readingBooks?: Book[];
+  favoriteBooks?: Book[];
+  onSelectBook?: (book: Book) => void;
   onAddShelf?: (name: string, icon?: string) => void;
   onDeleteShelf?: (id: string) => void;
   onOpenAddModal: () => void;
   onOpenGoalModal: () => void;
   onOpenBookDrop?: () => void;
   onOpenInsights?: () => void;
+  onOpenSettings?: (screen?: 'main' | 'sync' | 'theme' | 'report' | 'storage' | 'about') => void;
   onOpenVocab?: () => void;
+  onOpenQuotesHub?: () => void;
+  quotesCount?: number;
   onOpenCurated?: (shelfId?: string) => void;
   onOpenGenres?: (genre?: string) => void;
   onOpenBin?: () => void;
+  onOpenShelvesView?: () => void;
+  onOpenHubsView?: () => void;
+  onSelectViewMode?: (mode: LibraryViewMode) => void;
+  currentViewMode?: LibraryViewMode;
   binCount?: number;
-  activePage?: 'library' | 'vocab' | 'curated' | 'genres' | 'bin';
+  activePage?: 'library' | 'vocab' | 'quotes' | 'curated' | 'genres' | 'bin';
+  theme?: ThemeMode;
+  onToggleTheme?: () => void;
+  syncStatusLabel?: string;
+  isSyncing?: boolean;
   isOpen: boolean;
   onToggleSidebar: () => void;
   onSetOpen?: (open: boolean) => void;
@@ -47,65 +73,145 @@ interface SidebarProps {
   canSwipe?: boolean;
 }
 
-export const Sidebar: React.FC<SidebarProps> = ({
+const SHELF_ACCENTS = [
+  {
+    cover: 'from-sky-400 to-blue-600',
+    text: 'text-sky-600 dark:text-sky-400',
+    badge: 'bg-sky-500/12 text-sky-600 dark:text-sky-300',
+  },
+  {
+    cover: 'from-violet-500 to-indigo-700',
+    text: 'text-violet-600 dark:text-violet-400',
+    badge: 'bg-violet-500/12 text-violet-600 dark:text-violet-300',
+  },
+  {
+    cover: 'from-fuchsia-500 to-purple-700',
+    text: 'text-fuchsia-600 dark:text-fuchsia-400',
+    badge: 'bg-fuchsia-500/12 text-fuchsia-600 dark:text-fuchsia-300',
+  },
+  {
+    cover: 'from-emerald-400 to-teal-600',
+    text: 'text-emerald-600 dark:text-emerald-400',
+    badge: 'bg-emerald-500/12 text-emerald-600 dark:text-emerald-300',
+  },
+  {
+    cover: 'from-amber-400 to-orange-600',
+    text: 'text-amber-600 dark:text-amber-400',
+    badge: 'bg-amber-500/12 text-amber-600 dark:text-amber-300',
+  },
+  {
+    cover: 'from-rose-400 to-pink-600',
+    text: 'text-rose-600 dark:text-rose-400',
+    badge: 'bg-rose-500/12 text-rose-600 dark:text-rose-300',
+  },
+];
+
+export const Sidebar: React.FC<SidebarProps> = memo(({
   currentFilter,
   onFilterChange,
   counts,
   genres,
-  seriesList,
   shelves = [],
+  readingBooks = [],
+  favoriteBooks = [],
+  onSelectBook,
   onAddShelf,
   readingGoal,
   onOpenAddModal,
   onOpenGoalModal,
   onOpenInsights,
+  onOpenSettings,
   onOpenVocab,
+  onOpenQuotesHub,
+  quotesCount = 0,
   onOpenCurated,
   onOpenGenres,
   onOpenBin,
+  onOpenShelvesView,
+  onOpenHubsView,
+  onSelectViewMode,
+  currentViewMode = 'shelves',
   binCount = 0,
   activePage = 'library',
+  theme = 'dark',
+  onToggleTheme,
+  syncStatusLabel = 'Sync · Google Drive',
+  isSyncing = false,
   isOpen,
   onToggleSidebar,
   onSetOpen,
 }) => {
+  const [isWorkspaceOpen, setIsWorkspaceOpen] = useState(false);
   const [isAddingShelf, setIsAddingShelf] = useState(false);
   const [newShelfName, setNewShelfName] = useState('');
   const [newShelfIcon, setNewShelfIcon] = useState('📚');
-  const activeLogo = useAppLogo();
+  const [readingDeckIdx, setReadingDeckIdx] = useState(0);
+  const [favDeckIdx, setFavDeckIdx] = useState(0);
+  const [hoveredDotLabel, setHoveredDotLabel] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (readingDeckIdx >= readingBooks.length) {
+      setReadingDeckIdx(0);
+    }
+  }, [readingBooks.length, readingDeckIdx]);
+
+  useEffect(() => {
+    if (favDeckIdx >= favoriteBooks.length) {
+      setFavDeckIdx(0);
+    }
+  }, [favoriteBooks.length, favDeckIdx]);
 
   const closeDrawer = () => {
     if (onSetOpen) onSetOpen(false);
     else if (isOpen) onToggleSidebar();
   };
 
-  // Helper: execute navigation action and auto-close the drawer
   const navigateAndClose = (action: () => void) => {
     action();
     closeDrawer();
   };
 
   const completedCount = counts['completed'] || 0;
-  const goalPercent = Math.min(100, Math.round((completedCount / readingGoal.targetBooks) * 100));
+  const totalBooksCount = counts['all'] || 0;
+  const goalPercent = Math.min(100, Math.round((completedCount / Math.max(1, readingGoal.targetBooks)) * 100));
 
-  const allGenreKeys = Array.from(
-    new Set([...Object.keys(genres).map((g) => normalizeGenre(g)), ...GLOBAL_GENRES])
-  ).sort((a, b) => {
-    const countA = genres[a] || 0;
-    const countB = genres[b] || 0;
-    if (countA !== countB) return countB - countA;
-    return a.localeCompare(b);
-  });
+  const populatedGenres = Array.from(
+    new Set(Object.keys(genres).map((g) => normalizeGenre(g)))
+  )
+    .filter((g) => (genres[g] || 0) > 0)
+    .sort((a, b) => (genres[b] || 0) - (genres[a] || 0));
 
-  const filterItems = [
-    { id: 'all', label: 'All Books', icon: BookOpen, count: counts['all'] || 0 },
-    { id: 'reading', label: 'Reading Now', icon: Clock, count: counts['reading'] || 0 },
-    { id: 'planned', label: 'Want to Read', icon: Bookmark, count: counts['planned'] || 0 },
-    { id: 'completed', label: 'Completed', icon: CheckCircle2, count: counts['completed'] || 0 },
-    { id: 'paused', label: 'On Hold', icon: PauseCircle, count: counts['paused'] || 0 },
-  ];
+  const genreTotalCount = populatedGenres.length > 0 ? populatedGenres.length : GLOBAL_GENRES.length;
 
   const allShelves = shelves || [];
+  const currentReadingBook = readingBooks.length > 0 ? readingBooks[readingDeckIdx % readingBooks.length] : null;
+  const currentFavoriteBook = favoriteBooks.length > 0 ? favoriteBooks[favDeckIdx % favoriteBooks.length] : null;
+
+  const isLightTheme = theme === 'light' || theme === 'white' || theme === 'parchment';
+
+  // Ordered identically to the main library switcher: Shelves 1st -> Poster -> List -> Hubs
+  const viewModeItems: Array<{
+    id: LibraryViewMode;
+    label: string;
+    icon: React.ComponentType<{ className?: string }>;
+  }> = [
+    { id: 'shelves', label: 'Shelves', icon: Library },
+    { id: 'grid', label: 'Poster', icon: LayoutGrid },
+    { id: 'list', label: 'List', icon: List },
+    { id: 'hubs', label: 'Hubs', icon: Users },
+  ];
+
+  const handleViewClick = (mode: LibraryViewMode) => {
+    if (onSelectViewMode) {
+      navigateAndClose(() => onSelectViewMode(mode));
+    } else if (mode === 'shelves' && onOpenShelvesView) {
+      navigateAndClose(() => onOpenShelvesView());
+    } else if (mode === 'hubs' && onOpenHubsView) {
+      navigateAndClose(() => onOpenHubsView());
+    } else {
+      navigateAndClose(() => onFilterChange('all'));
+    }
+  };
 
   const handleCreateShelf = (e: React.FormEvent) => {
     e.preventDefault();
@@ -116,6 +222,90 @@ export const Sidebar: React.FC<SidebarProps> = ({
     setNewShelfName('');
     setIsAddingShelf(false);
   };
+
+  const activeWorkspaceLabel =
+    activePage === 'quotes'
+      ? 'Quotes'
+      : activePage === 'vocab'
+        ? 'Vocab'
+        : activePage === 'curated'
+          ? 'Curated'
+          : activePage === 'genres'
+            ? 'Genres'
+            : activePage === 'bin'
+              ? 'Trash Bin'
+              : currentViewMode === 'shelves'
+                ? 'Shelves'
+                : currentViewMode === 'list'
+                  ? 'List View'
+                  : currentViewMode === 'hubs'
+                    ? 'Hubs'
+                    : 'Library';
+
+  // 7 Color-Coded Quick Filter Circles (mirroring JivanLekh's Colors card)
+  const colorDots = [
+    {
+      id: 'all',
+      label: 'All Books',
+      count: totalBooksCount,
+      color: '#F43F5E',
+      isActive: activePage === 'library' && currentFilter === 'all',
+      onClick: () => navigateAndClose(() => onFilterChange('all')),
+    },
+    {
+      id: 'reading',
+      label: 'Reading',
+      count: counts['reading'] || 0,
+      color: '#F97316',
+      isActive: activePage === 'library' && currentFilter === 'reading',
+      onClick: () => navigateAndClose(() => onFilterChange('reading')),
+    },
+    {
+      id: 'planned',
+      label: 'To Read',
+      count: counts['planned'] || 0,
+      color: '#EAB308',
+      isActive: activePage === 'library' && currentFilter === 'planned',
+      onClick: () => navigateAndClose(() => onFilterChange('planned')),
+    },
+    {
+      id: 'completed',
+      label: 'Finished',
+      count: completedCount,
+      color: '#10B981',
+      isActive: activePage === 'library' && currentFilter === 'completed',
+      onClick: () => navigateAndClose(() => onFilterChange('completed')),
+    },
+    {
+      id: 'paused',
+      label: 'On Hold',
+      count: counts['paused'] || 0,
+      color: '#0EA5E9',
+      isActive: activePage === 'library' && currentFilter === 'paused',
+      onClick: () => navigateAndClose(() => onFilterChange('paused')),
+    },
+    {
+      id: 'quotes',
+      label: 'Quotes',
+      count: quotesCount,
+      color: '#8B5CF6',
+      isActive: activePage === 'quotes',
+      onClick: () => navigateAndClose(() => (onOpenQuotesHub ? onOpenQuotesHub() : onFilterChange('all'))),
+    },
+    {
+      id: 'genres',
+      label: 'Genres',
+      count: genreTotalCount,
+      color: '#64748B',
+      isActive: activePage === 'genres',
+      onClick: () => navigateAndClose(() => (onOpenGenres ? onOpenGenres() : onFilterChange('all'))),
+    },
+  ];
+
+  const activeDotLabel =
+    hoveredDotLabel || colorDots.find((d) => d.isActive)?.label || 'All Books';
+
+  const formatCompactCount = (n: number) => (n > 999 ? '999+' : String(n));
 
   return (
     <>
@@ -135,532 +325,687 @@ export const Sidebar: React.FC<SidebarProps> = ({
         data-open={isOpen ? 'true' : 'false'}
         aria-hidden="true"
         onClick={closeDrawer}
-        className="fixed inset-0 z-[70] bg-slate-950/45"
+        className="fixed inset-0 z-[70] bg-black/55"
       />
 
-      {/* 3. Always-Mounted Slide-Over Left Panel */}
+      {/* 3. JivanLekh-Inspired Material 3 Expressive Stacked-Card Sidebar */}
       <aside
         data-drawer-sidebar="true"
         data-open={isOpen ? 'true' : 'false'}
         aria-hidden={!isOpen}
-        className="fixed inset-y-0 left-0 z-[80] w-[288px] sm:w-[304px] bg-[var(--surface)] border-r border-[var(--border)] flex flex-col select-none touch-pan-y overscroll-contain shadow-2xl"
+        className="fixed inset-y-0 left-0 z-[80] w-[294px] sm:w-[310px] bg-[var(--bg)] border-r border-[var(--border)] flex flex-col select-none touch-pan-y overscroll-contain"
       >
-        <div className="flex flex-col h-full min-h-0 p-2.5 sm:p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] gap-2 overflow-hidden">
-          {/* Top Header Card (fixed, shrink-0) */}
-          <div className="flex items-center justify-between gap-1.5 px-2.5 py-2 rounded-[22px] bg-[var(--surface2)] border border-[var(--border)] shadow-2xs shrink-0">
-            <div className="flex items-center gap-2 min-w-0">
-              <PushtakLogo variant="tile" className="w-8 h-8 shrink-0" />
-              <span className="font-serif-title font-bold text-base text-[var(--text)] truncate">
-                Pushtak-
-                <span
-                  className="transition-colors duration-200"
-                  style={{ color: activeLogo.accent }}
-                >
-                  Hub
-                </span>
-              </span>
-            </div>
-            <button
-              type="button"
-              onClick={closeDrawer}
-              title="Close Panel (Ctrl+B or Swipe Left)"
-              aria-label="Close Left Panel"
-              className="w-9 h-9 rounded-2xl bg-[var(--surface3)] hover:bg-[var(--amber)]/20 text-[var(--text2)] hover:text-[var(--amber)] flex items-center justify-center transition active:scale-95 shrink-0 cursor-pointer"
-            >
-              <PanelLeftClose className="w-4 h-4" />
-            </button>
-          </div>
-
-          {/* Middle Scrollable Navigation Content */}
-          <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain space-y-3 pr-0.5">
-            {/* Main Library Filters */}
-            <div className="space-y-1">
-              <div className="px-3 text-[10px] font-bold uppercase tracking-widest text-[var(--text3)] mb-1">
-                Library
-              </div>
-              {filterItems.map((item) => {
-                const Icon = item.icon;
-                const isActive = activePage === 'library' && currentFilter === item.id;
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => navigateAndClose(() => onFilterChange(item.id))}
-                    className={`m3-press w-full flex items-center justify-between px-3.5 py-2 rounded-full text-xs font-medium cursor-pointer ${
-                      isActive
-                        ? 'bg-[var(--amber)]/18 text-[var(--amber)] font-bold border border-[var(--amber)]/30 shadow-2xs'
-                        : 'text-[var(--text2)] hover:bg-[var(--surface2)] hover:text-[var(--text)] border border-transparent'
-                    }`}
-                  >
-                    <div className="flex items-center gap-2.5">
-                      <Icon className={`w-4 h-4 ${isActive ? 'text-[var(--amber)]' : 'opacity-75'}`} />
-                      <span>{item.label}</span>
-                    </div>
-                    <span
-                      className={`text-[10px] px-2 py-0.5 rounded-full font-mono ${
-                        isActive
-                          ? 'bg-[var(--amber)] text-[var(--amber-contrast)] font-extrabold'
-                          : 'bg-[var(--surface2)] text-[var(--text2)]'
-                      }`}
-                    >
-                      {item.count}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-
-            {/* Curated Lists */}
-            <div className="pt-2.5 border-t border-[var(--border)] space-y-1.5">
-              <div className="px-3 text-[10px] font-bold uppercase tracking-widest text-[var(--text3)] flex items-center justify-between gap-1">
-                {onOpenCurated ? (
-                  <button
-                    type="button"
-                    onClick={() => navigateAndClose(() => onOpenCurated())}
-                    className="flex items-center gap-1.5 text-[var(--amber)] hover:underline cursor-pointer"
-                    title="Open Curated Lists Page"
-                  >
-                    <BookMarked className="w-3 h-3 text-[var(--amber)] opacity-85" />
-                    <span>Curated Lists</span>
-                  </button>
-                ) : (
-                  <span className="flex items-center gap-1.5 text-[var(--amber)]">
-                    <Sparkles className="w-3 h-3 text-[var(--amber)] opacity-85" /> Curated Lists
-                  </span>
-                )}
-                <div className="flex items-center gap-1">
-                  {onOpenCurated && (
-                    <button
-                      type="button"
-                      onClick={() => navigateAndClose(() => onOpenCurated())}
-                      title="Open Curated Lists Page"
-                      className="m3-press px-2 py-0.5 rounded-full bg-[var(--surface2)] hover:bg-[var(--surface3)] text-[9px] text-[var(--text2)] hover:text-[var(--amber)] font-bold cursor-pointer"
-                    >
-                      Page
-                    </button>
-                  )}
-                  {onAddShelf && (
-                    <button
-                      type="button"
-                      onClick={() => setIsAddingShelf(!isAddingShelf)}
-                      title="Add a Curated List"
-                      className="m3-press px-2 py-0.5 rounded-full bg-[var(--amber)]/12 hover:bg-[var(--amber)]/20 text-[10px] text-[var(--amber)] flex items-center gap-0.5 font-bold cursor-pointer"
-                    >
-                      <Plus className="w-3 h-3 stroke-[2.5]" /> Add
-                    </button>
-                  )}
+        <div className="flex flex-col h-full min-h-0 p-2.5 sm:p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] gap-2.5 overflow-hidden">
+          {/* CARD 1: Brand Header Card (No back arrow — PanelLeftClose on top-right just like JivanLekh) */}
+          <div className="shrink-0 rounded-[24px] bg-[var(--surface)] border border-[var(--border)] px-3 py-2.5 shadow-[0_2px_10px_rgba(0,0,0,0.06)] flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2.5 min-w-0 flex-1">
+              <PushtakLogo variant="tile" className="w-10 h-10 shrink-0" />
+              <div className="min-w-0">
+                <div className="font-serif-title font-extrabold text-[17.5px] leading-tight text-[var(--text)] truncate">
+                  <PushtakBrandWordmark />
                 </div>
-              </div>
-
-              {isAddingShelf && (
-                <form
-                  onSubmit={handleCreateShelf}
-                  className="m3-animate-in p-2.5 mb-1 rounded-[18px] bg-[var(--surface2)] border border-[var(--amber)]/40 space-y-2 text-xs"
-                >
-                  <input
-                    type="text"
-                    autoFocus
-                    required
-                    placeholder="Shelf name (e.g. Chanakya Neeti)"
-                    value={newShelfName}
-                    onChange={(e) => setNewShelfName(e.target.value)}
-                    className="w-full bg-[var(--surface)] border border-[var(--border)] focus:border-[var(--amber)] rounded-[12px] px-2.5 py-1.5 text-xs text-[var(--text)] outline-none"
-                  />
-                  <div className="flex items-center justify-between gap-1">
-                    <div className="flex items-center gap-1 overflow-x-auto py-0.5 max-w-[125px]">
-                      {['📚', '⭐', '💡', '🧘', '🌿', '🎯', '📖', '🏛️', '🔥', '👑'].map((em) => (
-                        <button
-                          type="button"
-                          key={em}
-                          onClick={() => setNewShelfIcon(em)}
-                          className={`w-6 h-6 rounded-full flex items-center justify-center text-xs cursor-pointer transition-transform active:scale-90 ${
-                            newShelfIcon === em
-                              ? 'bg-[var(--amber)]/30 ring-1 ring-[var(--amber)]'
-                              : 'hover:bg-[var(--surface)]'
-                          }`}
-                        >
-                          {em}
-                        </button>
-                      ))}
-                    </div>
-                    <div className="flex items-center gap-1 shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => setIsAddingShelf(false)}
-                        className="m3-press px-2 py-1 rounded-full text-[10px] text-[var(--text3)] hover:text-[var(--text)] cursor-pointer"
-                      >
-                        Cancel
-                      </button>
-                      <button
-                        type="submit"
-                        className="m3-press px-2.5 py-1 text-[10px] bg-[var(--amber)] text-[var(--amber-contrast)] font-extrabold rounded-full cursor-pointer"
-                      >
-                        Save
-                      </button>
-                    </div>
-                  </div>
-                </form>
-              )}
-
-              <div className="space-y-1 max-h-[164px] overflow-y-auto pr-0.5">
-                {allShelves.map((shelf) => {
-                  const isActive = currentFilter === shelf.id;
-                  const shelfCount = counts[shelf.id] || 0;
-                  return (
-                    <button
-                      key={shelf.id}
-                      type="button"
-                      onClick={() => navigateAndClose(() => onFilterChange(shelf.id))}
-                      className={`m3-seg-item w-full flex items-center justify-between px-3 py-1.5 text-xs font-medium cursor-pointer ${
-                        isActive
-                          ? 'bg-[var(--surface3)] text-[var(--amber)] font-bold shadow-2xs border border-[var(--amber)]/25'
-                          : 'bg-[var(--surface2)]/40 text-[var(--text2)] hover:bg-[var(--surface2)] hover:text-[var(--text)]'
-                      }`}
-                    >
-                      <div className="flex items-center gap-2 truncate">
-                        <span className="text-xs flex-shrink-0">{shelf.icon || '📚'}</span>
-                        <span className="truncate">{shelf.name}</span>
-                      </div>
-                      <span
-                        className={`text-[10px] px-1.5 py-0.5 rounded-full font-mono ${
-                          isActive
-                            ? 'bg-[var(--amber)] text-[var(--amber-contrast)] font-extrabold'
-                            : 'bg-[var(--surface)] text-[var(--text3)]'
-                        }`}
-                      >
-                        {shelfCount}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            {/* Genres */}
-            <div className="pt-2.5 border-t border-[var(--border)] space-y-1.5">
-              <div className="px-3 text-[10px] font-bold uppercase tracking-widest text-[var(--text3)] flex items-center justify-between">
-                {onOpenGenres ? (
-                  <button
-                    type="button"
-                    onClick={() => navigateAndClose(() => onOpenGenres())}
-                    className="hover:text-[var(--amber)] hover:underline cursor-pointer flex items-center gap-1.5"
-                    title="Open Genres Page"
-                  >
-                    <span>Genres</span>
-                  </button>
-                ) : (
-                  <span>Genres</span>
-                )}
-                <div className="flex items-center gap-1">
-                  {onOpenGenres && (
-                    <button
-                      type="button"
-                      onClick={() => navigateAndClose(() => onOpenGenres())}
-                      title="Open Genres Page"
-                      className="m3-press px-2 py-0.5 rounded-full bg-[var(--surface2)] hover:bg-[var(--surface3)] text-[9px] text-[var(--text2)] hover:text-[var(--amber)] font-bold cursor-pointer"
-                    >
-                      Page
-                    </button>
-                  )}
-                  <Tag className="w-3 h-3 opacity-60" />
-                </div>
-              </div>
-              <div className="space-y-1 max-h-[136px] overflow-y-auto pr-1">
-                {allGenreKeys.map((genre) => {
-                  const count = genres[genre] || 0;
-                  const filterId = `genre:${genre}`;
-                  const isActive =
-                    currentFilter === filterId || currentFilter === `genre:${genre.toLowerCase()}`;
-                  return (
-                    <button
-                      key={genre}
-                      type="button"
-                      onClick={() => navigateAndClose(() => onFilterChange(filterId))}
-                      className={`m3-seg-item w-full flex items-center justify-between px-3 py-1.5 text-xs cursor-pointer ${
-                        isActive
-                          ? 'bg-[var(--surface3)] text-[var(--amber)] font-semibold border border-[var(--amber)]/25'
-                          : 'bg-[var(--surface2)]/40 text-[var(--text2)] hover:bg-[var(--surface2)] hover:text-[var(--text)]'
-                      }`}
-                    >
-                      <span className="truncate">{genre}</span>
-                      {count > 0 && (
-                        <span
-                          className={`text-[10px] px-1.5 py-0.5 rounded-full font-mono ${
-                            isActive
-                              ? 'bg-[var(--amber)] text-[var(--amber-contrast)] font-extrabold'
-                              : 'bg-[var(--surface)] text-[var(--text3)]'
-                          }`}
-                        >
-                          {count}
-                        </span>
-                      )}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            {/* Calibre-Web Series Navigation */}
-            {seriesList && seriesList.length > 0 && (
-              <div className="pt-2.5 border-t border-[var(--border)] space-y-1.5">
-                <div className="px-3 text-[10px] font-bold uppercase tracking-widest text-[var(--text3)] flex items-center justify-between">
-                  <span>Series (Calibre)</span>
-                  <Layers className="w-3 h-3 opacity-65 text-[var(--amber)]" />
-                </div>
-                <div className="space-y-1 max-h-[116px] overflow-y-auto pr-1">
-                  {seriesList.map((s) => {
-                    const filterId = `series:${s.name}`;
-                    const isActive = currentFilter === filterId;
-                    return (
-                      <button
-                        key={s.name}
-                        type="button"
-                        onClick={() => navigateAndClose(() => onFilterChange(filterId))}
-                        className={`m3-seg-item w-full flex items-center justify-between px-3 py-1.5 text-xs cursor-pointer ${
-                          isActive
-                            ? 'bg-[var(--surface3)] text-[var(--amber)] font-semibold border border-[var(--amber)]/25'
-                            : 'bg-[var(--surface2)]/40 text-[var(--text2)] hover:bg-[var(--surface2)] hover:text-[var(--text)]'
-                        }`}
-                      >
-                        <span className="truncate">{s.name}</span>
-                        <span
-                          className={`text-[10px] px-1.5 py-0.5 rounded-full font-mono ${
-                            isActive
-                              ? 'bg-[var(--amber)] text-[var(--amber-contrast)] font-extrabold'
-                              : 'bg-[var(--surface)] text-[var(--text3)]'
-                          }`}
-                        >
-                          {s.count}
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
-
-            {/* Reading Hub Quick Tools */}
-            {(onOpenInsights || onOpenVocab) && (
-              <div className="pt-2.5 border-t border-[var(--border)] space-y-1">
-                <div className="px-3 text-[10px] font-bold uppercase tracking-widest text-[var(--text3)] mb-1">
-                  Reading Hub
-                </div>
-                {onOpenInsights && (
-                  <button
-                    type="button"
-                    onClick={() => navigateAndClose(() => onOpenInsights())}
-                    className="m3-seg-item w-full flex items-center justify-between px-3 py-2 text-xs font-medium bg-[var(--surface2)]/45 text-[var(--text2)] hover:bg-[var(--surface2)] hover:text-[var(--text)] cursor-pointer"
-                  >
-                    <div className="flex items-center gap-2">
-                      <BarChart3 className="w-3.5 h-3.5 text-[var(--amber)]" />
-                      <span>Reading Report & Stats</span>
-                    </div>
-                    <span className="text-[10px] text-[var(--amber)] font-mono font-bold">🔥 5d</span>
-                  </button>
-                )}
-                {onOpenVocab && (
-                  <button
-                    type="button"
-                    onClick={() => navigateAndClose(() => onOpenVocab())}
-                    className="m3-seg-item w-full flex items-center justify-between px-3 py-2 text-xs font-medium bg-[var(--surface2)]/45 text-[var(--text2)] hover:bg-[var(--surface2)] hover:text-[var(--text)] cursor-pointer"
-                  >
-                    <div className="flex items-center gap-2">
-                      <GraduationCap className="w-3.5 h-3.5 text-[var(--amber)]" />
-                      <span>Vocabulary Vault</span>
-                    </div>
-                  </button>
-                )}
-              </div>
-            )}
-
-            {/* 30-Day Bin Button */}
-            {onOpenBin && (
-              <div className="pt-2 border-t border-[var(--border)]">
                 <button
                   type="button"
-                  onClick={() => navigateAndClose(() => onOpenBin())}
-                  className={`m3-press w-full flex items-center justify-between px-3.5 py-2 rounded-full text-xs font-medium cursor-pointer ${
-                    activePage === 'bin'
-                      ? 'bg-[var(--amber)]/18 text-[var(--amber)] font-bold border border-[var(--amber)]/30 shadow-2xs'
-                      : 'text-[var(--text2)] hover:bg-[var(--surface2)] hover:text-[var(--text)] border border-transparent'
-                  }`}
+                  onClick={() => navigateAndClose(() => onOpenSettings?.('sync'))}
+                  className="text-[11px] text-[var(--text3)] hover:text-[var(--amber)] font-medium truncate mt-0.5 block max-w-full text-left transition-colors cursor-pointer"
+                  title="Open Cloud Sync & Backup"
                 >
-                  <div className="flex items-center gap-2.5">
-                    <Trash2 className={`w-4 h-4 ${activePage === 'bin' ? 'text-[var(--amber)]' : 'opacity-75'}`} />
-                    <span>Bin</span>
-                  </div>
-                  <span
-                    className={`text-[10px] px-2 py-0.5 rounded-full font-mono ${
-                      activePage === 'bin'
-                        ? 'bg-[var(--amber)] text-[var(--amber-contrast)] font-extrabold'
-                        : 'bg-[var(--surface2)] text-[var(--text2)]'
-                    }`}
-                  >
-                    {binCount}
-                  </span>
+                  {syncStatusLabel}
                 </button>
               </div>
-            )}
+            </div>
 
-            {/* Reading Challenge Card (M3 Expressive Tonal Card) */}
-            <div className="pt-2.5 border-t border-[var(--border)]">
+            <div className="flex items-center gap-1.5 shrink-0">
+              {onOpenInsights && (
+                <button
+                  type="button"
+                  onClick={() => navigateAndClose(() => onOpenInsights())}
+                  title="Reading Insights & Reports"
+                  aria-label="Reading Insights"
+                  className="m3-press w-9 h-9 rounded-full bg-[var(--surface2)] hover:bg-[var(--surface3)] text-[var(--text2)] hover:text-[var(--text)] flex items-center justify-center transition-colors cursor-pointer"
+                >
+                  <BarChart3 className="w-4 h-4" />
+                </button>
+              )}
               <button
                 type="button"
-                onClick={() => navigateAndClose(() => onOpenGoalModal())}
-                className="m3-press w-full text-left p-3.5 rounded-[22px] bg-[var(--surface2)] hover:bg-[var(--surface3)] border border-[var(--border)] hover:border-[var(--amber-dim)] group cursor-pointer shadow-2xs"
+                onClick={closeDrawer}
+                title="Collapse Left Panel (Ctrl+B)"
+                aria-label="Collapse Left Panel"
+                className="m3-press w-9 h-9 rounded-full bg-[var(--surface2)] hover:bg-[var(--surface3)] text-[var(--text2)] hover:text-[var(--text)] flex items-center justify-center transition-colors cursor-pointer"
               >
-                <div className="flex items-center justify-between mb-2">
-                  <span className="text-xs font-semibold text-[var(--amber)] flex items-center gap-1.5">
-                    <Award className="w-3.5 h-3.5" /> {readingGoal.year} Challenge
-                  </span>
-                  <span className="text-[11px] text-[var(--text2)] font-mono font-medium">
-                    {completedCount}/{readingGoal.targetBooks}
-                  </span>
-                </div>
-                <div className="relative w-full h-2 bg-[var(--surface)] rounded-full overflow-hidden mb-1.5 border border-[var(--border)] flex items-center">
-                  <div
-                    className="h-full bg-[var(--amber)] transition-all duration-500 ease-[cubic-bezier(0.2,0,0,1)] rounded-full"
-                    style={{ width: `${goalPercent}%` }}
-                  />
-                  {goalPercent < 98 && (
-                    <span className="absolute right-0.5 w-1 h-1 rounded-full bg-[var(--amber)]/50" />
-                  )}
-                </div>
-                <p className="text-[10px] text-[var(--text3)] group-hover:text-[var(--text2)] transition-colors">
-                  {goalPercent}% completed (
-                  {readingGoal.targetBooks - completedCount > 0
-                    ? `${readingGoal.targetBooks - completedCount} more to go`
-                    : 'Goal reached! 🎉'}
-                  )
-                </p>
+                <PanelLeftClose className="w-4 h-4" />
               </button>
             </div>
           </div>
 
-          {/* Bottom Docked Action Bar (fixed, shrink-0) */}
-          <div className="shrink-0 pt-1 border-t border-[var(--border)]">
+          {/* SCROLLABLE MIDDLE CARDS STACK */}
+          <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain space-y-2.5 pr-0.5 no-scrollbar">
+            {/* CARD 2: Expandable Workspace / Library Switcher Pill (JivanLekh "Personal [9] v" pattern) */}
+            <div className="rounded-[24px] bg-[var(--surface)] border border-[var(--border)] shadow-[0_2px_10px_rgba(0,0,0,0.05)] overflow-hidden">
+              <button
+                type="button"
+                onClick={() => setIsWorkspaceOpen((prev) => !prev)}
+                className="w-full px-2.5 py-2 flex items-center justify-between gap-2 hover:bg-[var(--surface2)]/40 transition-colors cursor-pointer"
+              >
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <span className="w-8 h-8 rounded-full bg-emerald-500/15 text-emerald-500 flex items-center justify-center shrink-0">
+                    <Home className="w-4 h-4" />
+                  </span>
+                  <span className="text-[13.5px] font-bold text-[var(--text)] truncate">
+                    {activeWorkspaceLabel}
+                  </span>
+                  <span className="px-2 py-0.5 rounded-full bg-[var(--surface2)] text-[11px] font-bold font-mono tabular-nums text-[var(--text2)]">
+                    {totalBooksCount}
+                  </span>
+                </div>
+                <span className="w-7 h-7 rounded-full bg-[var(--surface2)] text-[var(--text3)] flex items-center justify-center shrink-0">
+                  <ChevronDown
+                    className={`w-4 h-4 transition-transform duration-200 ${
+                      isWorkspaceOpen ? 'rotate-180' : ''
+                    }`}
+                  />
+                </span>
+              </button>
+
+              {isWorkspaceOpen && (
+                <div className="px-2.5 pb-2.5 pt-1 border-t border-[var(--border)]/60 space-y-2">
+                  {/* View Mode Switcher: Shelves -> Poster -> List -> Hubs */}
+                  <div className="grid grid-cols-4 gap-1">
+                    {viewModeItems.map((item) => {
+                      const Icon = item.icon;
+                      const isActive =
+                        activePage === 'library' &&
+                        currentViewMode === item.id &&
+                        (item.id === 'shelves' || item.id === 'hubs' || currentFilter === 'all');
+                      return (
+                        <button
+                          key={item.id}
+                          type="button"
+                          onClick={() => handleViewClick(item.id)}
+                          className={`m3-press flex flex-col items-center justify-center gap-1 py-2 px-1 rounded-2xl text-[10.5px] font-semibold transition-colors cursor-pointer ${
+                            isActive
+                              ? 'bg-[var(--amber)]/18 text-[var(--amber)]'
+                              : 'bg-[var(--surface2)]/70 text-[var(--text2)] hover:text-[var(--text)] hover:bg-[var(--surface2)]'
+                          }`}
+                        >
+                          <Icon className="w-3.5 h-3.5" />
+                          <span className="truncate">{item.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {/* Quick Vaults & Reading Goal */}
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {onOpenQuotesHub && (
+                      <button
+                        type="button"
+                        onClick={() => navigateAndClose(() => onOpenQuotesHub())}
+                        className={`m3-press flex items-center justify-between px-2.5 py-2 rounded-2xl text-[11.5px] font-semibold transition-colors cursor-pointer ${
+                          activePage === 'quotes'
+                            ? 'bg-[var(--amber)]/16 text-[var(--amber)]'
+                            : 'bg-[var(--surface2)]/60 hover:bg-[var(--surface2)] text-[var(--text2)]'
+                        }`}
+                      >
+                        <span className="flex items-center gap-1.5 truncate">
+                          <QuoteIcon className="w-3.5 h-3.5 shrink-0" />
+                          Quotes
+                        </span>
+                        <span className="text-[10px] font-mono tabular-nums opacity-75">{quotesCount}</span>
+                      </button>
+                    )}
+
+                    {onOpenVocab && (
+                      <button
+                        type="button"
+                        onClick={() => navigateAndClose(() => onOpenVocab())}
+                        className={`m3-press flex items-center justify-between px-2.5 py-2 rounded-2xl text-[11.5px] font-semibold transition-colors cursor-pointer ${
+                          activePage === 'vocab'
+                            ? 'bg-[var(--amber)]/16 text-[var(--amber)]'
+                            : 'bg-[var(--surface2)]/60 hover:bg-[var(--surface2)] text-[var(--text2)]'
+                        }`}
+                      >
+                        <span className="flex items-center gap-1.5 truncate">
+                          <GraduationCap className="w-3.5 h-3.5 shrink-0" />
+                          Vocab
+                        </span>
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={() => navigateAndClose(() => onOpenGoalModal())}
+                      className="m3-press flex items-center justify-between px-2.5 py-2 rounded-2xl bg-[var(--surface2)]/60 hover:bg-[var(--surface2)] text-[var(--text2)] text-[11.5px] font-semibold transition-colors cursor-pointer"
+                    >
+                      <span className="flex items-center gap-1.5 truncate">
+                        <Award className="w-3.5 h-3.5 text-[var(--amber)] shrink-0" />
+                        Goal {readingGoal.year}
+                      </span>
+                      <span className="text-[10px] font-mono tabular-nums text-[var(--amber)] font-bold">
+                        {goalPercent}%
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => navigateAndClose(() => onOpenAddModal())}
+                      className="m3-press flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-2xl bg-[var(--amber)] hover:bg-[var(--amber-light)] text-[var(--amber-contrast)] text-[11.5px] font-bold transition-colors cursor-pointer"
+                    >
+                      <Plus className="w-3.5 h-3.5 stroke-[2.5]" />
+                      Add Book
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* CARD 3: Stacked Deck — READING NOW (Mint/Emerald card matching JivanLekh PINNED NOTES) */}
+            <div className="relative">
+              <div className="relative z-10 rounded-[22px] bg-[var(--surface)] border border-emerald-500/35 shadow-[0_2px_10px_rgba(16,185,129,0.08)] overflow-hidden">
+                <div className="flex items-center gap-2.5 px-3 py-2.5 bg-emerald-500/[0.04]">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (currentReadingBook && onSelectBook) {
+                        navigateAndClose(() => onSelectBook(currentReadingBook));
+                      } else {
+                        navigateAndClose(() => onFilterChange('reading'));
+                      }
+                    }}
+                    className="flex items-center gap-2.5 min-w-0 flex-1 text-left cursor-pointer group"
+                  >
+                    <M3ShapeBadge
+                      shape="cookie8"
+                      className="w-10 h-10 shrink-0"
+                      fillClassName="fill-emerald-500/18"
+                      strokeClassName="stroke-emerald-500/35"
+                    >
+                      <BookOpen className="w-4 h-4 text-emerald-500" />
+                    </M3ShapeBadge>
+
+                    <div className="min-w-0 flex-1">
+                      <div className="text-[10.5px] font-extrabold uppercase tracking-wider text-emerald-600 dark:text-emerald-400 leading-tight">
+                        Reading Now ({readingBooks.length})
+                      </div>
+                      {currentReadingBook ? (
+                        <>
+                          <div className="text-[12.5px] font-extrabold uppercase tracking-tight text-[var(--text)] group-hover:text-emerald-500 truncate mt-0.5 transition-colors">
+                            {currentReadingBook.title}
+                          </div>
+                          <div className="text-[11px] text-[var(--text3)] truncate mt-0.5">
+                            {currentReadingBook.author || 'Unknown Author'}
+                            {currentReadingBook.totalPages > 0
+                              ? ` · ${Math.min(
+                                  100,
+                                  Math.round(((currentReadingBook.pagesRead || 0) / currentReadingBook.totalPages) * 100)
+                                )}%`
+                              : ''}
+                          </div>
+                        </>
+                      ) : (
+                        <>
+                          <div className="text-[12.5px] font-bold text-[var(--text2)] mt-0.5">Nil</div>
+                          <div className="text-[11px] text-[var(--text3)] truncate">
+                            No books currently reading
+                          </div>
+                        </>
+                      )}
+                    </div>
+                  </button>
+
+                  {readingBooks.length > 1 && (
+                    <div className="flex flex-col items-center justify-center pl-2 border-l border-emerald-500/20 shrink-0 gap-0.5">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setReadingDeckIdx((i) => (i - 1 + readingBooks.length) % readingBooks.length)
+                        }
+                        aria-label="Previous reading book"
+                        className="p-0.5 rounded-md text-[var(--text3)] hover:text-emerald-500 hover:bg-emerald-500/10 transition-colors cursor-pointer"
+                      >
+                        <ChevronUp className="w-3.5 h-3.5" />
+                      </button>
+                      <span className="text-[10px] font-bold font-mono tabular-nums text-[var(--text2)] leading-none">
+                        {(readingDeckIdx % readingBooks.length) + 1}/{readingBooks.length}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setReadingDeckIdx((i) => (i + 1) % readingBooks.length)}
+                        aria-label="Next reading book"
+                        className="p-0.5 rounded-md text-[var(--text3)] hover:text-emerald-500 hover:bg-emerald-500/10 transition-colors cursor-pointer"
+                      >
+                        <ChevronDown className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </div>
+              {readingBooks.length > 1 && (
+                <div
+                  aria-hidden="true"
+                  className="mx-3.5 h-1.5 -mt-0.5 rounded-b-xl border-x border-b border-emerald-500/30 bg-emerald-500/[0.07]"
+                />
+              )}
+            </div>
+
+            {/* CARD 4: Stacked Deck — FAVORITES (Warm Gold/Amber card matching JivanLekh FAVORITES) */}
+            <div className="relative">
+              <div className="relative z-10 rounded-[22px] bg-[var(--surface)] border border-amber-400/40 shadow-[0_2px_10px_rgba(245,158,11,0.08)] overflow-hidden">
+                <div className="flex items-center gap-2.5 px-3 py-2.5 bg-amber-400/[0.04]">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (currentFavoriteBook && onSelectBook) {
+                        navigateAndClose(() => onSelectBook(currentFavoriteBook));
+                      } else {
+                        navigateAndClose(() => onFilterChange('favorites'));
+                      }
+                    }}
+                    className="flex items-center gap-2.5 min-w-0 flex-1 text-left cursor-pointer group"
+                  >
+                    <M3ShapeBadge
+                      shape="cookie6"
+                      className="w-10 h-10 shrink-0"
+                      fillClassName="fill-amber-400/22"
+                      strokeClassName="stroke-amber-400/40"
+                    >
+                      <Star className="w-4 h-4 text-amber-500 fill-amber-500" />
+                    </M3ShapeBadge>
+
+                    <div className="min-w-0 flex-1">
+                      <div className="text-[10.5px] font-extrabold uppercase tracking-wider text-amber-600 dark:text-amber-400 leading-tight">
+                        Favorites ({favoriteBooks.length})
+                      </div>
+                      {currentFavoriteBook ? (
+                        <>
+                          <div className="text-[12.5px] font-extrabold uppercase tracking-tight text-[var(--text)] group-hover:text-amber-500 truncate mt-0.5 transition-colors">
+                            {currentFavoriteBook.title}
+                          </div>
+                          <div className="text-[11px] text-[var(--text3)] truncate mt-0.5">
+                            {currentFavoriteBook.author || 'Unknown Author'}
+                            {currentFavoriteBook.rating > 0 ? ` · ★ ${currentFavoriteBook.rating}` : ''}
+                          </div>
+                        </>
+                      ) : (
+                        <>
+                          <div className="text-[12.5px] font-bold text-[var(--text2)] mt-0.5">Nil</div>
+                          <div className="text-[11px] text-[var(--text3)] truncate">
+                            No favorite books yet
+                          </div>
+                        </>
+                      )}
+                    </div>
+                  </button>
+
+                  {favoriteBooks.length > 1 && (
+                    <div className="flex flex-col items-center justify-center pl-2 border-l border-amber-400/25 shrink-0 gap-0.5">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setFavDeckIdx((i) => (i - 1 + favoriteBooks.length) % favoriteBooks.length)
+                        }
+                        aria-label="Previous favorite book"
+                        className="p-0.5 rounded-md text-[var(--text3)] hover:text-amber-500 hover:bg-amber-500/10 transition-colors cursor-pointer"
+                      >
+                        <ChevronUp className="w-3.5 h-3.5" />
+                      </button>
+                      <span className="text-[10px] font-bold font-mono tabular-nums text-[var(--text2)] leading-none">
+                        {(favDeckIdx % favoriteBooks.length) + 1}/{favoriteBooks.length}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setFavDeckIdx((i) => (i + 1) % favoriteBooks.length)}
+                        aria-label="Next favorite book"
+                        className="p-0.5 rounded-md text-[var(--text3)] hover:text-amber-500 hover:bg-amber-500/10 transition-colors cursor-pointer"
+                      >
+                        <ChevronDown className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </div>
+              {favoriteBooks.length > 1 && (
+                <div
+                  aria-hidden="true"
+                  className="mx-3.5 h-1.5 -mt-0.5 rounded-b-xl border-x border-b border-amber-400/30 bg-amber-400/[0.07]"
+                />
+              )}
+            </div>
+
+            {/* CARD 5: Scrollable Curated Lists Card (matching JivanLekh "Notebooks > 6" card) */}
+            <div className="rounded-[24px] bg-[var(--surface)] border border-[var(--border)] p-3 shadow-[0_2px_10px_rgba(0,0,0,0.05)]">
+              <div className="flex items-center justify-between gap-2 mb-2.5 px-0.5">
+                <button
+                  type="button"
+                  onClick={() => navigateAndClose(() => onOpenCurated?.())}
+                  className="flex items-center gap-2 text-[12.5px] font-bold text-[var(--text2)] hover:text-[var(--text)] transition-colors cursor-pointer"
+                >
+                  <BookMarked className="w-4 h-4 text-[var(--text3)]" />
+                  <span>Curated Lists</span>
+                  <ChevronRight className="w-3.5 h-3.5 text-[var(--text3)]" />
+                </button>
+
+                <div className="flex items-center gap-1.5">
+                  {onAddShelf && (
+                    <button
+                      type="button"
+                      onClick={() => setIsAddingShelf((v) => !v)}
+                      title="Create new list"
+                      aria-label="Create new list"
+                      className="w-6 h-6 rounded-full hover:bg-[var(--surface2)] text-[var(--text3)] hover:text-[var(--amber)] flex items-center justify-center transition-colors cursor-pointer"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                  <span className="text-[12px] font-bold font-mono tabular-nums text-[var(--text3)]">
+                    {allShelves.length}
+                  </span>
+                </div>
+              </div>
+
+              {isAddingShelf && (
+                <form onSubmit={handleCreateShelf} className="mb-2.5 flex items-center gap-1.5">
+                  <input
+                    type="text"
+                    value={newShelfIcon}
+                    onChange={(e) => setNewShelfIcon(e.target.value)}
+                    maxLength={2}
+                    aria-label="List emoji"
+                    className="w-8 h-8 rounded-xl bg-[var(--surface2)] border border-[var(--border)] text-center text-sm outline-none focus:border-[var(--amber)]"
+                  />
+                  <input
+                    type="text"
+                    value={newShelfName}
+                    onChange={(e) => setNewShelfName(e.target.value)}
+                    placeholder="New list name..."
+                    autoFocus
+                    className="flex-1 min-w-0 h-8 px-2.5 rounded-xl bg-[var(--surface2)] border border-[var(--border)] text-xs text-[var(--text)] outline-none focus:border-[var(--amber)]"
+                  />
+                  <button
+                    type="submit"
+                    className="h-8 px-2.5 rounded-xl bg-[var(--amber)] text-[var(--amber-contrast)] text-xs font-bold cursor-pointer"
+                  >
+                    Add
+                  </button>
+                </form>
+              )}
+
+              <div className="max-h-[162px] overflow-y-auto overscroll-contain pr-1 space-y-1">
+                {allShelves.length > 0 ? (
+                  allShelves.map((shelf, index) => {
+                    const accent = SHELF_ACCENTS[index % SHELF_ACCENTS.length];
+                    const isActive = activePage === 'library' && currentFilter === shelf.id;
+                    const shelfCount = counts[shelf.id] || 0;
+                    return (
+                      <button
+                        key={shelf.id}
+                        type="button"
+                        onClick={() => navigateAndClose(() => onFilterChange(shelf.id))}
+                        className={`m3-press w-full flex items-center justify-between gap-2.5 px-2 py-1.5 rounded-2xl transition-colors cursor-pointer ${
+                          isActive
+                            ? 'bg-[var(--surface2)] ring-1 ring-[var(--amber)]/40'
+                            : 'hover:bg-[var(--surface2)]/65'
+                        }`}
+                      >
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <span
+                            className={`w-7 h-8 rounded-[8px] bg-gradient-to-br ${accent.cover} text-white flex items-center justify-center text-[13px] shadow-2xs shrink-0`}
+                          >
+                            {shelf.icon || '📚'}
+                          </span>
+                          <span className={`text-[13px] font-semibold truncate ${accent.text}`}>
+                            {shelf.name}
+                          </span>
+                        </div>
+                        <span
+                          className={`min-w-[26px] h-6 px-1.5 rounded-lg text-[11px] font-bold font-mono tabular-nums flex items-center justify-center shrink-0 ${accent.badge}`}
+                        >
+                          {shelfCount}
+                        </span>
+                      </button>
+                    );
+                  })
+                ) : (
+                  <div className="py-4 text-center text-xs text-[var(--text3)]">
+                    No curated lists yet
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* CARD 6: Color-Coded Status Circles Card (matching JivanLekh "Colors" 7-circle card) */}
+            <div className="rounded-[24px] bg-[var(--surface)] border border-[var(--border)] px-3.5 py-3 shadow-[0_2px_10px_rgba(0,0,0,0.05)]">
+              <div className="flex items-center justify-between gap-2 mb-2.5">
+                <span className="text-[11.5px] font-bold text-[var(--text3)]">Quick Status</span>
+                <span className="text-[11px] font-semibold text-[var(--text2)] truncate">
+                  {activeDotLabel}
+                </span>
+              </div>
+
+              <div className="grid grid-cols-7 gap-1.5">
+                {colorDots.map((dot) => (
+                  <button
+                    key={dot.id}
+                    type="button"
+                    onClick={dot.onClick}
+                    onMouseEnter={() => setHoveredDotLabel(dot.label)}
+                    onMouseLeave={() => setHoveredDotLabel(null)}
+                    title={`${dot.label} (${dot.count})`}
+                    aria-label={`${dot.label}: ${dot.count}`}
+                    style={{ backgroundColor: dot.color }}
+                    className={`m3-press w-8 h-8 mx-auto rounded-full text-white text-[11px] font-extrabold font-mono tabular-nums flex items-center justify-center shadow-xs transition-transform hover:scale-110 active:scale-95 cursor-pointer ${
+                      dot.isActive ? 'ring-2 ring-offset-2 ring-offset-[var(--surface)] ring-[var(--text)] scale-105' : ''
+                    }`}
+                  >
+                    {formatCompactCount(dot.count)}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          {/* CARD 7: Bottom Expressive Utility Dock Pill (matching JivanLekh Sync | Theme | Settings | Trash bar) */}
+          <div className="shrink-0 rounded-full bg-[var(--surface)] border border-[var(--border)] p-1.5 shadow-[0_4px_14px_rgba(0,0,0,0.08)] flex items-center gap-1.5">
+            {/* Sync */}
             <button
               type="button"
-              onClick={() => navigateAndClose(() => onOpenAddModal())}
-              title="Add book manually, search online, or drop EPUB/PDF/CBZ files"
-              className="m3-morph-pill w-full min-h-[44px] py-2.5 px-4 bg-[var(--amber)] hover:bg-[var(--amber-light)] text-[var(--amber-contrast)] font-extrabold text-xs flex items-center justify-center gap-2 shadow-md hover:shadow-lg cursor-pointer"
+              onClick={() => navigateAndClose(() => onOpenSettings?.('sync'))}
+              title="Cloud Sync & Backup"
+              aria-label="Cloud Sync & Backup"
+              className="m3-press cursor-pointer shrink-0"
             >
-              <Plus className="w-4 h-4 stroke-[2.75]" />
-              <span>Add Book</span>
+              <M3ShapeBadge
+                shape="cookie8"
+                className="w-10 h-10"
+                fillClassName="fill-sky-500/18"
+                strokeClassName="stroke-sky-500/35"
+              >
+                <RefreshCw
+                  className={`w-4 h-4 text-sky-500 ${isSyncing ? 'animate-spin' : ''}`}
+                />
+              </M3ShapeBadge>
+            </button>
+
+            {/* Dark / Light Theme Toggle */}
+            <button
+              type="button"
+              onClick={() => onToggleTheme?.()}
+              title={isLightTheme ? 'Switch to Dark Mode' : 'Switch to Light Mode'}
+              aria-label="Toggle Light or Dark Theme"
+              className="m3-press cursor-pointer shrink-0"
+            >
+              <M3ShapeBadge
+                shape="sunny"
+                className="w-10 h-10"
+                fillClassName="fill-slate-500/15"
+                strokeClassName="stroke-slate-500/25"
+              >
+                {isLightTheme ? (
+                  <Moon className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+                ) : (
+                  <Sun className="w-4 h-4 text-amber-400" />
+                )}
+              </M3ShapeBadge>
+            </button>
+
+            {/* Expanded Settings Pill */}
+            <button
+              type="button"
+              onClick={() => navigateAndClose(() => onOpenSettings?.('main'))}
+              title="Open Settings"
+              className="m3-press flex-1 h-10 rounded-full bg-emerald-500/12 hover:bg-emerald-500/18 border border-emerald-500/35 px-2.5 flex items-center justify-center gap-2 transition-colors cursor-pointer min-w-0"
+            >
+              <M3ShapeBadge
+                shape="cookie8"
+                className="w-7 h-7 shrink-0"
+                fillClassName="fill-emerald-500/25"
+                strokeClassName="stroke-emerald-500/40"
+              >
+                <Settings className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+              </M3ShapeBadge>
+              <span className="text-[13px] font-bold text-emerald-700 dark:text-emerald-300 truncate">
+                Settings
+              </span>
+            </button>
+
+            {/* 30-Day Bin / Trash */}
+            <button
+              type="button"
+              onClick={() => navigateAndClose(() => onOpenBin?.())}
+              title={binCount > 0 ? `Trash Bin (${binCount} items)` : 'Trash Bin'}
+              aria-label="Trash Bin"
+              className="m3-press relative cursor-pointer shrink-0"
+            >
+              <M3ShapeBadge
+                shape="gem"
+                className="w-10 h-10"
+                fillClassName={activePage === 'bin' ? 'fill-rose-500/30' : 'fill-rose-500/18'}
+                strokeClassName="stroke-rose-500/35"
+              >
+                <Trash2 className="w-4 h-4 text-rose-500" />
+              </M3ShapeBadge>
+              {binCount > 0 && (
+                <span className="absolute -top-0.5 -right-0.5 min-w-[16px] h-4 px-1 rounded-full bg-rose-500 text-white text-[9.5px] font-bold font-mono flex items-center justify-center shadow-xs">
+                  {binCount > 99 ? '99+' : binCount}
+                </span>
+              )}
             </button>
           </div>
         </div>
       </aside>
 
-      {/* Petal Browser Floating Capsule Bottom Navigation Bar (Mobile) */}
+      {/* High-Visibility Hybrid Floating Bottom Dock (Visible on Mobile & PC) */}
       <nav
-        aria-label="Mobile navigation"
-        className="md:hidden fixed bottom-0 left-0 right-0 z-30 pointer-events-none px-3 pb-2.5"
+        aria-label="Bottom quick navigation"
+        className="fixed bottom-0 left-0 right-0 z-30 pointer-events-none px-3 pt-6 pb-[max(0.75rem,env(safe-area-inset-bottom))] bg-gradient-to-t from-[var(--bg)] via-[var(--bg)]/85 to-transparent"
       >
-        <div className="pointer-events-auto mx-auto max-w-md bg-[var(--surface2)]/95 backdrop-blur-md border border-[var(--border2)] rounded-full px-2 py-1.5 flex items-center justify-around text-[10px] shadow-2xl">
-          {/* Slot 1: All */}
-          <button
-            type="button"
-            onClick={() => onFilterChange('all')}
-            className={`m3-press flex flex-col items-center gap-0.5 py-1 px-2.5 rounded-full cursor-pointer ${
-              activePage === 'library' && currentFilter === 'all'
-                ? 'bg-[var(--amber)]/18 text-[var(--amber)] font-bold'
-                : 'text-[var(--text2)] hover:text-[var(--text)]'
-            }`}
-          >
-            <BookOpen className="w-4 h-4" />
-            <span>All</span>
-          </button>
-
-          {/* Slot 2: Reading */}
-          <button
-            type="button"
-            onClick={() => onFilterChange('reading')}
-            className={`m3-press flex flex-col items-center gap-0.5 py-1 px-2.5 rounded-full cursor-pointer ${
-              activePage === 'library' && currentFilter === 'reading'
-                ? 'bg-[var(--amber)]/18 text-[var(--amber)] font-bold'
-                : 'text-[var(--text2)] hover:text-[var(--text)]'
-            }`}
-          >
-            <Clock className="w-4 h-4" />
-            <span>Reading</span>
-          </button>
-
-          {/* Slot 3: Flashcards & Word List */}
-          {onOpenVocab ? (
+        <div className="mx-auto max-w-[444px] flex items-center gap-2">
+          {/* Primary High-Contrast Elevated Capsule */}
+          <div className="pointer-events-auto flex-1 bg-[var(--surface2)] border border-[var(--border2)] rounded-full px-1.5 py-1.5 flex items-center justify-between text-[10.5px] shadow-[0_10px_28px_rgba(0,0,0,0.48),inset_0_1px_0_rgba(255,255,255,0.12)]">
+            {/* Slot 1: All */}
             <button
               type="button"
-              onClick={() => onOpenVocab()}
-              className={`m3-press flex flex-col items-center gap-0.5 py-1 px-2 rounded-full cursor-pointer ${
-                activePage === 'vocab'
-                  ? 'bg-[var(--amber)]/18 text-[var(--amber)] font-bold'
-                  : 'text-[var(--text2)] hover:text-[var(--text)]'
+              onClick={() => onFilterChange('all')}
+              className={`m3-press flex-1 flex flex-col items-center justify-center gap-0.5 py-1.5 px-1.5 rounded-full transition-all duration-200 cursor-pointer ${
+                activePage === 'library' && currentFilter === 'all'
+                  ? 'bg-[var(--amber)] text-[var(--amber-contrast)] font-bold shadow-sm'
+                  : 'text-[var(--text2)] hover:text-[var(--text)] font-medium'
               }`}
-              title="Flashcards & Word List"
             >
-              <GraduationCap
-                className={`w-4 h-4 ${
-                  activePage === 'vocab' ? 'text-[var(--amber)]' : 'text-[var(--amber)]/85'
+              <BookOpen className="w-[18px] h-[18px]" />
+              <span className="leading-none tracking-tight">All</span>
+            </button>
+
+            {/* Slot 2: Reading */}
+            <button
+              type="button"
+              onClick={() => onFilterChange('reading')}
+              className={`m3-press flex-1 flex flex-col items-center justify-center gap-0.5 py-1.5 px-1.5 rounded-full transition-all duration-200 cursor-pointer ${
+                activePage === 'library' && currentFilter === 'reading'
+                  ? 'bg-[var(--amber)] text-[var(--amber-contrast)] font-bold shadow-sm'
+                  : 'text-[var(--text2)] hover:text-[var(--text)] font-medium'
+              }`}
+            >
+              <Clock className="w-[18px] h-[18px]" />
+              <span className="leading-none tracking-tight">Reading</span>
+            </button>
+
+            {/* Slot 3: Flashcards & Word List */}
+            {onOpenVocab ? (
+              <button
+                type="button"
+                onClick={() => onOpenVocab()}
+                className={`m3-press flex-1 flex flex-col items-center justify-center gap-0.5 py-1.5 px-1.5 rounded-full transition-all duration-200 cursor-pointer ${
+                  activePage === 'vocab'
+                    ? 'bg-[var(--amber)] text-[var(--amber-contrast)] font-bold shadow-sm'
+                    : 'text-[var(--text2)] hover:text-[var(--text)] font-medium'
                 }`}
-              />
-              <span className="text-[10px]">Flashcards</span>
-            </button>
-          ) : (
+                title="Flashcards & Word List"
+              >
+                <GraduationCap className="w-[18px] h-[18px]" />
+                <span className="leading-none tracking-tight">Cards</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => onFilterChange('planned')}
+                className={`m3-press flex-1 flex flex-col items-center justify-center gap-0.5 py-1.5 px-1.5 rounded-full transition-all duration-200 cursor-pointer ${
+                  activePage === 'library' && currentFilter === 'planned'
+                    ? 'bg-[var(--amber)] text-[var(--amber-contrast)] font-bold shadow-sm'
+                    : 'text-[var(--text2)] hover:text-[var(--text)] font-medium'
+                }`}
+              >
+                <Bookmark className="w-[18px] h-[18px]" />
+                <span className="leading-none tracking-tight">Want</span>
+              </button>
+            )}
+
+            {/* Slot 4: Curated Lists */}
             <button
               type="button"
-              onClick={() => onFilterChange('planned')}
-              className={`m3-press flex flex-col items-center gap-0.5 py-1 px-2.5 rounded-full cursor-pointer ${
-                activePage === 'library' && currentFilter === 'planned'
-                  ? 'bg-[var(--amber)]/18 text-[var(--amber)] font-bold'
-                  : 'text-[var(--text2)]'
+              onClick={() => onOpenCurated?.()}
+              className={`m3-press flex-1 flex flex-col items-center justify-center gap-0.5 py-1.5 px-1.5 rounded-full transition-all duration-200 cursor-pointer ${
+                activePage === 'curated' ||
+                (activePage === 'library' && currentFilter.startsWith('shelf:'))
+                  ? 'bg-[var(--amber)] text-[var(--amber-contrast)] font-bold shadow-sm'
+                  : 'text-[var(--text2)] hover:text-[var(--text)] font-medium'
               }`}
             >
-              <Bookmark className="w-4 h-4" />
-              <span>Want</span>
+              <BookMarked className="w-[18px] h-[18px]" />
+              <span className="leading-none tracking-tight">Curated</span>
             </button>
-          )}
 
-          {/* Slot 4: Curated Lists Dedicated Page */}
-          <button
-            type="button"
-            onClick={() => onOpenCurated?.()}
-            className={`m3-press flex flex-col items-center gap-0.5 py-1 px-2 rounded-full cursor-pointer ${
-              activePage === 'curated' ||
-              (activePage === 'library' && currentFilter.startsWith('shelf:'))
-                ? 'bg-[var(--amber)]/18 text-[var(--amber)] font-bold'
-                : 'text-[var(--text2)] hover:text-[var(--text)]'
-            }`}
-          >
-            <BookMarked className="w-4 h-4 text-[var(--amber)]" />
-            <span>Curated</span>
-          </button>
+            {/* Slot 5: Genres */}
+            <button
+              type="button"
+              onClick={() => onOpenGenres?.()}
+              className={`m3-press flex-1 flex flex-col items-center justify-center gap-0.5 py-1.5 px-1.5 rounded-full transition-all duration-200 cursor-pointer ${
+                activePage === 'genres' ||
+                (activePage === 'library' && currentFilter.startsWith('genre:'))
+                  ? 'bg-[var(--amber)] text-[var(--amber-contrast)] font-bold shadow-sm'
+                  : 'text-[var(--text2)] hover:text-[var(--text)] font-medium'
+              }`}
+            >
+              <Tag className="w-[18px] h-[18px]" />
+              <span className="leading-none tracking-tight">Genre</span>
+            </button>
+          </div>
 
-          {/* Slot 5: Genre Dedicated Page */}
-          <button
-            type="button"
-            onClick={() => onOpenGenres?.()}
-            className={`m3-press flex flex-col items-center gap-0.5 py-1 px-2 rounded-full cursor-pointer ${
-              activePage === 'genres' ||
-              (activePage === 'library' && currentFilter.startsWith('genre:'))
-                ? 'bg-[var(--amber)]/18 text-[var(--amber)] font-bold'
-                : 'text-[var(--text2)] hover:text-[var(--text)]'
-            }`}
-          >
-            <Tag className="w-4 h-4" />
-            <span>Genre</span>
-          </button>
-
-          {/* Slot 6: Add Book Accent FAB Pill */}
+          {/* Detached High-Contrast Luminous Circular Add Book FAB */}
           <button
             type="button"
             onClick={onOpenAddModal}
             aria-label="Add Book"
-            className="m3-morph-pill flex items-center justify-center w-9 h-9 bg-[var(--amber)] text-[var(--amber-contrast)] font-bold shadow-md cursor-pointer"
+            title="Add Book"
+            className="pointer-events-auto m3-press shrink-0 w-12 h-12 rounded-full bg-[var(--amber)] text-[var(--amber-contrast)] border border-white/25 flex items-center justify-center shadow-[0_10px_28px_rgba(232,166,62,0.45),inset_0_1px_0_rgba(255,255,255,0.4)] hover:brightness-105 active:scale-95 transition-all cursor-pointer"
           >
-            <Plus className="w-4.5 h-4.5 stroke-[2.75]" />
+            <Plus className="w-5 h-5 stroke-[2.75]" />
           </button>
         </div>
       </nav>
     </>
   );
-};
+});
+
+Sidebar.displayName = 'Sidebar';
