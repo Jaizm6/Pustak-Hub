@@ -149,11 +149,11 @@ export const UnifiedSyncBackupCoordinator: React.FC<CoordinatorProps> = ({
               detail: { invalid: rawMsg === 'SYNC_PASSPHRASE_INVALID' },
             })
           );
-          if (manual) showToast(friendly);
+          showToast(friendly);
         } else {
           updateProviderStatus(targetProvider, (prev) => ({ ...prev, lastError: rawMsg }));
           onStatusChange({ status: 'error', lastMessage: rawMsg });
-          if (manual) showToast(rawMsg);
+          showToast(rawMsg);
         }
       } finally {
         isSyncingRef.current = false;
