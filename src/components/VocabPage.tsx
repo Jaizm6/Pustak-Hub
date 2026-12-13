@@ -48,10 +48,11 @@ export const VocabPage: React.FC<VocabPageProps> = ({
     const q = searchQuery.toLowerCase().trim();
     const base = vocabWords.filter(
       (w) =>
-        !q ||
-        w.word.toLowerCase().includes(q) ||
-        w.definition.toLowerCase().includes(q) ||
-        (w.bookTitle && w.bookTitle.toLowerCase().includes(q))
+        !w.deletedAt &&
+        (!q ||
+          w.word.toLowerCase().includes(q) ||
+          w.definition.toLowerCase().includes(q) ||
+          (w.bookTitle && w.bookTitle.toLowerCase().includes(q)))
     );
     if (shuffleSeed === 0) return base;
     const copy = [...base];
@@ -104,8 +105,12 @@ export const VocabPage: React.FC<VocabPageProps> = ({
     }
   };
 
+  // Tombstone-safe word deletion
   const handleDeleteWord = (id: string) => {
-    const updated = vocabWords.filter((w) => w.id !== id);
+    const nowMs = Date.now();
+    const updated = vocabWords.map((w) =>
+      w.id === id ? { ...w, deletedAt: nowMs, updatedAt: nowMs } : w
+    );
     onUpdateVocab(updated);
     showToast('Word removed from vocabulary vault');
   };
@@ -114,12 +119,15 @@ export const VocabPage: React.FC<VocabPageProps> = ({
     e.preventDefault();
     if (!newWord.trim() || !newDef.trim()) return;
 
+    const nowMs = Date.now();
     const item: VocabWord = {
       id: uid(),
       word: newWord.trim(),
       definition: newDef.trim(),
       contextSentence: newContext.trim() || undefined,
-      createdAt: Date.now(),
+      createdAt: nowMs,
+      updatedAt: nowMs,
+      deletedAt: null,
     };
 
     onUpdateVocab([item, ...vocabWords]);

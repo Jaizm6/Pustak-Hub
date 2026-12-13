@@ -1,53 +1,111 @@
-import { Book, ReadingGoal, Shelf, VocabWord } from '../types/book';
+import { Book, BookHighlight, BookNote, Quote, ReadingGoal, Shelf, VocabWord } from '../types/book';
 import { PustakSyncPayload, SyncConflictRecord } from '../types/sync';
+import { generateUuidV4 } from './storage';
 
 const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
 const CONFLICT_WINDOW_MS = 5 * 60 * 1000;
 
+export function toTimestampMs(value?: number | string | null): number {
+  if (typeof value === 'number' && Number.isFinite(value) && value > 0) {
+    return value;
+  }
+  if (typeof value === 'string' && value.trim().length > 0) {
+    const parsed = Date.parse(value);
+    if (Number.isFinite(parsed) && parsed > 0) return parsed;
+  }
+  return 0;
+}
+
 export function getEntityTimestampMs(item: {
-  updatedAt?: string;
-  deletedAt?: string | null;
+  updatedAt?: number | string;
+  deletedAt?: number | string | null;
   addedAt?: number;
   createdAt?: number;
 }): number {
-  const updatedMs = item.updatedAt ? Date.parse(item.updatedAt) : NaN;
-  const deletedMs = item.deletedAt ? Date.parse(item.deletedAt) : NaN;
-  const maxIso = Math.max(
-    Number.isFinite(updatedMs) ? updatedMs : 0,
-    Number.isFinite(deletedMs) ? deletedMs : 0
-  );
-  if (maxIso > 0) return maxIso;
+  const updatedMs = toTimestampMs(item.updatedAt);
+  const deletedMs = toTimestampMs(item.deletedAt);
+  const maxMs = Math.max(updatedMs, deletedMs);
+  if (maxMs > 0) return maxMs;
   if (typeof item.addedAt === 'number' && item.addedAt > 0) return item.addedAt;
   if (typeof item.createdAt === 'number' && item.createdAt > 0) return item.createdAt;
   return 0;
 }
 
-export function ensureBookTimestamp(book: Book, fallbackIso?: string): Book {
-  if (book.updatedAt) return book;
-  const fallback =
-    fallbackIso ||
-    (book.addedAt ? new Date(book.addedAt).toISOString() : new Date().toISOString());
-  return { ...book, updatedAt: fallback, deletedAt: book.deletedAt ?? null };
+export function ensureQuoteIdentity(quote: Quote, fallbackMs?: number): Quote {
+  const updatedAt = toTimestampMs(quote.updatedAt) || quote.createdAt || fallbackMs || Date.now();
+  const deletedMs = toTimestampMs(quote.deletedAt);
+  return {
+    ...quote,
+    id: quote.id && typeof quote.id === 'string' ? quote.id : generateUuidV4(),
+    updatedAt,
+    deletedAt: deletedMs > 0 ? deletedMs : null,
+  };
 }
 
-export function ensureShelfTimestamp(shelf: Shelf, fallbackIso?: string): Shelf {
-  if (shelf.updatedAt) return shelf;
-  const fallback =
-    fallbackIso ||
-    (shelf.createdAt ? new Date(shelf.createdAt).toISOString() : new Date().toISOString());
-  return { ...shelf, updatedAt: fallback, deletedAt: shelf.deletedAt ?? null };
+export function ensureHighlightIdentity(highlight: BookHighlight, fallbackMs?: number): BookHighlight {
+  const updatedAt = toTimestampMs(highlight.updatedAt) || highlight.createdAt || fallbackMs || Date.now();
+  const deletedMs = toTimestampMs(highlight.deletedAt);
+  return {
+    ...highlight,
+    id: highlight.id && typeof highlight.id === 'string' ? highlight.id : generateUuidV4(),
+    updatedAt,
+    deletedAt: deletedMs > 0 ? deletedMs : null,
+  };
 }
 
-export function ensureVocabTimestamp(word: VocabWord, fallbackIso?: string): VocabWord {
-  if (word.updatedAt) return word;
-  const fallback =
-    fallbackIso ||
-    (word.createdAt ? new Date(word.createdAt).toISOString() : new Date().toISOString());
-  return { ...word, updatedAt: fallback, deletedAt: word.deletedAt ?? null };
+export function ensureNoteIdentity(note: BookNote, fallbackMs?: number): BookNote {
+  const updatedAt = toTimestampMs(note.updatedAt) || note.createdAt || fallbackMs || Date.now();
+  const deletedMs = toTimestampMs(note.deletedAt);
+  return {
+    ...note,
+    id: note.id && typeof note.id === 'string' ? note.id : generateUuidV4(),
+    updatedAt,
+    deletedAt: deletedMs > 0 ? deletedMs : null,
+  };
+}
+
+export function ensureBookTimestamp(book: Book, fallbackMs?: number): Book {
+  const updatedAt = toTimestampMs(book.updatedAt) || fallbackMs || book.addedAt || Date.now();
+  const deletedMs = toTimestampMs(book.deletedAt);
+  return {
+    ...book,
+    id: book.id && typeof book.id === 'string' ? book.id : generateUuidV4(),
+    updatedAt,
+    deletedAt: deletedMs > 0 ? deletedMs : null,
+    quotes: Array.isArray(book.quotes) ? book.quotes.map((q) => ensureQuoteIdentity(q, updatedAt)) : book.quotes,
+    highlights: Array.isArray(book.highlights)
+      ? book.highlights.map((h) => ensureHighlightIdentity(h, updatedAt))
+      : book.highlights,
+    noteItems: Array.isArray(book.noteItems)
+      ? book.noteItems.map((n) => ensureNoteIdentity(n, updatedAt))
+      : book.noteItems,
+  };
+}
+
+export function ensureShelfTimestamp(shelf: Shelf, fallbackMs?: number): Shelf {
+  const updatedAt = toTimestampMs(shelf.updatedAt) || fallbackMs || shelf.createdAt || Date.now();
+  const deletedMs = toTimestampMs(shelf.deletedAt);
+  return {
+    ...shelf,
+    id: shelf.id && typeof shelf.id === 'string' ? shelf.id : generateUuidV4(),
+    updatedAt,
+    deletedAt: deletedMs > 0 ? deletedMs : null,
+  };
+}
+
+export function ensureVocabTimestamp(word: VocabWord, fallbackMs?: number): VocabWord {
+  const updatedAt = toTimestampMs(word.updatedAt) || fallbackMs || word.createdAt || Date.now();
+  const deletedMs = toTimestampMs(word.deletedAt);
+  return {
+    ...word,
+    id: word.id && typeof word.id === 'string' ? word.id : generateUuidV4(),
+    updatedAt,
+    deletedAt: deletedMs > 0 ? deletedMs : null,
+  };
 }
 
 export function mergeEntityList<
-  T extends { id: string; updatedAt?: string; deletedAt?: string | null; addedAt?: number; createdAt?: number }
+  T extends { id: string; updatedAt?: number; deletedAt?: number | null; addedAt?: number; createdAt?: number }
 >(localList: T[], remoteList: T[]): T[] {
   const map = new Map<string, T>();
   for (const item of localList) {
@@ -64,7 +122,6 @@ export function mergeEntityList<
     if (remoteTime > localTime) {
       map.set(remoteItem.id, remoteItem);
     } else if (remoteTime === localTime) {
-      // Tie-breaker: prefer deleted tombstone if timestamps match exactly, otherwise keep local
       if (remoteItem.deletedAt && !existing.deletedAt) {
         map.set(remoteItem.id, remoteItem);
       }
@@ -96,7 +153,6 @@ export function mergeBooksSilent(
     const localMs = getEntityTimestampMs(localBook);
     const remoteMs = getEntityTimestampMs(remoteBook);
 
-    // Check for simultaneous content edit on notes/synopsis in active (non-trashed) books
     const bothActive = !localBook.deletedAt && !remoteBook.deletedAt;
     const withinConflictWindow = Math.abs(remoteMs - localMs) <= CONFLICT_WINDOW_MS;
     const distinctNotes =
@@ -106,25 +162,27 @@ export function mergeBooksSilent(
     const isAlreadyConflictCopy =
       Boolean(localBook.conflictOf) ||
       Boolean(remoteBook.conflictOf) ||
+      localBook.title.includes('(conflict)') ||
+      remoteBook.title.includes('(conflict)') ||
       localBook.title.includes('[Conflict Copy]') ||
       remoteBook.title.includes('[Conflict Copy]');
 
     if (bothActive && withinConflictWindow && distinctNotes && !isAlreadyConflictCopy && remoteMs !== localMs) {
       const winner = remoteMs > localMs ? remoteBook : localBook;
       const loser = remoteMs > localMs ? localBook : remoteBook;
-      const copyId = `${loser.id}_conflict_${Math.max(localMs, remoteMs)}`;
+      const copyId = generateUuidV4();
 
-      // Only create if copy doesn't already exist
       if (!map.has(copyId)) {
-        const copyTitle = loser.title.endsWith('[Conflict Copy]')
+        const copyTitle = loser.title.endsWith('(conflict)')
           ? loser.title
-          : `${loser.title} [Conflict Copy]`;
+          : `${loser.title} (conflict)`;
         conflictCopies.push({
           ...loser,
           id: copyId,
           title: copyTitle,
           conflictOf: winner.id,
-          updatedAt: new Date().toISOString(),
+          updatedAt: Date.now(),
+          deletedAt: null,
         });
         newConflicts.push({
           id: `conflict_${copyId}`,
@@ -154,8 +212,8 @@ export function mergeBooksSilent(
 
 export function mergeReadingGoals(local: ReadingGoal, remote?: ReadingGoal): ReadingGoal {
   if (!remote) return local;
-  const localMs = local.updatedAt ? Date.parse(local.updatedAt) : 0;
-  const remoteMs = remote.updatedAt ? Date.parse(remote.updatedAt) : 0;
+  const localMs = toTimestampMs(local.updatedAt);
+  const remoteMs = toTimestampMs(remote.updatedAt);
   return remoteMs > localMs ? remote : local;
 }
 
@@ -182,8 +240,8 @@ export function mergePustakData(
     conflictMap.set(c.id, c)
   );
 
-  const localPayloadMs = Date.parse(local.updatedAt || '') || 0;
-  const remotePayloadMs = Date.parse(remote.updatedAt || '') || 0;
+  const localPayloadMs = toTimestampMs(local.updatedAt);
+  const remotePayloadMs = toTimestampMs(remote.updatedAt);
 
   return {
     version: 1,
@@ -198,67 +256,38 @@ export function mergePustakData(
   };
 }
 
-export function isExpiredTrashItem(deletedAt?: string | null, retentionDays = 30): boolean {
-  if (!deletedAt) return false;
-  const deletedMs = Date.parse(deletedAt);
-  if (!Number.isFinite(deletedMs)) return false;
+export function isExpiredTrashItem(deletedAt?: number | string | null, retentionDays = 30): boolean {
+  const deletedMs = toTimestampMs(deletedAt);
+  if (!deletedMs) return false;
   const retentionMs = retentionDays * 24 * 60 * 60 * 1000;
   return Date.now() - deletedMs >= retentionMs;
 }
 
-export function getDaysRemainingInBin(deletedAt?: string | null, retentionDays = 30): number {
-  if (!deletedAt) return retentionDays;
-  const deletedMs = Date.parse(deletedAt);
-  if (!Number.isFinite(deletedMs)) return retentionDays;
+export function getDaysRemainingInBin(deletedAt?: number | string | null, retentionDays = 30): number {
+  const deletedMs = toTimestampMs(deletedAt);
+  if (!deletedMs) return retentionDays;
   const elapsedMs = Math.max(0, Date.now() - deletedMs);
   const remainingMs = Math.max(0, retentionDays * 24 * 60 * 60 * 1000 - elapsedMs);
   return Math.ceil(remainingMs / (24 * 60 * 60 * 1000));
 }
 
+// Tombstone-safe: never hard-delete records from local collections
 export function purgeExpiredTrash(
   books: Book[],
   shelves: Shelf[],
   vocabWords: VocabWord[] = [],
-  retentionDays = 30
+  _retentionDays = 30
 ): {
   books: Book[];
   shelves: Shelf[];
   vocabWords: VocabWord[];
   purgedCount: number;
 } {
-  let purgedCount = 0;
-
-  const nextBooks = books.filter((b) => {
-    if (isExpiredTrashItem(b.deletedAt, retentionDays)) {
-      purgedCount++;
-      return false;
-    }
-    return true;
-  });
-
-  const nextShelves = shelves.filter((s) => {
-    if (isExpiredTrashItem(s.deletedAt, retentionDays)) {
-      purgedCount++;
-      return false;
-    }
-    return true;
-  });
-
-  const nextVocab = vocabWords.filter((v) => {
-    if (isExpiredTrashItem(v.deletedAt, retentionDays)) {
-      purgedCount++;
-      return false;
-    }
-    return true;
-  });
-
-  // Also ensure any legacy items without updatedAt receive stable timestamps on startup
   void THIRTY_DAYS_MS;
-
   return {
-    books: nextBooks,
-    shelves: nextShelves,
-    vocabWords: nextVocab,
-    purgedCount,
+    books,
+    shelves,
+    vocabWords,
+    purgedCount: 0,
   };
 }

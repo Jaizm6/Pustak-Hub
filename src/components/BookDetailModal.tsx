@@ -131,15 +131,21 @@ export const BookDetailModal: React.FC<BookDetailModalProps> = ({
     showToast(next.includes(shelfId) ? `Added to "${shelfObj?.name || 'Shelf'}"` : `Removed from "${shelfObj?.name || 'Shelf'}"`);
   };
 
+  const activeQuotes = (book.quotes || []).filter((q) => !q.deletedAt);
+  const activeHighlights = (book.highlights || []).filter((h) => !h.deletedAt);
+
   const handleAddQuote = (e: React.FormEvent) => {
     e.preventDefault();
     if (!newQuoteText.trim()) return;
 
+    const nowMs = Date.now();
     const newQuote: Quote = {
       id: uid(),
       text: newQuoteText.trim(),
       page: typeof newQuotePage === 'number' ? newQuotePage : parseInt(newQuotePage || '0') || undefined,
-      createdAt: Date.now(),
+      createdAt: nowMs,
+      updatedAt: nowMs,
+      deletedAt: null,
     };
 
     const updatedQuotes = [newQuote, ...(book.quotes || [])];
@@ -404,8 +410,8 @@ export const BookDetailModal: React.FC<BookDetailModalProps> = ({
               { id: 'info', label: 'Info' },
               { id: 'progress', label: 'Progress' },
               { id: 'notes', label: 'Notes' },
-              { id: 'quotes', label: `Quotes (${book.quotes?.length || 0})` },
-              { id: 'highlights', label: `Highlights (${book.highlights?.length || 0})` },
+              { id: 'quotes', label: `Quotes (${activeQuotes.length})` },
+              { id: 'highlights', label: `Highlights (${activeHighlights.length})` },
               { id: 'ai', label: '✦ AI Companion' },
             ].map((tab) => (
               <button
@@ -978,12 +984,12 @@ export const BookDetailModal: React.FC<BookDetailModalProps> = ({
 
                 {/* Quotes List */}
                 <div className="space-y-3">
-                  {!book.quotes || book.quotes.length === 0 ? (
+                  {activeQuotes.length === 0 ? (
                     <div className="text-center py-8 text-[var(--text2)]">
                       No saved quotes yet. Add favorite lines or highlight text in the e-reader!
                     </div>
                   ) : (
-                    book.quotes.map((q) => (
+                    activeQuotes.map((q) => (
                       <div key={q.id} className="p-3.5 bg-[var(--surface2)] border border-[var(--border)] rounded-xl space-y-1.5 relative group">
                         <p className="font-serif-title italic text-xs text-[var(--text)] leading-relaxed">
                           "{q.text}"
@@ -1020,12 +1026,12 @@ export const BookDetailModal: React.FC<BookDetailModalProps> = ({
                     <span className="font-semibold text-[var(--text)]">Saved Book Annotations</span>
                   </div>
                   <span className="text-[10px] text-[var(--text3)] font-mono">
-                    {book.highlights?.length || 0} highlights
+                    {activeHighlights.length} highlights
                   </span>
                 </div>
 
                 <div className="space-y-3">
-                  {!book.highlights || book.highlights.length === 0 ? (
+                  {activeHighlights.length === 0 ? (
                     <div className="text-center py-8 text-[var(--text2)] space-y-1">
                       <p>No highlights recorded yet for this book.</p>
                       <p className="text-[10px] text-[var(--text3)]">
@@ -1033,7 +1039,7 @@ export const BookDetailModal: React.FC<BookDetailModalProps> = ({
                       </p>
                     </div>
                   ) : (
-                    book.highlights.map((h) => (
+                    activeHighlights.map((h) => (
                       <div
                         key={h.id}
                         className="p-3.5 bg-[var(--surface2)] border border-[var(--border)] rounded-xl space-y-2 relative group"
