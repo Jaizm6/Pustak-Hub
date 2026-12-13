@@ -1,4 +1,4 @@
-import { Book, ReadingGoal, ThemeMode, Shelf, BookStatus } from '../types/book';
+import { Book, ReadingGoal, ThemeMode, Shelf, BookStatus, VocabWord } from '../types/book';
 import {
   fetchVerifiedBookMetadata,
   isGenericSynopsis,
@@ -9,7 +9,358 @@ const STORAGE_KEYS = {
   THEME: 'pustak_theme_v2',
   GOAL: 'pustak_goal_v2',
   SHELVES: 'pustak_shelves_v5',
+  VOCAB: 'folio_vocab_v1',
+  PRE_CHANGE_SNAPSHOT_FALLBACK: 'pustak_pre_change_snapshot_v1',
 };
+
+const LOCAL_SNAPSHOT_DB = 'pustak_local_snapshots_v1';
+const LOCAL_SNAPSHOT_STORE = 'pre_change_snapshots';
+
+let libraryWriteLock: Promise<void> = Promise.resolve();
+
+export function withLibraryWriteLock<T>(task: () => Promise<T> | T): Promise<T> {
+  const run = libraryWriteLock.then(() => task());
+  libraryWriteLock = run.then(
+    () => undefined,
+    () => undefined
+  );
+  return run;
+}
+
+const storageErrorListeners = new Set<(message: string) => void>();
+
+export function onStorageError(listener: (message: string) => void): () => void {
+  storageErrorListeners.add(listener);
+  return () => {
+    storageErrorListeners.delete(listener);
+  };
+}
+
+function notifyStorageError(message: string): void {
+  console.error('[Pustak Storage]', message);
+  storageErrorListeners.forEach((fn) => {
+    try {
+      fn(message);
+    } catch {}
+  });
+  if (
+    typeof window !== 'undefined' &&
+    typeof window.dispatchEvent === 'function' &&
+    typeof CustomEvent === 'function'
+  ) {
+    window.dispatchEvent(new CustomEvent('pustak-storage-error', { detail: { message } }));
+  }
+}
+
+export interface SaveListOptions {
+  replaceAll?: boolean;
+  reason?: string;
+}
+
+export interface PreChangeSafetySnapshot {
+  reason: string;
+  savedAt: number;
+  booksRaw: string | null;
+  shelvesRaw: string | null;
+  vocabRaw: string | null;
+  goalRaw: string | null;
+  themeRaw: string | null;
+}
+
+export interface LocalLibrarySnapshot {
+  books: Book[];
+  shelves: Shelf[];
+  vocabWords: VocabWord[];
+  readingGoal: ReadingGoal;
+  theme: ThemeMode;
+}
+
+type LifecycleItem = {
+  id: string;
+  updatedAt?: number | string;
+  deletedAt?: number | string | null;
+  purgedAt?: number | string | null;
+  addedAt?: number;
+  createdAt?: number;
+};
+
+function toTimestampMs(value?: number | string | null): number {
+  if (typeof value === 'number' && Number.isFinite(value) && value > 0) return value;
+  if (typeof value === 'string' && value.trim().length > 0) {
+    const parsed = Date.parse(value);
+    if (Number.isFinite(parsed) && parsed > 0) return parsed;
+  }
+  return 0;
+}
+
+function getMaxLifecycleTs(item: Omit<LifecycleItem, 'id'>): number {
+  const maxLifecycle = Math.max(
+    toTimestampMs(item.updatedAt),
+    toTimestampMs(item.deletedAt),
+    toTimestampMs(item.purgedAt)
+  );
+  if (maxLifecycle > 0) return maxLifecycle;
+  return toTimestampMs(item.addedAt) || toTimestampMs(item.createdAt) || 0;
+}
+
+function mergeListsByNewerId<T extends LifecycleItem>(stored: T[], incoming: T[]): T[] {
+  const map = new Map<string, T>();
+  for (const item of stored) {
+    if (item && typeof item.id === 'string' && item.id) {
+      map.set(item.id, item);
+    }
+  }
+  for (const item of incoming) {
+    if (!item || typeof item.id !== 'string' || !item.id) continue;
+    const existing = map.get(item.id);
+    if (!existing) {
+      map.set(item.id, item);
+      continue;
+    }
+    const existingPurged = toTimestampMs(existing.purgedAt);
+    const incomingPurged = toTimestampMs(item.purgedAt);
+    if (existingPurged > 0 || incomingPurged > 0) {
+      const purgedAt = Math.max(existingPurged, incomingPurged);
+      const winner = incomingPurged >= existingPurged ? item : existing;
+      const deletedAt = toTimestampMs(winner.deletedAt) || purgedAt;
+      const updatedAt = Math.max(getMaxLifecycleTs(existing), getMaxLifecycleTs(item), purgedAt);
+      map.set(item.id, { ...winner, deletedAt, purgedAt, updatedAt });
+      continue;
+    }
+    const existingTs = getMaxLifecycleTs(existing);
+    const incomingTs = getMaxLifecycleTs(item);
+    if (incomingTs > existingTs) {
+      map.set(item.id, item);
+    } else if (incomingTs === existingTs) {
+      if (existing.deletedAt && !item.deletedAt) {
+        map.set(item.id, existing);
+      } else {
+        map.set(item.id, item);
+      }
+    }
+  }
+  return Array.from(map.values());
+}
+
+function verifyListReadBack(raw: string | null, expectedIds: string[]): boolean {
+  if (raw === null) return false;
+  try {
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed) || parsed.length !== expectedIds.length) return false;
+    const readIds = new Set<string>(parsed.map((item: { id?: unknown }) => String(item?.id ?? '')));
+    if (readIds.size !== expectedIds.length) return false;
+    return expectedIds.every((id) => readIds.has(id));
+  } catch {
+    return false;
+  }
+}
+
+function readStoredArrayUnlocked<T>(key: string): T[] {
+  try {
+    const raw = localStorage.getItem(key);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as T[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+function restoreRawUnlocked(key: string, previousRaw: string | null): void {
+  try {
+    if (previousRaw !== null) {
+      localStorage.setItem(key, previousRaw);
+    } else {
+      localStorage.removeItem(key);
+    }
+  } catch {}
+}
+
+function formatWriteError(label: string, err: unknown): string {
+  const isQuota =
+    (typeof DOMException !== 'undefined' &&
+      err instanceof DOMException &&
+      (err.name === 'QuotaExceededError' || err.code === 22 || err.code === 1014)) ||
+    (err instanceof Error && err.name === 'QuotaExceededError');
+  if (isQuota) {
+    return `Storage quota exceeded while saving ${label}. Your in-memory library is intact.`;
+  }
+  return `Failed to save ${label}. Your in-memory library is intact.`;
+}
+
+async function createPreChangeSafetySnapshotUnlocked(reason: string): Promise<PreChangeSafetySnapshot> {
+  const snapshot: PreChangeSafetySnapshot = {
+    reason,
+    savedAt: Date.now(),
+    booksRaw: localStorage.getItem(STORAGE_KEYS.BOOKS),
+    shelvesRaw: localStorage.getItem(STORAGE_KEYS.SHELVES),
+    vocabRaw: localStorage.getItem(STORAGE_KEYS.VOCAB),
+    goalRaw: localStorage.getItem(STORAGE_KEYS.GOAL),
+    themeRaw: localStorage.getItem(STORAGE_KEYS.THEME),
+  };
+
+  if (typeof indexedDB !== 'undefined') {
+    try {
+      const db = await new Promise<IDBDatabase>((resolve, reject) => {
+        const req = indexedDB.open(LOCAL_SNAPSHOT_DB, 1);
+        req.onupgradeneeded = () => {
+          const d = req.result;
+          if (!d.objectStoreNames.contains(LOCAL_SNAPSHOT_STORE)) {
+            d.createObjectStore(LOCAL_SNAPSHOT_STORE, { keyPath: 'slot' });
+          }
+        };
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(req.error || new Error('Failed to open safety snapshot DB'));
+      });
+      await new Promise<void>((resolve, reject) => {
+        const tx = db.transaction(LOCAL_SNAPSHOT_STORE, 'readwrite');
+        tx.objectStore(LOCAL_SNAPSHOT_STORE).put({ slot: 'latest', ...snapshot });
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error || new Error('Failed to write safety snapshot'));
+        tx.onabort = () => reject(tx.error || new Error('Safety snapshot transaction aborted'));
+      });
+      db.close();
+      return snapshot;
+    } catch (err) {
+      const msg = `Could not save pre-change safety snapshot before ${reason}. Operation cancelled.`;
+      notifyStorageError(msg);
+      throw err instanceof Error ? err : new Error(msg);
+    }
+  }
+
+  try {
+    localStorage.setItem(STORAGE_KEYS.PRE_CHANGE_SNAPSHOT_FALLBACK, JSON.stringify(snapshot));
+  } catch (err) {
+    const msg = `Could not save pre-change safety snapshot before ${reason}. Operation cancelled.`;
+    notifyStorageError(msg);
+    throw err instanceof Error ? err : new Error(msg);
+  }
+  return snapshot;
+}
+
+export function createPreChangeSafetySnapshot(reason: string): Promise<PreChangeSafetySnapshot> {
+  return withLibraryWriteLock(() => createPreChangeSafetySnapshotUnlocked(reason));
+}
+
+async function saveVerifiedListUnlocked<T extends LifecycleItem>(
+  key: string,
+  incoming: T[],
+  label: string,
+  options?: SaveListOptions,
+  skipSnapshot = false
+): Promise<T[]> {
+  const previousRaw = localStorage.getItem(key);
+  const stored = readStoredArrayUnlocked<T>(key);
+  if (options?.replaceAll && !skipSnapshot) {
+    await createPreChangeSafetySnapshotUnlocked(options.reason || `replace_${label}`);
+  }
+  const normalizedIncoming = mergeListsByNewerId([], incoming);
+  const finalList = options?.replaceAll
+    ? normalizedIncoming
+    : mergeListsByNewerId(stored, normalizedIncoming);
+  const expectedIds = finalList.map((item) => item.id);
+  const serialized = JSON.stringify(finalList);
+
+  try {
+    localStorage.setItem(key, serialized);
+    let verified = verifyListReadBack(localStorage.getItem(key), expectedIds);
+    if (!verified) {
+      localStorage.setItem(key, serialized);
+      verified = verifyListReadBack(localStorage.getItem(key), expectedIds);
+    }
+    if (!verified) {
+      restoreRawUnlocked(key, previousRaw);
+      const msg = `Could not verify saved ${label}. Previous data was kept.`;
+      notifyStorageError(msg);
+      throw new Error(msg);
+    }
+    return finalList;
+  } catch (err) {
+    restoreRawUnlocked(key, previousRaw);
+    if (!(err instanceof Error && err.message.startsWith('Could not verify saved'))) {
+      notifyStorageError(formatWriteError(label, err));
+    }
+    throw err;
+  }
+}
+
+function saveReadingGoalUnlocked(goal: ReadingGoal, options?: SaveListOptions): ReadingGoal {
+  const previousRaw = localStorage.getItem(STORAGE_KEYS.GOAL);
+  let finalGoal = goal;
+  if (!options?.replaceAll && previousRaw) {
+    try {
+      const storedGoal = JSON.parse(previousRaw) as ReadingGoal;
+      const storedTs = toTimestampMs(storedGoal?.updatedAt);
+      const incomingTs = toTimestampMs(goal?.updatedAt);
+      if (storedTs > incomingTs) {
+        finalGoal = storedGoal;
+      }
+    } catch {}
+  }
+  const serialized = JSON.stringify(finalGoal);
+  const verifyGoal = (raw: string | null): boolean => {
+    if (!raw) return false;
+    try {
+      const parsed = JSON.parse(raw) as ReadingGoal;
+      return (
+        parsed.year === finalGoal.year &&
+        parsed.targetBooks === finalGoal.targetBooks &&
+        parsed.targetPages === finalGoal.targetPages
+      );
+    } catch {
+      return false;
+    }
+  };
+  try {
+    localStorage.setItem(STORAGE_KEYS.GOAL, serialized);
+    let verified = verifyGoal(localStorage.getItem(STORAGE_KEYS.GOAL));
+    if (!verified) {
+      localStorage.setItem(STORAGE_KEYS.GOAL, serialized);
+      verified = verifyGoal(localStorage.getItem(STORAGE_KEYS.GOAL));
+    }
+    if (!verified) {
+      restoreRawUnlocked(STORAGE_KEYS.GOAL, previousRaw);
+      const msg = 'Could not verify saved reading goal. Previous data was kept.';
+      notifyStorageError(msg);
+      throw new Error(msg);
+    }
+    return finalGoal;
+  } catch (err) {
+    restoreRawUnlocked(STORAGE_KEYS.GOAL, previousRaw);
+    if (!(err instanceof Error && err.message.startsWith('Could not verify saved'))) {
+      notifyStorageError(formatWriteError('reading goal', err));
+    }
+    throw err;
+  }
+}
+
+function saveThemeUnlocked(theme: ThemeMode): ThemeMode {
+  const previousRaw = localStorage.getItem(STORAGE_KEYS.THEME);
+  try {
+    localStorage.setItem(STORAGE_KEYS.THEME, theme);
+    let verified = localStorage.getItem(STORAGE_KEYS.THEME) === theme;
+    if (!verified) {
+      localStorage.setItem(STORAGE_KEYS.THEME, theme);
+      verified = localStorage.getItem(STORAGE_KEYS.THEME) === theme;
+    }
+    if (!verified) {
+      restoreRawUnlocked(STORAGE_KEYS.THEME, previousRaw);
+      const msg = 'Could not verify saved theme setting. Previous data was kept.';
+      notifyStorageError(msg);
+      throw new Error(msg);
+    }
+    if (typeof document !== 'undefined') {
+      document.documentElement.setAttribute('data-theme', theme);
+    }
+    return theme;
+  } catch (err) {
+    restoreRawUnlocked(STORAGE_KEYS.THEME, previousRaw);
+    if (!(err instanceof Error && err.message.startsWith('Could not verify saved'))) {
+      notifyStorageError(formatWriteError('theme setting', err));
+    }
+    throw err;
+  }
+}
 
 export function generateUuidV4(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -419,18 +770,18 @@ export function dedupeBooksById(books: Book[]): Book[] {
       map.set(id, candidate);
       continue;
     }
-    const existingTs =
-      typeof existing.updatedAt === 'number'
-        ? existing.updatedAt
-        : existing.updatedAt
-        ? Date.parse(existing.updatedAt) || 0
-        : existing.addedAt || 0;
-    const candidateTs =
-      typeof candidate.updatedAt === 'number'
-        ? candidate.updatedAt
-        : candidate.updatedAt
-        ? Date.parse(candidate.updatedAt) || 0
-        : candidate.addedAt || 0;
+    const existingPurged = toTimestampMs(existing.purgedAt);
+    const candidatePurged = toTimestampMs(candidate.purgedAt);
+    if (existingPurged > 0 || candidatePurged > 0) {
+      const purgedAt = Math.max(existingPurged, candidatePurged);
+      const winner = candidatePurged >= existingPurged ? candidate : existing;
+      const deletedAt = toTimestampMs(winner.deletedAt) || purgedAt;
+      const updatedAt = Math.max(getMaxLifecycleTs(existing), getMaxLifecycleTs(candidate), purgedAt);
+      map.set(id, { ...winner, deletedAt, purgedAt, updatedAt });
+      continue;
+    }
+    const existingTs = getMaxLifecycleTs(existing);
+    const candidateTs = getMaxLifecycleTs(candidate);
     const winner = candidateTs > existingTs ? candidate : existing;
     map.set(id, winner);
   }
@@ -456,12 +807,31 @@ export function loadBooks(): Book[] {
   }
 }
 
-export function saveBooks(books: Book[]): void {
+export function saveBooks(books: Book[], options?: SaveListOptions): Promise<Book[]> {
+  const normalized = dedupeBooksById(books);
+  return withLibraryWriteLock(() =>
+    saveVerifiedListUnlocked(STORAGE_KEYS.BOOKS, normalized, 'books', options)
+  );
+}
+
+export function loadVocabWords(): VocabWord[] {
   try {
-    localStorage.setItem(STORAGE_KEYS.BOOKS, JSON.stringify(dedupeBooksById(books)));
-  } catch (e) {
-    console.warn('LocalStorage save failed:', e);
+    const raw = localStorage.getItem(STORAGE_KEYS.VOCAB);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as VocabWord[]) : [];
+  } catch {
+    return [];
   }
+}
+
+export function saveVocabWords(
+  words: VocabWord[],
+  options?: SaveListOptions
+): Promise<VocabWord[]> {
+  return withLibraryWriteLock(() =>
+    saveVerifiedListUnlocked(STORAGE_KEYS.VOCAB, words, 'vocabulary', options)
+  );
 }
 
 export function loadTheme(): ThemeMode {
@@ -472,11 +842,11 @@ export function loadTheme(): ThemeMode {
   return 'dark';
 }
 
-export function saveTheme(theme: ThemeMode): void {
-  try {
-    localStorage.setItem(STORAGE_KEYS.THEME, theme);
+export function saveTheme(theme: ThemeMode): Promise<ThemeMode> {
+  if (typeof document !== 'undefined') {
     document.documentElement.setAttribute('data-theme', theme);
-  } catch {}
+  }
+  return withLibraryWriteLock(() => saveThemeUnlocked(theme));
 }
 
 export function loadReadingGoal(): ReadingGoal {
@@ -488,16 +858,23 @@ export function loadReadingGoal(): ReadingGoal {
         year: parsed.year || 2026,
         targetBooks: parsed.targetBooks || 24,
         targetPages: parsed.targetPages || 7500,
+        updatedAt: parsed.updatedAt,
       };
     }
   } catch {}
   return { year: 2026, targetBooks: 24, targetPages: 7500 };
 }
 
-export function saveReadingGoal(goal: ReadingGoal): void {
-  try {
-    localStorage.setItem(STORAGE_KEYS.GOAL, JSON.stringify(goal));
-  } catch {}
+export function saveReadingGoal(
+  goal: ReadingGoal,
+  options?: SaveListOptions
+): Promise<ReadingGoal> {
+  return withLibraryWriteLock(async () => {
+    if (options?.replaceAll) {
+      await createPreChangeSafetySnapshotUnlocked(options.reason || 'replace_reading_goal');
+    }
+    return saveReadingGoalUnlocked(goal, options);
+  });
 }
 
 export function getDefaultShelves(): Shelf[] {
@@ -587,12 +964,68 @@ export function loadShelves(): Shelf[] {
   }
 }
 
-export function saveShelves(shelves: Shelf[]): void {
-  try {
-    localStorage.setItem(STORAGE_KEYS.SHELVES, JSON.stringify(shelves));
-  } catch (e) {
-    console.warn('LocalStorage save shelves failed:', e);
-  }
+export function saveShelves(shelves: Shelf[], options?: SaveListOptions): Promise<Shelf[]> {
+  return withLibraryWriteLock(() =>
+    saveVerifiedListUnlocked(STORAGE_KEYS.SHELVES, shelves, 'shelves', options)
+  );
+}
+
+export async function runLockedLibraryReplace(
+  reason: string,
+  computeNext: (currentStored: LocalLibrarySnapshot) => LocalLibrarySnapshot
+): Promise<LocalLibrarySnapshot> {
+  return withLibraryWriteLock(async () => {
+    const prevBooksRaw = localStorage.getItem(STORAGE_KEYS.BOOKS);
+    const prevShelvesRaw = localStorage.getItem(STORAGE_KEYS.SHELVES);
+    const prevVocabRaw = localStorage.getItem(STORAGE_KEYS.VOCAB);
+    const prevGoalRaw = localStorage.getItem(STORAGE_KEYS.GOAL);
+    const prevThemeRaw = localStorage.getItem(STORAGE_KEYS.THEME);
+
+    const currentStored: LocalLibrarySnapshot = {
+      books: readStoredArrayUnlocked<Book>(STORAGE_KEYS.BOOKS),
+      shelves: readStoredArrayUnlocked<Shelf>(STORAGE_KEYS.SHELVES),
+      vocabWords: readStoredArrayUnlocked<VocabWord>(STORAGE_KEYS.VOCAB),
+      readingGoal: loadReadingGoal(),
+      theme: loadTheme(),
+    };
+
+    const next = computeNext(currentStored);
+    await createPreChangeSafetySnapshotUnlocked(reason);
+
+    try {
+      const books = await saveVerifiedListUnlocked(
+        STORAGE_KEYS.BOOKS,
+        dedupeBooksById(next.books),
+        'books',
+        { replaceAll: true, reason },
+        true
+      );
+      const shelves = await saveVerifiedListUnlocked(
+        STORAGE_KEYS.SHELVES,
+        next.shelves,
+        'shelves',
+        { replaceAll: true, reason },
+        true
+      );
+      const vocabWords = await saveVerifiedListUnlocked(
+        STORAGE_KEYS.VOCAB,
+        next.vocabWords,
+        'vocabulary',
+        { replaceAll: true, reason },
+        true
+      );
+      const readingGoal = saveReadingGoalUnlocked(next.readingGoal, { replaceAll: true });
+      const theme = saveThemeUnlocked(next.theme);
+      return { books, shelves, vocabWords, readingGoal, theme };
+    } catch (err) {
+      restoreRawUnlocked(STORAGE_KEYS.BOOKS, prevBooksRaw);
+      restoreRawUnlocked(STORAGE_KEYS.SHELVES, prevShelvesRaw);
+      restoreRawUnlocked(STORAGE_KEYS.VOCAB, prevVocabRaw);
+      restoreRawUnlocked(STORAGE_KEYS.GOAL, prevGoalRaw);
+      restoreRawUnlocked(STORAGE_KEYS.THEME, prevThemeRaw);
+      throw err;
+    }
+  });
 }
 
 // Compress uploaded cover image to crisp retina-ready WebP/JPEG data URL while preserving aspect ratio
@@ -735,7 +1168,7 @@ export async function compressAllBookCovers(
     updatedBooks.push(book);
   }
 
-  saveBooks(updatedBooks);
+  await saveBooks(updatedBooks);
   return { updatedBooks, compressedCount, savedKb: totalSavedBytes };
 }
 
@@ -937,7 +1370,7 @@ export async function fetchAllMissingCovers(
     );
   }
 
-  saveBooks(updatedBooks);
+  await saveBooks(updatedBooks);
   return { updatedBooks, fetchedCount, savedKb: totalSavedBytes };
 }
 

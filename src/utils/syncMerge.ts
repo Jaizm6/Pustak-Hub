@@ -1,6 +1,6 @@
 import { Book, BookHighlight, BookNote, Quote, ReadingGoal, Shelf, VocabWord } from '../types/book';
 import { PustakSyncPayload, SyncConflictRecord } from '../types/sync';
-import { generateUuidV4 } from './storage';
+import { generateUuidV4, runLockedLibraryReplace } from './storage';
 
 const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
 const CONFLICT_WINDOW_MS = 5 * 60 * 1000;
@@ -305,8 +305,52 @@ export function mergePustakData(
     vocabWords: mergedVocab,
     readingGoal: mergedGoal,
     theme: remotePayloadMs > localPayloadMs && remote.theme ? remote.theme : local.theme,
+    appLogoId: remotePayloadMs > localPayloadMs && remote.appLogoId ? remote.appLogoId : local.appLogoId,
     conflicts: Array.from(conflictMap.values()).slice(-20),
   };
+}
+
+export async function applyMergedPayloadSafely(
+  incomingMerged: PustakSyncPayload,
+  inMemoryLocal?: Partial<PustakSyncPayload>,
+  reason = 'sync_apply'
+): Promise<PustakSyncPayload> {
+  let finalMerged!: PustakSyncPayload;
+  await runLockedLibraryReplace(reason, (currentStored) => {
+    const storedPayload: PustakSyncPayload = {
+      version: 1,
+      updatedAt: inMemoryLocal?.updatedAt || new Date(0).toISOString(),
+      deviceId: inMemoryLocal?.deviceId || incomingMerged.deviceId || 'local',
+      books: currentStored.books,
+      shelves: currentStored.shelves,
+      vocabWords: currentStored.vocabWords,
+      readingGoal: currentStored.readingGoal,
+      theme: currentStored.theme,
+      appLogoId: inMemoryLocal?.appLogoId,
+    };
+    const currentLocal = inMemoryLocal
+      ? mergePustakData(storedPayload, {
+          version: 1,
+          updatedAt: inMemoryLocal.updatedAt || storedPayload.updatedAt,
+          deviceId: storedPayload.deviceId,
+          books: inMemoryLocal.books ?? currentStored.books,
+          shelves: inMemoryLocal.shelves ?? currentStored.shelves,
+          vocabWords: inMemoryLocal.vocabWords ?? currentStored.vocabWords,
+          readingGoal: inMemoryLocal.readingGoal ?? currentStored.readingGoal,
+          theme: inMemoryLocal.theme ?? currentStored.theme,
+          appLogoId: inMemoryLocal.appLogoId,
+        })
+      : storedPayload;
+    finalMerged = mergePustakData(currentLocal, incomingMerged);
+    return {
+      books: finalMerged.books,
+      shelves: finalMerged.shelves.length > 0 ? finalMerged.shelves : currentStored.shelves,
+      vocabWords: finalMerged.vocabWords,
+      readingGoal: finalMerged.readingGoal,
+      theme: finalMerged.theme || currentStored.theme,
+    };
+  });
+  return finalMerged;
 }
 
 export function isExpiredTrashItem(deletedAt?: number | string | null, retentionDays = 30): boolean {

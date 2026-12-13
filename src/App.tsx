@@ -6,6 +6,9 @@ import {
   saveTheme,
   loadReadingGoal,
   saveReadingGoal,
+  loadVocabWords,
+  saveVocabWords,
+  onStorageError,
   hasSavedBooks,
   getSampleBooksAsync,
   loadShelves,
@@ -46,7 +49,14 @@ import {
 } from 'lucide-react';
 import { PustakSyncPayload, SyncStatusBannerState } from './types/sync';
 import { bookMatchesQuery, loadStrictOfflineMode } from './utils/presetCollections';
-import { purgeExpiredTrash, ensureBookTimestamp, ensureShelfTimestamp, ensureVocabTimestamp } from './utils/syncMerge';
+import {
+  purgeExpiredTrash,
+  ensureBookTimestamp,
+  ensureShelfTimestamp,
+  ensureVocabTimestamp,
+  mergeEntityList,
+  applyMergedPayloadSafely,
+} from './utils/syncMerge';
 import { UnifiedSyncBackupCoordinator } from './components/UnifiedSyncBackupCoordinator';
 import { useDrawerSwipe } from './hooks/useDrawerSwipe';
 import {
@@ -161,26 +171,39 @@ function PustakHubAppContent() {
   >([]);
   const [isSearchingOpenLib, setIsSearchingOpenLib] = useState(false);
 
-  const [customVocabWords, setCustomVocabWords] = useState<VocabWord[]>(() => {
-    try {
-      const raw = localStorage.getItem('folio_vocab_v1');
-      return raw ? JSON.parse(raw) : [];
-    } catch {
-      return [];
-    }
-  });
+  const [customVocabWords, setCustomVocabWords] = useState<VocabWord[]>(() => loadVocabWords());
+  const isFirstVocabRender = useRef(true);
 
   useEffect(() => {
-    try {
-      localStorage.setItem('folio_vocab_v1', JSON.stringify(customVocabWords));
-    } catch {}
+    if (isFirstVocabRender.current) {
+      isFirstVocabRender.current = false;
+      return;
+    }
+    void saveVocabWords(customVocabWords).catch(() => {});
   }, [customVocabWords]);
 
   // Toast
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const isFirstBooksRender = useRef(true);
+  const isFirstShelvesRender = useRef(true);
   const latestBooksRef = useRef(books);
   latestBooksRef.current = books;
+  const latestLibraryStateRef = useRef({
+    books,
+    shelves,
+    customVocabWords,
+    readingGoal,
+    theme,
+    appLogoId,
+  });
+  latestLibraryStateRef.current = {
+    books,
+    shelves,
+    customVocabWords,
+    readingGoal,
+    theme,
+    appLogoId,
+  };
 
   useEffect(() => {
     if (isFirstBooksRender.current) {
@@ -191,9 +214,11 @@ function PustakHubAppContent() {
     const timer = window.setTimeout(() => {
       const ric = (window as unknown as { requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number }).requestIdleCallback;
       if (typeof ric === 'function') {
-        idleId = ric(() => saveBooks(latestBooksRef.current), { timeout: 1200 });
+        idleId = ric(() => {
+          void saveBooks(latestBooksRef.current).catch(() => {});
+        }, { timeout: 1200 });
       } else {
-        saveBooks(latestBooksRef.current);
+        void saveBooks(latestBooksRef.current).catch(() => {});
       }
     }, 450);
     return () => {
@@ -208,7 +233,7 @@ function PustakHubAppContent() {
   useEffect(() => {
     const flushBooks = () => {
       if (!isFirstBooksRender.current) {
-        saveBooks(latestBooksRef.current);
+        void saveBooks(latestBooksRef.current).catch(() => {});
       }
     };
     window.addEventListener('pagehide', flushBooks);
@@ -216,7 +241,7 @@ function PustakHubAppContent() {
   }, []);
 
   useEffect(() => {
-    saveTheme(theme);
+    void saveTheme(theme).catch(() => {});
   }, [theme]);
 
   useEffect(() => {
@@ -225,7 +250,11 @@ function PustakHubAppContent() {
   }, [appLogoId]);
 
   useEffect(() => {
-    saveShelves(shelves);
+    if (isFirstShelvesRender.current) {
+      isFirstShelvesRender.current = false;
+      return;
+    }
+    void saveShelves(shelves).catch(() => {});
   }, [shelves]);
 
   // Live Cross-Window / Multi-Tab Synchronization
@@ -235,6 +264,8 @@ function PustakHubAppContent() {
         setBooks(loadBooks());
       } else if (e.key.startsWith('pustak_shelves')) {
         setShelves(loadShelves());
+      } else if (e.key === 'folio_vocab_v1') {
+        setCustomVocabWords(loadVocabWords());
       }
     };
     window.addEventListener('storage', handleStorageChange);
@@ -324,6 +355,12 @@ function PustakHubAppContent() {
     }, 2800);
   }, []);
 
+  useEffect(() => {
+    return onStorageError((message) => {
+      showToast(message);
+    });
+  }, [showToast]);
+
   const activeBooks = useMemo(
     () => dedupeBooksById(books.filter((b) => !b.deletedAt)),
     [books]
@@ -386,25 +423,30 @@ function PustakHubAppContent() {
   const syncShelves = useMemo(() => shelves.map((s) => ensureShelfTimestamp(s)), [shelves]);
   const syncVocab = useMemo(() => customVocabWords.map((v) => ensureVocabTimestamp(v)), [customVocabWords]);
 
-  const handleApplyMergedPayload = useCallback((merged: PustakSyncPayload) => {
-    if (Array.isArray(merged.books)) {
-      const uniqueBooks = dedupeBooksById(merged.books);
-      setBooks(uniqueBooks);
-      saveBooks(uniqueBooks);
+  const handleApplyMergedPayload = useCallback(async (merged: PustakSyncPayload) => {
+    const current = latestLibraryStateRef.current;
+    const applied = await applyMergedPayloadSafely(merged, {
+      books: current.books,
+      shelves: current.shelves,
+      vocabWords: current.customVocabWords,
+      readingGoal: current.readingGoal,
+      theme: current.theme,
+      appLogoId: current.appLogoId,
+    });
+    if (Array.isArray(applied.books)) {
+      setBooks(dedupeBooksById(applied.books));
     }
-    if (Array.isArray(merged.shelves) && merged.shelves.length > 0) {
-      setShelves(merged.shelves);
-      saveShelves(merged.shelves);
+    if (Array.isArray(applied.shelves) && applied.shelves.length > 0) {
+      setShelves(applied.shelves);
     }
-    if (Array.isArray(merged.vocabWords)) {
-      setCustomVocabWords(merged.vocabWords);
+    if (Array.isArray(applied.vocabWords)) {
+      setCustomVocabWords(applied.vocabWords);
     }
-    if (merged.readingGoal) {
-      setReadingGoal(merged.readingGoal);
-      saveReadingGoal(merged.readingGoal);
+    if (applied.readingGoal) {
+      setReadingGoal(applied.readingGoal);
     }
-    if (merged.appLogoId) {
-      const opt = getAppLogoOption(merged.appLogoId);
+    if (applied.appLogoId) {
+      const opt = getAppLogoOption(applied.appLogoId);
       setAppLogoId(opt.id);
     }
   }, []);
@@ -544,7 +586,7 @@ function PustakHubAppContent() {
     const stamped: Shelf = { ...updated, updatedAt: new Date().toISOString() };
     setShelves((prev) => {
       const next = prev.map((s) => (s.id === stamped.id ? stamped : s));
-      saveShelves(next);
+      void saveShelves(next).catch(() => {});
       return next;
     });
     showToast(`Updated Curated List "${updated.name}"`);
@@ -557,7 +599,7 @@ function PustakHubAppContent() {
       const next = prev.map((s) =>
         s.id === shelfId ? { ...s, deletedAt: nowIso, updatedAt: nowIso } : s
       );
-      saveShelves(next);
+      void saveShelves(next).catch(() => {});
       return next;
     });
     if (currentFilter === shelfId) {
@@ -572,7 +614,7 @@ function PustakHubAppContent() {
       const next = prev.map((s) =>
         s.id === shelfId ? { ...s, deletedAt: null, updatedAt: nowIso } : s
       );
-      saveShelves(next);
+      void saveShelves(next).catch(() => {});
       return next;
     });
     showToast('Curated List restored from Bin');
@@ -590,7 +632,7 @@ function PustakHubAppContent() {
     const nowMs = Date.now();
     setShelves((prev) => {
       const next = prev.map((s) => (s.id === shelfId ? purgeShelfRecord(s, nowMs) : s));
-      saveShelves(next);
+      void saveShelves(next).catch(() => {});
       return next;
     });
     setBooks((prev) =>
@@ -611,7 +653,7 @@ function PustakHubAppContent() {
           ? { ...b, genre: newGenre, updatedAt: nowIso }
           : b
       );
-      saveBooks(updated);
+      void saveBooks(updated).catch(() => {});
       return updated;
     });
     setCurrentFilter(`genre:${newGenre}`);
@@ -626,7 +668,7 @@ function PustakHubAppContent() {
           ? { ...b, genre: 'Others', updatedAt: nowIso }
           : b
       );
-      saveBooks(updated);
+      void saveBooks(updated).catch(() => {});
       return updated;
     });
     setCurrentFilter('all');
@@ -724,18 +766,15 @@ function PustakHubAppContent() {
       .sort((a, b) => b.count - a.count);
   }, [activeBooks]);
 
-  // BookWise Vocabulary Words combined
+  // BookWise Vocabulary Words combined (merge tombstones across both stores before filtering deleted)
   const combinedVocabWords = useMemo(() => {
-    const map = new Map<string, VocabWord>();
+    const bookVocab: VocabWord[] = [];
     activeBooks.forEach((b) => {
-      b.vocabWords?.forEach((v) => {
-        if (!v.deletedAt) map.set(v.id, v);
-      });
+      b.vocabWords?.forEach((v) => bookVocab.push(v));
     });
-    customVocabWords.forEach((v) => {
-      if (!v.deletedAt) map.set(v.id, v);
-    });
-    return Array.from(map.values()).sort((a, b) => b.createdAt - a.createdAt);
+    return mergeEntityList(bookVocab, customVocabWords)
+      .filter((v) => !v.deletedAt)
+      .sort((a, b) => b.createdAt - a.createdAt);
   }, [activeBooks, customVocabWords]);
 
   const availableGenres = useMemo(() => {
@@ -1240,7 +1279,7 @@ function PustakHubAppContent() {
     );
     setShelves((prev) => {
       const next = prev.map((s) => (s.deletedAt && !s.purgedAt ? purgeShelfRecord(s, nowMs) : s));
-      saveShelves(next);
+      void saveShelves(next).catch(() => {});
       return next;
     });
     showToast('Bin emptied');
@@ -1945,7 +1984,7 @@ function PustakHubAppContent() {
             onSaveGoal={(g) => {
               const stamped = { ...g, updatedAt: new Date().toISOString() };
               setReadingGoal(stamped);
-              saveReadingGoal(stamped);
+              void saveReadingGoal(stamped).catch(() => {});
             }}
             showToast={showToast}
           />
@@ -1957,13 +1996,19 @@ function PustakHubAppContent() {
             isOpen={isSettingsOpen}
             onClose={() => setIsSettingsOpen(false)}
             books={activeBooks}
-            onImportBooks={(imported) => {
+            onImportBooks={(imported, options) => {
               const nowIso = new Date().toISOString();
               const mergedImport = dedupeBooksById(
                 imported.map((b) => ensureBookTimestamp(b, nowIso))
               );
-              setBooks(mergedImport);
-              saveBooks(mergedImport);
+              if (options?.replaceAll) {
+                void saveBooks(mergedImport, { replaceAll: true, reason: 'json_import' })
+                  .then((saved) => setBooks(saved))
+                  .catch(() => {});
+              } else {
+                setBooks((prev) => dedupeBooksById([...mergedImport, ...prev]));
+                void saveBooks(mergedImport).catch(() => {});
+              }
             }}
             theme={theme}
             onThemeChange={setTheme}

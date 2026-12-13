@@ -20,7 +20,7 @@ interface CoordinatorProps {
   readingGoal: ReadingGoal;
   theme: ThemeMode;
   appLogoId?: string;
-  onApplyMergedPayload: (merged: PustakSyncPayload) => void;
+  onApplyMergedPayload: (merged: PustakSyncPayload) => void | Promise<void>;
   onStatusChange: (status: SyncStatusBannerState) => void;
   showToast: (msg: string) => void;
 }
@@ -137,7 +137,7 @@ export const UnifiedSyncBackupCoordinator: React.FC<CoordinatorProps> = ({
         });
         setPendingAction(null);
         suppressNextDebounceRef.current = true;
-        onApplyMergedPayload(mergedPayload);
+        await onApplyMergedPayload(mergedPayload);
         const nowIso = new Date().toISOString();
         onStatusChange({
           status: 'synced',

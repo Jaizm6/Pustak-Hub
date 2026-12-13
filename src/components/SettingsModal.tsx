@@ -51,7 +51,7 @@ interface SettingsModalProps {
   isOpen: boolean;
   onClose: () => void;
   books: Book[];
-  onImportBooks: (imported: Book[]) => void;
+  onImportBooks: (imported: Book[], options?: { replaceAll?: boolean }) => void;
   theme: ThemeMode;
   onThemeChange: (theme: ThemeMode) => void;
   appLogoId?: AppLogoId;
@@ -63,7 +63,7 @@ interface SettingsModalProps {
   swipeDrawerEnabled?: boolean;
   onToggleSwipeDrawer?: (enabled: boolean) => void;
   syncBanner?: SyncStatusBannerState;
-  onApplyMergedPayload?: (payload: PustakSyncPayload) => void;
+  onApplyMergedPayload?: (payload: PustakSyncPayload) => void | Promise<void>;
 }
 
 interface SettingsRowDef {
@@ -699,7 +699,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       try {
         const parsed = JSON.parse(ev.target?.result as string);
         if (!Array.isArray(parsed)) throw new Error('Invalid backup file structure.');
-        onImportBooks(parsed);
+        onImportBooks(parsed, { replaceAll: true });
         showToast(`Imported ${parsed.length} books successfully!`);
         onClose();
       } catch {
@@ -1354,9 +1354,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   }}
                   onApplyMergedPayload={(payload) => {
                     if (onApplyMergedPayload) {
-                      onApplyMergedPayload(payload);
+                      return onApplyMergedPayload(payload);
                     } else if (Array.isArray(payload.books)) {
-                      onImportBooks(payload.books);
+                      onImportBooks(payload.books, { replaceAll: true });
                     }
                   }}
                   showToast={showToast}

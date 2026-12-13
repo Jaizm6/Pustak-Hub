@@ -6,7 +6,7 @@ interface ImportExportModalProps {
   isOpen: boolean;
   onClose: () => void;
   books: Book[];
-  onImportBooks: (imported: Book[]) => void;
+  onImportBooks: (imported: Book[], options?: { replaceAll?: boolean }) => void;
   showToast: (msg: string) => void;
 }
 

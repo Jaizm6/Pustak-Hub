@@ -42,7 +42,7 @@ import { ProviderConnectModal } from './ProviderConnectModal';
 interface SyncBackupPanelProps {
   syncBanner: SyncStatusBannerState;
   onOpenCloudSignIn: () => void;
-  onApplyMergedPayload: (payload: PustakSyncPayload) => void;
+  onApplyMergedPayload: (payload: PustakSyncPayload) => void | Promise<void>;
   showToast: (msg: string) => void;
 }
 
@@ -211,7 +211,7 @@ export const SyncBackupPanel: React.FC<SyncBackupPanelProps> = ({
   const handleRestoreFromCloud = async (id: ActiveProviderId, password?: string) => {
     try {
       const payload = await restoreFromProvider(id, password);
-      onApplyMergedPayload(payload);
+      await onApplyMergedPayload(payload);
       setRestorePasswordPrompt(null);
       showToast(`Restored ${payload.books.length} books cleanly from cloud ✓`);
     } catch (err: any) {
