@@ -71,7 +71,8 @@ export const PROVIDER_CATALOG: ProviderDescriptor[] = [
 ];
 
 const REMOTE_FETCH_TIMEOUT_MS = 20_000;
-const REMOTE_SAFETY_SLOT_PREFIX = 'pustak_remote_safety_copy_v1_';
+const SAFETY_COPY_DB_NAME = 'pustak_sync_safety_db_v1';
+const SAFETY_COPY_STORE_NAME = 'remote_safety_copies';
 
 export type RemoteFetchOutcome =
   | { status: 'FOUND'; payload: PustakSyncPayload; rawText: string }
@@ -142,21 +143,56 @@ function parseRemotePayload(rawText: string, providerName: string): RemoteFetchO
   return { status: 'FOUND', payload: parsed, rawText };
 }
 
-function saveRemoteSafetyCopy(
+function openSafetyCopyDb(): Promise<IDBDatabase> {
+  if (typeof indexedDB === 'undefined') {
+    return Promise.reject(new Error('IndexedDB is unavailable.'));
+  }
+  return new Promise((resolve, reject) => {
+    const req = indexedDB.open(SAFETY_COPY_DB_NAME, 1);
+    req.onupgradeneeded = () => {
+      const db = req.result;
+      if (!db.objectStoreNames.contains(SAFETY_COPY_STORE_NAME)) {
+        db.createObjectStore(SAFETY_COPY_STORE_NAME, { keyPath: 'providerId' });
+      }
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error || new Error('Failed to open safety copy database.'));
+  });
+}
+
+async function saveRemoteSafetyCopy(
   providerId: ActiveProviderId,
   rawText: string,
   providerName: string
-): void {
+): Promise<void> {
   try {
-    localStorage.setItem(`${REMOTE_SAFETY_SLOT_PREFIX}${providerId}`, rawText);
-  } catch {
-    throw new Error(`${providerName}: unable to save local safety copy before overwrite; sync aborted.`);
+    const db = await openSafetyCopyDb();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(SAFETY_COPY_STORE_NAME, 'readwrite');
+      tx.objectStore(SAFETY_COPY_STORE_NAME).put({ providerId, rawText, savedAt: Date.now() });
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error || new Error('IndexedDB write error'));
+      tx.onabort = () => reject(tx.error || new Error('IndexedDB transaction aborted'));
+    });
+    db.close();
+  } catch (err: unknown) {
+    throw new Error(
+      `${providerName}: failed to save local IndexedDB safety copy before overwrite (${getErrorMessage(err, 'storage error')}); upload aborted.`
+    );
   }
 }
 
-export function loadRemoteSafetyCopy(providerId: ActiveProviderId): string | null {
+export async function loadRemoteSafetyCopy(providerId: ActiveProviderId): Promise<string | null> {
   try {
-    return localStorage.getItem(`${REMOTE_SAFETY_SLOT_PREFIX}${providerId}`);
+    const db = await openSafetyCopyDb();
+    const record = await new Promise<{ rawText?: string } | undefined>((resolve, reject) => {
+      const tx = db.transaction(SAFETY_COPY_STORE_NAME, 'readonly');
+      const req = tx.objectStore(SAFETY_COPY_STORE_NAME).get(providerId);
+      req.onsuccess = () => resolve(req.result as { rawText?: string } | undefined);
+      req.onerror = () => reject(req.error);
+    });
+    db.close();
+    return typeof record?.rawText === 'string' ? record.rawText : null;
   } catch {
     return null;
   }
@@ -508,7 +544,12 @@ export function triggerBrowserDownload(filename: string, content: string): void 
 export async function syncWithProvider(
   providerId: ActiveProviderId,
   localPayload: PustakSyncPayload,
-  options?: { pullOnly?: boolean; syncPassphrase?: string }
+  options?: {
+    pullOnly?: boolean;
+    syncPassphrase?: string;
+    bypassDropGuard?: boolean;
+    confirmMissingRemote?: boolean;
+  }
 ): Promise<{
   mergedPayload: PustakSyncPayload;
   providerStatus: ProviderStatus;
@@ -673,7 +714,14 @@ export async function syncWithProvider(
       }
 
       if (!latestFileId) {
-        remoteOutcome = { status: 'NOT_FOUND' };
+        if (countLiveBooks(localPayload.books) > 0) {
+          remoteOutcome = { status: 'NOT_FOUND' };
+        } else {
+          remoteOutcome = {
+            status: 'ERROR',
+            reason: `${providerName}: no sync file found in recent updates and local library is empty; sync stopped.`,
+          };
+        }
       } else {
         const dl = await callTelegramProxy({
           botToken: telegramBotToken,
@@ -849,11 +897,24 @@ export async function syncWithProvider(
       countLiveBooks(remoteOutcome.payload.books)
     );
     const mergedLiveBooks = countLiveBooks(mergedPayload.books);
-    if (maxLiveBooks > 0 && mergedLiveBooks * 10 < maxLiveBooks * 7) {
+    if (!options?.bypassDropGuard && maxLiveBooks >= 10 && mergedLiveBooks * 10 < maxLiveBooks * 7) {
       const reason = 'Sync stopped to protect your library';
       updateProviderStatus(providerId, (prev) => ({ ...prev, lastError: reason }));
       throw new Error(reason);
     }
+  }
+
+  if (
+    !options?.pullOnly &&
+    remoteOutcome.status === 'NOT_FOUND' &&
+    Boolean(status.lastSyncedAt) &&
+    !options?.confirmMissingRemote
+  ) {
+    updateProviderStatus(providerId, (prev) => ({
+      ...prev,
+      lastError: 'Remote file is missing, upload your local library?',
+    }));
+    throw new Error('SYNC_REMOTE_MISSING_CONFIRM');
   }
 
   // ==========================================
@@ -861,7 +922,7 @@ export async function syncWithProvider(
   // ==========================================
   if (!options?.pullOnly && (remoteOutcome.status === 'FOUND' || remoteOutcome.status === 'NOT_FOUND')) {
     if (remoteOutcome.status === 'FOUND') {
-      saveRemoteSafetyCopy(providerId, remoteOutcome.rawText, providerName);
+      await saveRemoteSafetyCopy(providerId, remoteOutcome.rawText, providerName);
     }
 
     if (providerId === 'gdrive') {
