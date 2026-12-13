@@ -213,15 +213,16 @@ app.post('/api/gemini/chat', geminiJsonParser, async (req, res) => {
         return res.status(400).json({ error: 'Invalid message item.' });
       }
       const { role, content } = item as { role?: unknown; content?: unknown };
-      if (role !== 'user' && role !== 'model') {
+      if (role !== 'user' && role !== 'model' && role !== 'assistant') {
         return res.status(400).json({ error: 'Invalid message role.' });
       }
+      const normalizedRole: 'user' | 'model' = role === 'assistant' ? 'model' : role;
       const validContent = str(content, 4000, true);
       if (validContent === null) {
         return res.status(400).json({ error: 'Invalid message content.' });
       }
       formattedContents.push({
-        role,
+        role: normalizedRole,
         parts: [{ text: validContent }],
       });
     }
@@ -641,6 +642,7 @@ function sendPinnedHttpsRequest(params: {
       headers: params.headers,
       signal: controller.signal,
       servername: net.isIP(params.hostname) ? undefined : params.hostname,
+      rejectUnauthorized: true,
       lookup: (_host, options, callback) => {
         if (options && (options as { all?: boolean }).all) {
           (

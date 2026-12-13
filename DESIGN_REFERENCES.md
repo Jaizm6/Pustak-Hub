@@ -76,3 +76,27 @@ Replace linear/rigid transitions with expressive spring physics approximations i
 5. **Tonal Surface Hierarchy & Editorial Typography Pairing:**
    - Clear separation across `background` -> `surface-container-low` -> `surface-container` -> `surface-container-high` -> `surface-container-highest`.
    - High-contrast `on-primary` / `on-primary-container` pairing with expressive display serif/sans headlines and clean numeric metrics.
+
+---
+
+## 5. Additional Animation/UI Libraries & Reference Apps
+
+### Animation & UI Libraries
+- mojs
+- theatre.js
+- Rive
+- PixiJS
+- Popmotion
+- react-three-fiber
+- drei
+- LottieFiles
+- ScrollMagic
+- Locomotive Scroll
+- Motion Canvas
+- vfx-js
+
+### Reference Apps
+- Fourpage
+- Shelf
+- Read Era Premium
+
