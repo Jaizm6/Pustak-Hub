@@ -142,7 +142,7 @@ jobs:
           ALIGNED_APK=$(mktemp --suffix=.apk)
           trap 'rm -f "$KEYSTORE_FILE" "$ALIGNED_APK"' EXIT
           chmod 600 "$KEYSTORE_FILE"
-          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_FILE"
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > "$KEYSTORE_FILE"
 
           mkdir -p dist-apk
           SIGNED_APK="dist-apk/${APK_NAME}"
