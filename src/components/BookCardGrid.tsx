@@ -1,6 +1,7 @@
 import React, { memo, useState, useEffect } from 'react';
 import { Check, Heart } from 'lucide-react';
 import { Book, BookStatus } from '../types/book';
+import { useBookCover } from '../utils/fileStore';
 
 interface BookCardGridProps {
   book: Book;
@@ -70,11 +71,12 @@ export const coverGradientClasses = [
  */
 export const BookCardGrid: React.FC<BookCardGridProps> = memo(
   ({ book, index, onSelect, onClick }) => {
+    const { src: coverSrc, isMissingLocalCover } = useBookCover(book);
     const [imgFailed, setImgFailed] = useState(false);
 
     useEffect(() => {
       setImgFailed(false);
-    }, [book.coverUrl]);
+    }, [coverSrc]);
 
     const percent =
       book.totalPages > 0
@@ -106,9 +108,9 @@ export const BookCardGrid: React.FC<BookCardGridProps> = memo(
       >
         {/* Compact Full-Bleed 5:7 Poster Cover */}
         <div className="ehsaan-poster relative w-full aspect-[5/7] rounded-[10px] sm:rounded-[11px] overflow-hidden bg-[var(--surface2)]">
-          {book.coverUrl && !imgFailed ? (
+          {coverSrc && !imgFailed ? (
             <img
-              src={book.coverUrl}
+              src={coverSrc}
               alt={book.title}
               loading="lazy"
               decoding="async"
@@ -137,9 +139,24 @@ export const BookCardGrid: React.FC<BookCardGridProps> = memo(
                 </h3>
                 <div className="h-px w-5 bg-white/35" />
               </div>
-              <p className="text-[8.5px] sm:text-[9px] text-white/75 truncate relative z-10 px-0.5 pb-0.5">
-                {book.author || 'Unknown Author'}
-              </p>
+              {isMissingLocalCover ? (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    window.dispatchEvent(
+                      new CustomEvent('pustak-fetch-book-cover', { detail: { bookId: book.id } })
+                    );
+                  }}
+                  className="relative z-20 self-start px-1.5 py-0.5 rounded bg-black/55 hover:bg-black/75 border border-white/20 text-[8.5px] font-semibold text-[var(--amber)] cursor-pointer"
+                >
+                  Fetch cover
+                </button>
+              ) : (
+                <p className="text-[8.5px] sm:text-[9px] text-white/75 truncate relative z-10 px-0.5 pb-0.5">
+                  {book.author || 'Unknown Author'}
+                </p>
+              )}
             </div>
           )}
 

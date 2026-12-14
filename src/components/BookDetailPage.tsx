@@ -36,7 +36,7 @@ import {
   MessageSquarePlus,
 } from 'lucide-react';
 import { Book, BookStatus, HighlightColor, Quote, Shelf } from '../types/book';
-import { compressImage, uid } from '../utils/storage';
+import { compressImage, compressCoverUrl, isHttpsCoverUrl, uid } from '../utils/storage';
 import { loadStrictOfflineMode } from '../utils/presetCollections';
 import {
   BookCoverCandidate,
@@ -44,7 +44,14 @@ import {
   isGenericSynopsis,
   searchBookCoverCandidates,
 } from '../utils/googleBooks';
-import { saveBookFile, extractTextFromPdf } from '../utils/fileStore';
+import {
+  saveBookFile,
+  extractTextFromPdf,
+  useBookCover,
+  setBookCover,
+  setBookText,
+  isBookAssetsAvailable,
+} from '../utils/fileStore';
 import { GLOBAL_GENRES } from '../utils/genres';
 import { BookCardGrid, coverGradientClasses } from './BookCardGrid';
 import { M3ExpressiveLoader } from './M3Shapes';
@@ -109,7 +116,9 @@ export const BookDetailPage: React.FC<BookDetailPageProps> = ({
   const [totalPagesDraft, setTotalPagesDraft] = useState(String(book.totalPages || 0));
 
   // Cover visual state & picker modal
+  const { src: coverSrc, isMissingLocalCover } = useBookCover(book);
   const [coverBroken, setCoverBroken] = useState(false);
+  const [isFetchingQuickCover, setIsFetchingQuickCover] = useState(false);
   const [isCoverPickerOpen, setIsCoverPickerOpen] = useState(false);
   const [coverSearchQuery, setCoverSearchQuery] = useState(book.title);
   const [coverCandidates, setCoverCandidates] = useState<BookCoverCandidate[]>([]);
@@ -191,7 +200,7 @@ export const BookDetailPage: React.FC<BookDetailPageProps> = ({
 
   useEffect(() => {
     setCoverBroken(false);
-  }, [book.coverUrl]);
+  }, [coverSrc]);
 
   // Quietly upgrade generic Notion boilerplate synopses when opening a book
   useEffect(() => {
@@ -758,13 +767,50 @@ export const BookDetailPage: React.FC<BookDetailPageProps> = ({
     setIsMoreMenuOpen(false);
     setIsCoverPickerOpen(false);
     try {
-      showToast('Processing high-res cover...');
-      const dataUrl = await compressImage(file, 600, 0.85);
-      onUpdateBook({ ...book, coverUrl: dataUrl, coverSource: 'manual' });
+      showToast('Compressing cover...');
+      const dataUrl = await compressImage(file);
+      if (isBookAssetsAvailable()) {
+        await setBookCover(book.id, dataUrl);
+        onUpdateBook({ ...book, coverUrl: null, hasLocalCover: true, coverSource: 'manual' });
+      } else {
+        onUpdateBook({ ...book, coverUrl: dataUrl, coverSource: 'manual' });
+      }
       setCoverBroken(false);
       showToast('Custom cover saved');
     } catch {
       showToast('Failed to process image');
+    }
+  };
+
+  const handleQuickFetchCover = async () => {
+    if (isFetchingQuickCover) return;
+    setIsFetchingQuickCover(true);
+    try {
+      const meta = await fetchVerifiedBookMetadata(book.title, book.author || '', book.isbn);
+      if (meta.coverUrl && isHttpsCoverUrl(meta.coverUrl)) {
+        let hasLocalCover = Boolean(book.hasLocalCover);
+        if (isBookAssetsAvailable()) {
+          const compressed = await compressCoverUrl(meta.coverUrl);
+          if (compressed) {
+            await setBookCover(book.id, compressed);
+            hasLocalCover = true;
+          }
+        }
+        onUpdateBook({
+          ...book,
+          coverUrl: meta.coverUrl,
+          hasLocalCover: hasLocalCover || undefined,
+          coverSource: 'online',
+        });
+        setCoverBroken(false);
+        showToast('Cover fetched');
+      } else {
+        handleOpenCoverPicker();
+      }
+    } catch {
+      showToast('Could not fetch cover');
+    } finally {
+      setIsFetchingQuickCover(false);
     }
   };
 
@@ -823,11 +869,20 @@ export const BookDetailPage: React.FC<BookDetailPageProps> = ({
         content = await file.text();
       }
 
+      let storedFileContent = content;
+      let hasLocalText = Boolean(book.hasLocalText);
+      if (content && isBookAssetsAvailable()) {
+        await setBookText(book.id, content);
+        storedFileContent = undefined;
+        hasLocalText = true;
+      }
+
       onUpdateBook({
         ...book,
         fileName: file.name,
         fileUrl: url,
-        fileContent: content,
+        fileContent: storedFileContent,
+        hasLocalText: hasLocalText || undefined,
         totalPages: totalP || book.totalPages,
         format: file.name.toLowerCase().endsWith('.pdf') ? 'pdf' : book.format,
         hasFile: true,
@@ -952,7 +1007,7 @@ export const BookDetailPage: React.FC<BookDetailPageProps> = ({
       ? `${displaySynopsis.slice(0, 520).trimEnd()}…`
       : displaySynopsis;
 
-  const showCoverImage = Boolean(book.coverUrl && !coverBroken);
+  const showCoverImage = Boolean(coverSrc && !coverBroken);
 
   return (
     <div
@@ -1130,7 +1185,7 @@ export const BookDetailPage: React.FC<BookDetailPageProps> = ({
             <div
               className="absolute inset-0 opacity-20 blur-3xl scale-125"
               style={{
-                backgroundImage: `url(${book.coverUrl})`,
+                backgroundImage: `url(${coverSrc})`,
                 backgroundSize: 'cover',
                 backgroundPosition: 'center top',
               }}
@@ -1149,7 +1204,7 @@ export const BookDetailPage: React.FC<BookDetailPageProps> = ({
                 <div className="ehsaan-poster group relative w-[132px] sm:w-[152px] lg:w-[172px] aspect-[5/7] rounded-[14px] overflow-hidden bg-[var(--surface2)] shadow-[0_18px_40px_rgba(0,0,0,0.52)]">
                   {showCoverImage ? (
                     <img
-                      src={book.coverUrl!}
+                      src={coverSrc!}
                       alt={book.title}
                       referrerPolicy="no-referrer"
                       onError={() => setCoverBroken(true)}
@@ -1179,19 +1234,29 @@ export const BookDetailPage: React.FC<BookDetailPageProps> = ({
                           {book.author || 'Unknown Author'}
                         </div>
                       </div>
-                      <div className="h-[1px] w-10 bg-white/30" />
+                      <button
+                        type="button"
+                        onClick={handleQuickFetchCover}
+                        disabled={isFetchingQuickCover}
+                        className="py-1.5 px-2.5 rounded-lg bg-black/55 hover:bg-black/75 border border-white/20 text-white text-[11px] font-semibold flex items-center justify-center gap-1 cursor-pointer disabled:opacity-60"
+                      >
+                        <Sparkles className="w-3 h-3 text-[var(--amber)]" />
+                        <span>{isFetchingQuickCover ? 'Fetching...' : isMissingLocalCover ? 'Fetch cover' : 'Fetch cover'}</span>
+                      </button>
                     </div>
                   )}
 
                   {/* Clean Hover Action to Pick or Upload Cover */}
-                  <button
-                    type="button"
-                    onClick={handleOpenCoverPicker}
-                    className="absolute inset-x-3 bottom-3 py-2 px-3 rounded-xl bg-black/72 hover:bg-black/88 backdrop-blur-md border border-white/15 text-white text-xs font-semibold flex items-center justify-center gap-1.5 opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity cursor-pointer"
-                  >
-                    <ImageIcon className="w-3.5 h-3.5 text-[var(--amber)]" />
-                    <span>Change Cover</span>
-                  </button>
+                  {showCoverImage && (
+                    <button
+                      type="button"
+                      onClick={handleOpenCoverPicker}
+                      className="absolute inset-x-3 bottom-3 py-2 px-3 rounded-xl bg-black/72 hover:bg-black/88 backdrop-blur-md border border-white/15 text-white text-xs font-semibold flex items-center justify-center gap-1.5 opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity cursor-pointer"
+                    >
+                      <ImageIcon className="w-3.5 h-3.5 text-[var(--amber)]" />
+                      <span>Change Cover</span>
+                    </button>
+                  )}
 
                   {percent > 0 && (
                     <div className="absolute bottom-0 inset-x-0 h-[3.5px] bg-black/55">

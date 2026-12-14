@@ -3,6 +3,13 @@ import {
   fetchVerifiedBookMetadata,
   isGenericSynopsis,
 } from './googleBooks';
+import {
+  getBookCover,
+  getBookText,
+  isBookAssetsAvailable,
+  setBookCover,
+  setBookText,
+} from './fileStore';
 
 const STORAGE_KEYS = {
   BOOKS: 'pustak_books_v7',
@@ -11,7 +18,46 @@ const STORAGE_KEYS = {
   SHELVES: 'pustak_shelves_v5',
   VOCAB: 'folio_vocab_v1',
   PRE_CHANGE_SNAPSHOT_FALLBACK: 'pustak_pre_change_snapshot_v1',
+  ASSETS_MIGRATED: 'pustak_assets_migrated_v1',
 };
+
+export function isDataCoverUrl(url?: string | null): boolean {
+  return typeof url === 'string' && url.trim().toLowerCase().startsWith('data:');
+}
+
+export function isHttpsCoverUrl(url?: string | null): boolean {
+  return typeof url === 'string' && /^https:\/\//i.test(url.trim());
+}
+
+export function stripHeavyAssetsForSync(book: Book): Book {
+  const { fileContent: _fc, ...rest } = book;
+  return {
+    ...rest,
+    coverUrl: isHttpsCoverUrl(book.coverUrl) ? book.coverUrl!.trim() : null,
+  };
+}
+
+export function preserveLocalBookAssets(existingBooks: Book[], incomingBooks: Book[]): Book[] {
+  const existingById = new Map<string, Book>();
+  for (const b of existingBooks) {
+    if (b && b.id) existingById.set(b.id, b);
+  }
+  return incomingBooks.map((incoming) => {
+    if (!incoming || !incoming.id || incoming.purgedAt) return incoming;
+    const prev = existingById.get(incoming.id);
+    if (!prev) return incoming;
+    const keepLocalCover = !incoming.hasLocalCover && !incoming.coverUrl && Boolean(prev.hasLocalCover);
+    const keepLocalText = !incoming.hasLocalText && !incoming.fileContent && Boolean(prev.hasLocalText);
+    const keepInlineCover = !incoming.coverUrl && !incoming.hasLocalCover && Boolean(prev.coverUrl) && !keepLocalCover;
+    if (!keepLocalCover && !keepLocalText && !keepInlineCover) return incoming;
+    return {
+      ...incoming,
+      hasLocalCover: keepLocalCover ? true : incoming.hasLocalCover,
+      hasLocalText: keepLocalText ? true : incoming.hasLocalText,
+      coverUrl: keepInlineCover ? prev.coverUrl : incoming.coverUrl,
+    };
+  });
+}
 
 const LOCAL_SNAPSHOT_DB = 'pustak_local_snapshots_v1';
 const LOCAL_SNAPSHOT_STORE = 'pre_change_snapshots';
@@ -264,8 +310,12 @@ async function saveVerifiedListUnlocked<T extends LifecycleItem>(
     await createPreChangeSafetySnapshotUnlocked(options.reason || `replace_${label}`);
   }
   const normalizedIncoming = mergeListsByNewerId([], incoming);
+  const protectedIncoming =
+    key === STORAGE_KEYS.BOOKS && options?.replaceAll && options.reason !== 'book_assets_migration'
+      ? (preserveLocalBookAssets(stored as unknown as Book[], normalizedIncoming as unknown as Book[]) as unknown as T[])
+      : normalizedIncoming;
   const finalList = options?.replaceAll
-    ? normalizedIncoming
+    ? protectedIncoming
     : mergeListsByNewerId(stored, normalizedIncoming);
   const expectedIds = finalList.map((item) => item.id);
   const serialized = JSON.stringify(finalList);
@@ -1004,7 +1054,7 @@ export async function runLockedLibraryReplace(
     try {
       const books = await saveVerifiedListUnlocked(
         STORAGE_KEYS.BOOKS,
-        dedupeBooksById(next.books),
+        preserveLocalBookAssets(currentStored.books, dedupeBooksById(next.books)),
         'books',
         { replaceAll: true, reason },
         true
@@ -1037,27 +1087,278 @@ export async function runLockedLibraryReplace(
   });
 }
 
-// Compress uploaded cover image to crisp retina-ready WebP/JPEG data URL while preserving aspect ratio
-export async function compressImage(file: File, maxW = 600, quality = 0.85): Promise<string> {
+const COVER_MAX_WIDTH = 200;
+const COVER_MAX_HEIGHT = 300;
+const COVER_DEFAULT_QUALITY = 0.7;
+const COVER_TARGET_MAX_BYTES = 20 * 1024;
+
+function estimateDataUrlBytes(dataUrl: string): number {
+  const commaIdx = dataUrl.indexOf(',');
+  const payloadLen = commaIdx >= 0 ? dataUrl.length - commaIdx - 1 : dataUrl.length;
+  return Math.ceil(payloadLen * 0.75);
+}
+
+function encodeCanvasUnderLimit(
+  img: HTMLImageElement,
+  maxW = COVER_MAX_WIDTH,
+  maxH = COVER_MAX_HEIGHT,
+  initialQuality = COVER_DEFAULT_QUALITY,
+  targetMaxBytes = COVER_TARGET_MAX_BYTES
+): string {
+  const baseScale = Math.min(1, maxW / img.width, maxH / img.height);
+  const canvas = document.createElement('canvas');
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('Canvas context unavailable');
+
+  const render = (scale: number, q: number): string => {
+    canvas.width = Math.max(1, Math.round(img.width * scale));
+    canvas.height = Math.max(1, Math.round(img.height * scale));
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+    let out = canvas.toDataURL('image/webp', q);
+    if (!out.startsWith('data:image/webp')) {
+      out = canvas.toDataURL('image/jpeg', q);
+    }
+    return out;
+  };
+
+  let scale = baseScale;
+  let quality = initialQuality;
+  let dataUrl = render(scale, quality);
+  for (let step = 0; step < 5 && estimateDataUrlBytes(dataUrl) > targetMaxBytes; step++) {
+    if (quality > 0.35) {
+      quality = Math.max(0.3, Number((quality - 0.12).toFixed(2)));
+    } else {
+      scale *= 0.82;
+    }
+    dataUrl = render(scale, quality);
+  }
+  return dataUrl;
+}
+
+export interface BookAssetsMigrationResult {
+  status: 'already_migrated' | 'idb_unavailable' | 'migrated' | 'failed';
+  migratedBooks: number;
+  books?: Book[];
+  error?: string;
+}
+
+/**
+ * One-time startup migration moving inline `data:` covers and `fileContent` from
+ * `pustak_books_v7` into IndexedDB `book_assets`, keeping `https://` covers inline.
+ */
+export async function migrateBookAssetsOnce(): Promise<BookAssetsMigrationResult> {
+  if (typeof localStorage === 'undefined') {
+    return { status: 'idb_unavailable', migratedBooks: 0 };
+  }
+  if (localStorage.getItem(STORAGE_KEYS.ASSETS_MIGRATED) === '1') {
+    return { status: 'already_migrated', migratedBooks: 0 };
+  }
+  if (!isBookAssetsAvailable()) {
+    return { status: 'idb_unavailable', migratedBooks: 0 };
+  }
+
+  return withLibraryWriteLock(async () => {
+    if (localStorage.getItem(STORAGE_KEYS.ASSETS_MIGRATED) === '1') {
+      return { status: 'already_migrated', migratedBooks: 0 };
+    }
+
+    const raw = localStorage.getItem(STORAGE_KEYS.BOOKS);
+    if (!raw) {
+      localStorage.setItem(STORAGE_KEYS.ASSETS_MIGRATED, '1');
+      return { status: 'migrated', migratedBooks: 0 };
+    }
+
+    let storedBooks: Book[];
+    try {
+      const parsed = JSON.parse(raw);
+      if (!Array.isArray(parsed)) {
+        return { status: 'failed', migratedBooks: 0, error: 'Stored books payload is not an array' };
+      }
+      storedBooks = parsed as Book[];
+    } catch (err) {
+      return {
+        status: 'failed',
+        migratedBooks: 0,
+        error: err instanceof Error ? err.message : 'Failed to parse stored books',
+      };
+    }
+
+    const hasHeavyBook = storedBooks.some(
+      (b) => isDataCoverUrl(b?.coverUrl) || (typeof b?.fileContent === 'string' && b.fileContent.length > 0)
+    );
+
+    if (!hasHeavyBook) {
+      localStorage.setItem(STORAGE_KEYS.ASSETS_MIGRATED, '1');
+      return { status: 'migrated', migratedBooks: 0, books: storedBooks };
+    }
+
+    try {
+      await createPreChangeSafetySnapshotUnlocked('book_assets_migration');
+
+      const migratedList: Book[] = [];
+      let migratedCount = 0;
+
+      for (const book of storedBooks) {
+        if (!book || typeof book !== 'object' || !book.id) {
+          migratedList.push(book);
+          continue;
+        }
+
+        let changed = false;
+        let nextBook: Book = { ...book };
+
+        if (isDataCoverUrl(book.coverUrl)) {
+          const coverData = book.coverUrl!.trim();
+          await setBookCover(book.id, coverData);
+          const verifiedCover = await getBookCover(book.id, { bypassCache: true });
+          if (verifiedCover === null || verifiedCover.length !== coverData.length) {
+            throw new Error(`Asset migration read-back failed for ${book.id}:cover`);
+          }
+          nextBook = { ...nextBook, coverUrl: null, hasLocalCover: true };
+          changed = true;
+        }
+
+        if (typeof book.fileContent === 'string' && book.fileContent.length > 0) {
+          const textData = book.fileContent;
+          await setBookText(book.id, textData);
+          const verifiedText = await getBookText(book.id);
+          if (verifiedText === null || verifiedText.length !== textData.length) {
+            throw new Error(`Asset migration read-back failed for ${book.id}:text`);
+          }
+          const { fileContent: _fc, ...rest } = nextBook;
+          nextBook = { ...rest, hasLocalText: true };
+          changed = true;
+        }
+
+        if (changed) migratedCount++;
+        migratedList.push(nextBook);
+      }
+
+      const saved = await saveVerifiedListUnlocked(
+        STORAGE_KEYS.BOOKS,
+        migratedList,
+        'books',
+        { replaceAll: true, reason: 'book_assets_migration' },
+        true
+      );
+      localStorage.setItem(STORAGE_KEYS.ASSETS_MIGRATED, '1');
+      return { status: 'migrated', migratedBooks: migratedCount, books: saved };
+    } catch (err) {
+      console.warn('[Pustak Storage] Book assets migration aborted; localStorage untouched:', err);
+      return {
+        status: 'failed',
+        migratedBooks: 0,
+        error: err instanceof Error ? err.message : 'Asset migration failed',
+      };
+    }
+  });
+}
+
+/**
+ * Prepares books for JSON export/backup: includes compressed data: covers (<=20KB)
+ * and https:// cover URLs, but never includes fileContent.
+ */
+export async function prepareBooksForJsonExport(books: Book[]): Promise<Book[]> {
+  const exported: Book[] = [];
+  for (const book of books) {
+    const { fileContent: _fc, ...rest } = book;
+    let exportCover: string | null = isHttpsCoverUrl(book.coverUrl)
+      ? book.coverUrl!.trim()
+      : isDataCoverUrl(book.coverUrl)
+        ? book.coverUrl!.trim()
+        : null;
+
+    if (!isDataCoverUrl(exportCover) && book.hasLocalCover) {
+      const localCover = await getBookCover(book.id);
+      if (localCover && isDataCoverUrl(localCover)) {
+        exportCover = localCover;
+      }
+    }
+
+    if (
+      exportCover &&
+      isDataCoverUrl(exportCover) &&
+      estimateDataUrlBytes(exportCover) > COVER_TARGET_MAX_BYTES &&
+      typeof document !== 'undefined'
+    ) {
+      try {
+        const compressed = await compressCoverUrl(
+          exportCover,
+          COVER_MAX_WIDTH,
+          COVER_DEFAULT_QUALITY,
+          COVER_MAX_HEIGHT
+        );
+        if (compressed && isDataCoverUrl(compressed)) {
+          exportCover = compressed;
+        }
+      } catch {}
+    }
+
+    exported.push({
+      ...rest,
+      coverUrl: exportCover,
+    });
+  }
+  return exported;
+}
+
+/**
+ * Ingests inline `data:` covers and `fileContent` from imported/restored books into
+ * IndexedDB `book_assets` without erasing any existing local assets when incoming has none.
+ */
+export async function ingestBookAssets(books: Book[]): Promise<Book[]> {
+  if (!isBookAssetsAvailable()) return books;
+  const cleaned: Book[] = [];
+  for (const book of books) {
+    let next: Book = { ...book };
+    if (isDataCoverUrl(next.coverUrl)) {
+      let dataCover = next.coverUrl!.trim();
+      if (estimateDataUrlBytes(dataCover) > COVER_TARGET_MAX_BYTES && typeof document !== 'undefined') {
+        try {
+          const compressed = await compressCoverUrl(
+            dataCover,
+            COVER_MAX_WIDTH,
+            COVER_DEFAULT_QUALITY,
+            COVER_MAX_HEIGHT
+          );
+          if (compressed && isDataCoverUrl(compressed)) dataCover = compressed;
+        } catch {}
+      }
+      try {
+        await setBookCover(next.id, dataCover);
+        next = { ...next, coverUrl: null, hasLocalCover: true };
+      } catch {}
+    }
+    if (typeof next.fileContent === 'string' && next.fileContent.length > 0) {
+      try {
+        await setBookText(next.id, next.fileContent);
+        const { fileContent: _fc, ...withoutText } = next;
+        next = { ...withoutText, hasLocalText: true };
+      } catch {}
+    }
+    cleaned.push(next);
+  }
+  return cleaned;
+}
+
+// Compress uploaded cover image to max 200x300 WebP (~0.7 quality, target <= 20KB)
+export async function compressImage(
+  file: File,
+  maxW = COVER_MAX_WIDTH,
+  quality = COVER_DEFAULT_QUALITY,
+  maxH = COVER_MAX_HEIGHT
+): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = (e) => {
       const img = new Image();
       img.onload = () => {
-        const scale = Math.min(1, maxW / img.width);
-        const canvas = document.createElement('canvas');
-        canvas.width = Math.max(1, Math.round(img.width * scale));
-        canvas.height = Math.max(1, Math.round(img.height * scale));
-
-        const ctx = canvas.getContext('2d');
-        if (!ctx) return reject(new Error('Canvas context unavailable'));
-
-        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-        let dataUrl = canvas.toDataURL('image/webp', quality);
-        if (!dataUrl.startsWith('data:image/webp')) {
-          dataUrl = canvas.toDataURL('image/jpeg', quality);
+        try {
+          resolve(encodeCanvasUnderLimit(img, maxW, maxH, quality, COVER_TARGET_MAX_BYTES));
+        } catch (err) {
+          reject(err);
         }
-        resolve(dataUrl);
       };
       img.onerror = () => reject(new Error('Failed to load image'));
       img.src = e.target?.result as string;
@@ -1068,16 +1369,21 @@ export async function compressImage(file: File, maxW = 600, quality = 0.85): Pro
 }
 
 /**
- * Compresses any image URL or base64 data string to a compact WebP/JPEG data URL (~5KB-15KB max).
+ * Compresses any image URL or base64 data string to max 200x300 WebP (~0.7 quality, target <= 20KB).
  * Handles external HTTP/HTTPS links via canvas image load or fetch proxy fallback.
  */
-export async function compressCoverUrl(url: string | null | undefined, maxW = 300, quality = 0.55): Promise<string | null> {
+export async function compressCoverUrl(
+  url: string | null | undefined,
+  maxW = COVER_MAX_WIDTH,
+  quality = COVER_DEFAULT_QUALITY,
+  maxH = COVER_MAX_HEIGHT
+): Promise<string | null> {
   if (!url || !url.trim()) return null;
 
   const srcUrl = url.trim();
 
-  // If already a tiny WebP data URL under 25KB, return as-is
-  if (srcUrl.startsWith('data:image/webp') && kbSize(srcUrl) <= 25) {
+  // If already a tiny WebP data URL under 20KB, return as-is
+  if (srcUrl.startsWith('data:image/webp') && estimateDataUrlBytes(srcUrl) <= COVER_TARGET_MAX_BYTES) {
     return srcUrl;
   }
 
@@ -1088,20 +1394,7 @@ export async function compressCoverUrl(url: string | null | undefined, maxW = 30
 
       img.onload = () => {
         try {
-          const scale = Math.min(1, maxW / img.width);
-          const canvas = document.createElement('canvas');
-          canvas.width = Math.max(1, Math.round(img.width * scale));
-          canvas.height = Math.max(1, Math.round(img.height * scale));
-
-          const ctx = canvas.getContext('2d');
-          if (!ctx) return reject(new Error('Canvas unavailable'));
-
-          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-          let dataUrl = canvas.toDataURL('image/webp', quality);
-          if (!dataUrl.startsWith('data:image/webp')) {
-            dataUrl = canvas.toDataURL('image/jpeg', quality);
-          }
-          resolve(dataUrl);
+          resolve(encodeCanvasUnderLimit(img, maxW, maxH, quality, COVER_TARGET_MAX_BYTES));
         } catch (e) {
           reject(e);
         }
@@ -1136,7 +1429,8 @@ export async function compressCoverUrl(url: string | null | undefined, maxW = 30
 }
 
 /**
- * Batch compresses all book covers in the library down to single-digit/low KB size.
+ * Batch compresses all book covers in the library to max 200x300 WebP (<=20KB)
+ * and stores data: covers in IndexedDB book_assets (keeping https:// URLs inline).
  */
 export async function compressAllBookCovers(
   books: Book[],
@@ -1153,16 +1447,34 @@ export async function compressAllBookCovers(
       onProgress(i + 1, books.length);
     }
 
-    if (book.coverUrl) {
-      const origSize = kbSize(book.coverUrl);
-      const isExternalOrLarge = !book.coverUrl.startsWith('data:image/webp') || origSize > 25;
+    const localCover = book.hasLocalCover ? await getBookCover(book.id) : null;
+    const sourceCover = localCover || book.coverUrl || null;
+
+    if (sourceCover) {
+      const origSize = kbSize(sourceCover);
+      const isExternalOrLarge =
+        !sourceCover.startsWith('data:image/webp') || estimateDataUrlBytes(sourceCover) > COVER_TARGET_MAX_BYTES;
 
       if (isExternalOrLarge) {
         try {
-          const compressed = await compressCoverUrl(book.coverUrl, 300, 0.55);
-          if (compressed) {
+          const compressed = await compressCoverUrl(
+            sourceCover,
+            COVER_MAX_WIDTH,
+            COVER_DEFAULT_QUALITY,
+            COVER_MAX_HEIGHT
+          );
+          if (compressed && isDataCoverUrl(compressed)) {
             const newSize = kbSize(compressed);
-            if (newSize < origSize || !book.coverUrl.startsWith('data:')) {
+            if (isBookAssetsAvailable()) {
+              await setBookCover(book.id, compressed);
+              book.hasLocalCover = true;
+              if (isDataCoverUrl(book.coverUrl)) {
+                book.coverUrl = null;
+              }
+              totalSavedBytes += Math.max(0, origSize - newSize);
+              book.updatedAt = Date.now();
+              compressedCount++;
+            } else if (newSize < origSize || !sourceCover.startsWith('data:')) {
               totalSavedBytes += Math.max(0, origSize - newSize);
               book.coverUrl = compressed;
               book.updatedAt = Date.now();
@@ -1288,9 +1600,10 @@ export function generateStylizedCanvasCover(title: string, author: string, genre
  * (data:image/ upload or explicitly tagged coverSource: 'manual') so automated
  * refreshes never overwrite user-curated covers.
  */
-export function isManualCover(book: Pick<Book, 'coverUrl' | 'coverSource'>): boolean {
+export function isManualCover(book: Pick<Book, 'coverUrl' | 'coverSource' | 'hasLocalCover'>): boolean {
   if (book.coverSource === 'manual') return true;
-  if (book.coverUrl && book.coverUrl.trim().startsWith('data:image/')) return true;
+  if (isDataCoverUrl(book.coverUrl)) return true;
+  if (book.hasLocalCover && !isHttpsCoverUrl(book.coverUrl)) return true;
   return false;
 }
 
@@ -1335,7 +1648,7 @@ export async function fetchAllMissingCovers(
     await Promise.all(
       batch.map(async (book) => {
         const manual = isManualCover(book);
-        const missingCover = !book.coverUrl || !book.coverUrl.trim();
+        const missingCover = (!book.coverUrl || !book.coverUrl.trim()) && !book.hasLocalCover;
         const needsCover = !manual && (missingCover || reverifyExternal);
         const needsSynopsis = isGenericSynopsis(book.synopsis);
 

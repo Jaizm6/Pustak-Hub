@@ -8,6 +8,20 @@ import {
 } from 'lucide-react';
 import { Book, Shelf } from '../types/book';
 import { getDaysRemainingInBin } from '../utils/syncMerge';
+import { useBookCover } from '../utils/fileStore';
+
+const BinBookThumb: React.FC<{ book: Book }> = ({ book }) => {
+  const { src: coverSrc } = useBookCover(book);
+  return (
+    <div className="w-8 h-12 rounded-md bg-[var(--surface2)] border border-[var(--border)] flex items-center justify-center shrink-0 overflow-hidden">
+      {coverSrc ? (
+        <img src={coverSrc} alt={book.title} className="w-full h-full object-cover opacity-80" />
+      ) : (
+        <BookOpen className="w-3.5 h-3.5 text-[var(--text3)]" />
+      )}
+    </div>
+  );
+};
 
 interface BinPageProps {
   onBack: () => void;
@@ -129,13 +143,7 @@ export const BinPage: React.FC<BinPageProps> = ({
                         className="p-3 flex items-center justify-between gap-3 hover:bg-[var(--surface2)]/40 transition-colors"
                       >
                         <div className="flex items-center gap-3 min-w-0">
-                          <div className="w-8 h-12 rounded-md bg-[var(--surface2)] border border-[var(--border)] flex items-center justify-center shrink-0 overflow-hidden">
-                            {book.coverUrl ? (
-                              <img src={book.coverUrl} alt={book.title} className="w-full h-full object-cover opacity-80" />
-                            ) : (
-                              <BookOpen className="w-3.5 h-3.5 text-[var(--text3)]" />
-                            )}
-                          </div>
+                          <BinBookThumb book={book} />
                           <div className="min-w-0">
                             <div className="font-semibold text-xs text-[var(--text)] truncate">
                               {book.title}

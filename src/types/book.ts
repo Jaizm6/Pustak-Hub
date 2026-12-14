@@ -82,10 +82,12 @@ export interface Book {
   conflictOf?: string;
   coverUrl?: string | null;
   coverSource?: 'manual' | 'online';
+  hasLocalCover?: boolean;
   fileName?: string | null;
   fileId?: string | null;
   synopsis?: string;
   fileContent?: string | null;
+  hasLocalText?: boolean;
   fileUrl?: string | null;
   hasFile?: boolean;
   fileType?: string | null;

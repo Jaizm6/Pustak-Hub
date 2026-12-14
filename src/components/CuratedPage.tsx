@@ -18,6 +18,7 @@ import {
   ChevronRight,
 } from 'lucide-react';
 import { Book, Shelf } from '../types/book';
+import { useBookCover } from '../utils/fileStore';
 import { BookCardGrid, coverGradientClasses } from './BookCardGrid';
 import { BookCardList } from './BookCardList';
 
@@ -65,6 +66,7 @@ const MiniCoverThumb: React.FC<{
   index: number;
   onClick?: (e: React.MouseEvent) => void;
 }> = ({ book, index, onClick }) => {
+  const { src: coverSrc } = useBookCover(book);
   const [imgError, setImgError] = useState(false);
 
   return (
@@ -74,9 +76,9 @@ const MiniCoverThumb: React.FC<{
       title={book.title}
       className="w-8 h-[46px] rounded-[6px] overflow-hidden bg-[var(--surface2)] border border-[var(--border)] hover:border-[var(--amber)] shrink-0 shadow-2xs transition-transform duration-150 hover:-translate-y-0.5 cursor-pointer"
     >
-      {book.coverUrl && !imgError ? (
+      {coverSrc && !imgError ? (
         <img
-          src={book.coverUrl}
+          src={coverSrc}
           alt={book.title}
           loading="lazy"
           referrerPolicy="no-referrer"

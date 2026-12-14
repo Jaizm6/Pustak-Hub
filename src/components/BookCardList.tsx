@@ -1,6 +1,7 @@
 import React, { memo } from 'react';
 import { BookOpen, Plus, Star } from 'lucide-react';
 import { Book } from '../types/book';
+import { useBookCover } from '../utils/fileStore';
 import { statusBadge, coverGradientClasses } from './BookCardGrid';
 
 interface BookCardListProps {
@@ -19,6 +20,7 @@ interface BookCardListProps {
  */
 export const BookCardList: React.FC<BookCardListProps> = memo(
   ({ book, index, onSelect, onClick, onOpenReader, onQuickAddPages }) => {
+    const { src: coverSrc } = useBookCover(book);
     const percent =
       book.totalPages > 0
         ? Math.min(100, Math.round(((book.pagesRead || 0) / book.totalPages) * 100))
@@ -48,9 +50,9 @@ export const BookCardList: React.FC<BookCardListProps> = memo(
       >
         {/* Compact 5:7 Cover Thumbnail */}
         <div className="w-10 sm:w-11 aspect-[5/7] rounded-[8px] overflow-hidden bg-[var(--surface2)] shrink-0 border border-[var(--border)] relative">
-          {book.coverUrl ? (
+          {coverSrc ? (
             <img
-              src={book.coverUrl}
+              src={coverSrc}
               alt={book.title}
               loading="lazy"
               decoding="async"

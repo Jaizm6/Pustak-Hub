@@ -14,8 +14,15 @@ import {
   Globe,
 } from 'lucide-react';
 import { Book, BookStatus, Shelf } from '../types/book';
-import { compressImage, compressCoverUrl, uid } from '../utils/storage';
-import { saveBookFile, extractTextFromPdf } from '../utils/fileStore';
+import { compressImage, compressCoverUrl, isDataCoverUrl, isHttpsCoverUrl, uid } from '../utils/storage';
+import {
+  saveBookFile,
+  extractTextFromPdf,
+  getBookCover,
+  setBookCover,
+  setBookText,
+  isBookAssetsAvailable,
+} from '../utils/fileStore';
 import { GLOBAL_GENRES } from '../utils/genres';
 import { searchGoogleBooks, GoogleBookResult } from '../utils/googleBooks';
 import { M3ShapeBadge, M3ExpressiveLoader } from './M3Shapes';
@@ -29,6 +36,7 @@ interface DroppedItem {
   format: 'epub' | 'pdf' | 'cbz' | 'txt' | 'paperback';
   pageCount: number;
   coverUrl?: string | null;
+  sourceCoverUrl?: string | null;
   genre: string;
   status: 'pending' | 'searching' | 'ready';
   synopsis?: string;
@@ -79,6 +87,9 @@ export const AddBookModal: React.FC<AddBookModalProps> = ({
   const [notes, setNotes] = useState(editingBook?.notes || '');
   const [synopsis, setSynopsis] = useState(editingBook?.synopsis || '');
   const [coverUrl, setCoverUrl] = useState<string | null>(editingBook?.coverUrl || null);
+  const [onlineCoverUrl, setOnlineCoverUrl] = useState<string | null>(
+    isHttpsCoverUrl(editingBook?.coverUrl) ? editingBook?.coverUrl || null : null
+  );
   const [fileName, setFileName] = useState<string | null>(editingBook?.fileName || null);
   const [fileContent, setFileContent] = useState<string | null>(editingBook?.fileContent || null);
   const [attachedBookFile, setAttachedBookFile] = useState<File | null>(null);
@@ -115,11 +126,22 @@ export const AddBookModal: React.FC<AddBookModalProps> = ({
       setNotes(editingBook.notes || '');
       setSynopsis(editingBook.synopsis || '');
       setCoverUrl(editingBook.coverUrl || null);
+      setOnlineCoverUrl(isHttpsCoverUrl(editingBook.coverUrl) ? editingBook.coverUrl || null : null);
       setFileName(editingBook.fileName || null);
       setFileContent(editingBook.fileContent || null);
       setSelectedShelves(editingBook.shelves || []);
+      if (editingBook.hasLocalCover && !editingBook.coverUrl) {
+        let cancelled = false;
+        void getBookCover(editingBook.id).then((local) => {
+          if (!cancelled && local) setCoverUrl(local);
+        });
+        return () => {
+          cancelled = true;
+        };
+      }
     } else {
       setSelectedShelves([]);
+      setOnlineCoverUrl(null);
       setActiveTab(initialTab);
     }
   }, [editingBook, initialTab]);
@@ -142,6 +164,7 @@ export const AddBookModal: React.FC<AddBookModalProps> = ({
       setIsCompressingCover(true);
       const dataUrl = await compressImage(file);
       setCoverUrl(dataUrl);
+      setOnlineCoverUrl(null);
       showToast('Cover compressed and attached');
     } catch {
       showToast('Failed to process cover image');
@@ -258,9 +281,10 @@ export const AddBookModal: React.FC<AddBookModalProps> = ({
     if (res.isbn) setIsbn(res.isbn);
 
     if (res.coverUrl) {
+      setOnlineCoverUrl(isHttpsCoverUrl(res.coverUrl) ? res.coverUrl : null);
       setIsCompressingCover(true);
       try {
-        const compressed = await compressCoverUrl(res.coverUrl, 300, 0.55);
+        const compressed = await compressCoverUrl(res.coverUrl);
         setCoverUrl(compressed || res.coverUrl);
       } catch {
         setCoverUrl(res.coverUrl);
@@ -292,6 +316,35 @@ export const AddBookModal: React.FC<AddBookModalProps> = ({
       }
     }
 
+    let storedCoverUrl: string | undefined = coverUrl || undefined;
+    let hasLocalCover = Boolean(editingBook?.hasLocalCover);
+    let storedFileContent: string | undefined = fileContent || undefined;
+    let hasLocalText = Boolean(editingBook?.hasLocalText);
+    const idbOk = isBookAssetsAvailable();
+
+    if (isDataCoverUrl(coverUrl) && idbOk) {
+      try {
+        await setBookCover(bookId, coverUrl);
+        hasLocalCover = true;
+        storedCoverUrl = isHttpsCoverUrl(onlineCoverUrl) ? onlineCoverUrl || undefined : undefined;
+      } catch (err) {
+        console.warn('Failed to store cover in book_assets', err);
+      }
+    } else if (!coverUrl) {
+      hasLocalCover = false;
+      storedCoverUrl = undefined;
+    }
+
+    if (fileContent && fileContent.length > 0 && idbOk) {
+      try {
+        await setBookText(bookId, fileContent);
+        hasLocalText = true;
+        storedFileContent = undefined;
+      } catch (err) {
+        console.warn('Failed to store text in book_assets', err);
+      }
+    }
+
     const newBook: Book = {
       id: bookId,
       title: title.trim(),
@@ -311,9 +364,17 @@ export const AddBookModal: React.FC<AddBookModalProps> = ({
       rating: editingBook?.rating || 0,
       notes: notes.trim(),
       synopsis: synopsis.trim() || undefined,
-      coverUrl: coverUrl || undefined,
+      coverUrl: storedCoverUrl,
+      hasLocalCover: hasLocalCover || undefined,
+      coverSource:
+        hasLocalCover && !storedCoverUrl
+          ? 'manual'
+          : isHttpsCoverUrl(storedCoverUrl)
+            ? 'online'
+            : editingBook?.coverSource,
       fileName: fileName || undefined,
-      fileContent: fileContent || undefined,
+      fileContent: storedFileContent,
+      hasLocalText: hasLocalText || undefined,
       fileUrl: savedFileUrl,
       hasFile: !!(attachedBookFile || editingBook?.hasFile || fileName),
       shelves: selectedShelves,
@@ -394,7 +455,7 @@ export const AddBookModal: React.FC<AddBookModalProps> = ({
       let compressedCover = best.coverUrl;
       if (best.coverUrl) {
         try {
-          const comp = await compressCoverUrl(best.coverUrl, 300, 0.55);
+          const comp = await compressCoverUrl(best.coverUrl);
           if (comp) compressedCover = comp;
         } catch {}
       }
@@ -407,6 +468,7 @@ export const AddBookModal: React.FC<AddBookModalProps> = ({
             title: best.title || it.title,
             author: best.authors || it.author,
             coverUrl: compressedCover || it.coverUrl,
+            sourceCoverUrl: isHttpsCoverUrl(best.coverUrl) ? best.coverUrl : it.sourceCoverUrl,
             pageCount: best.pageCount || it.pageCount,
             genre: best.genre || it.genre,
             synopsis: best.description || it.synopsis,
@@ -475,6 +537,29 @@ export const AddBookModal: React.FC<AddBookModalProps> = ({
           }
         }
 
+        const idbOk = isBookAssetsAvailable();
+        let storedCoverUrl: string | undefined = item.coverUrl || undefined;
+        let hasLocalCover = false;
+        let storedFileContent: string | undefined = extractedText;
+        let hasLocalText = false;
+
+        if (isDataCoverUrl(item.coverUrl) && idbOk) {
+          try {
+            await setBookCover(bookId, item.coverUrl!);
+            hasLocalCover = true;
+            storedCoverUrl = isHttpsCoverUrl(item.sourceCoverUrl)
+              ? item.sourceCoverUrl || undefined
+              : undefined;
+          } catch {}
+        }
+        if (extractedText && idbOk) {
+          try {
+            await setBookText(bookId, extractedText);
+            hasLocalText = true;
+            storedFileContent = undefined;
+          } catch {}
+        }
+
         readyBooks.push({
           id: bookId,
           title: item.title || item.rawName,
@@ -486,11 +571,14 @@ export const AddBookModal: React.FC<AddBookModalProps> = ({
           pagesRead: 0,
           notes: '',
           rating: 0,
-          coverUrl: item.coverUrl || undefined,
+          coverUrl: storedCoverUrl,
+          hasLocalCover: hasLocalCover || undefined,
+          coverSource: isHttpsCoverUrl(storedCoverUrl) ? 'online' : hasLocalCover ? 'manual' : undefined,
           synopsis: item.synopsis || undefined,
           publisher: item.publisher || undefined,
           fileName: item.rawName,
-          fileContent: extractedText,
+          fileContent: storedFileContent,
+          hasLocalText: hasLocalText || undefined,
           fileUrl,
           hasFile: !!item.file,
           addedAt: Date.now(),

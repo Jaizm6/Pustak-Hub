@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { Book, HighlightColor } from '../types/book';
 import { uid } from '../utils/storage';
+import { useBookCover } from '../utils/fileStore';
 
 interface QuotesHubPageProps {
   onBack: () => void;
@@ -29,6 +30,7 @@ interface UnifiedCitationItem {
   bookTitle: string;
   bookAuthor: string;
   bookCover?: string | null;
+  bookHasLocalCover?: boolean;
   text: string;
   note?: string;
   page?: number | string;
@@ -36,6 +38,29 @@ interface UnifiedCitationItem {
   createdAt: number;
   sourceType: 'highlight' | 'quote';
 }
+
+const QuoteBookThumb: React.FC<{
+  bookId: string;
+  coverUrl?: string | null;
+  hasLocalCover?: boolean;
+  title: string;
+}> = ({ bookId, coverUrl, hasLocalCover, title }) => {
+  const { src: coverSrc } = useBookCover({ id: bookId, coverUrl, hasLocalCover });
+  return (
+    <div className="w-6 h-9 rounded-md overflow-hidden bg-[var(--surface2)] border border-[var(--border)] shrink-0 flex items-center justify-center">
+      {coverSrc ? (
+        <img
+          src={coverSrc}
+          alt={title}
+          referrerPolicy="no-referrer"
+          className="w-full h-full object-cover"
+        />
+      ) : (
+        <BookOpen className="w-3 h-3 text-[var(--amber)]" />
+      )}
+    </div>
+  );
+};
 
 const COLOR_CATEGORIES: Array<{
   id: HighlightColor | 'all';
@@ -97,6 +122,7 @@ export const QuotesHubPage: React.FC<QuotesHubPageProps> = ({
           bookTitle: b.title,
           bookAuthor: b.author || 'Unknown Author',
           bookCover: b.coverUrl,
+          bookHasLocalCover: b.hasLocalCover,
           text: h.text,
           note: h.note,
           page: h.page,
@@ -115,6 +141,7 @@ export const QuotesHubPage: React.FC<QuotesHubPageProps> = ({
           bookTitle: b.title,
           bookAuthor: b.author || 'Unknown Author',
           bookCover: b.coverUrl,
+          bookHasLocalCover: b.hasLocalCover,
           text: q.text,
           note: q.note,
           page: q.page,
@@ -585,18 +612,12 @@ export const QuotesHubPage: React.FC<QuotesHubPageProps> = ({
                         }}
                         className="flex items-center gap-2 min-w-0 text-left group cursor-pointer"
                       >
-                        <div className="w-6 h-9 rounded-md overflow-hidden bg-[var(--surface2)] border border-[var(--border)] shrink-0 flex items-center justify-center">
-                          {item.bookCover ? (
-                            <img
-                              src={item.bookCover}
-                              alt={item.bookTitle}
-                              referrerPolicy="no-referrer"
-                              className="w-full h-full object-cover"
-                            />
-                          ) : (
-                            <BookOpen className="w-3 h-3 text-[var(--amber)]" />
-                          )}
-                        </div>
+                        <QuoteBookThumb
+                          bookId={item.bookId}
+                          coverUrl={item.bookCover}
+                          hasLocalCover={item.bookHasLocalCover}
+                          title={item.bookTitle}
+                        />
                         <div className="min-w-0">
                           <div className="font-semibold text-xs text-[var(--text)] group-hover:text-[var(--amber)] truncate">
                             {item.bookTitle}

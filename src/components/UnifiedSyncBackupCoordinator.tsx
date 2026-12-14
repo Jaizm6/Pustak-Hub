@@ -15,6 +15,7 @@ import {
 } from '../utils/syncStorage';
 import { computePayloadHash } from '../utils/cryptoBackup';
 import { backupToProvider, syncWithProvider } from '../utils/syncProviders';
+import { prepareBooksForJsonExport, stripHeavyAssetsForSync } from '../utils/storage';
 
 interface CoordinatorProps {
   books: Book[];
@@ -99,7 +100,7 @@ export const UnifiedSyncBackupCoordinator: React.FC<CoordinatorProps> = ({
       version: 1,
       updatedAt: new Date().toISOString(),
       deviceId: getOrCreateDeviceId(),
-      books: s.books,
+      books: s.books.map(stripHeavyAssetsForSync),
       shelves: s.shelves,
       vocabWords: s.vocabWords,
       readingGoal: s.readingGoal,
@@ -216,7 +217,9 @@ export const UnifiedSyncBackupCoordinator: React.FC<CoordinatorProps> = ({
       onStatusChange({ status: 'backing_up', lastMessage: 'Creating snapshot backup...' });
 
       try {
-        const payload = buildPayload();
+        const basePayload = buildPayload();
+        const backupBooks = await prepareBooksForJsonExport(latestStateRef.current.books);
+        const payload: PustakSyncPayload = { ...basePayload, books: backupBooks };
         const currentHash = await computePayloadHash(payload);
 
         let createdCount = 0;

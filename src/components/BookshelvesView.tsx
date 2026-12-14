@@ -1,7 +1,43 @@
 import React, { useMemo, useState, useEffect, useRef, memo } from 'react';
 import { ChevronRight, Heart, Plus, Check, X } from 'lucide-react';
 import { Book, Shelf } from '../types/book';
+import { useBookCover } from '../utils/fileStore';
 import { coverGradientClasses } from './BookCardGrid';
+
+const ShelfBookCover: React.FC<{ book: Book; colorClass: string }> = ({ book, colorClass }) => {
+  const { src: coverSrc } = useBookCover(book);
+  if (coverSrc) {
+    return (
+      <img
+        src={coverSrc}
+        alt={book.title}
+        loading="lazy"
+        decoding="async"
+        referrerPolicy="no-referrer"
+        className="w-full h-full object-cover"
+      />
+    );
+  }
+  return (
+    <div
+      className={`w-full h-full ${colorClass} p-2 flex flex-col justify-between text-white relative`}
+    >
+      <div className="absolute inset-1 rounded-[5px] border border-white/12 pointer-events-none" />
+      <span className="text-[7px] font-mono uppercase tracking-wider text-white/55 truncate relative z-10">
+        {book.genre || 'Book'}
+      </span>
+      <div className="space-y-1 my-auto relative z-10">
+        <div className="font-serif-title font-bold text-[10px] sm:text-[10.5px] leading-[1.18] line-clamp-3">
+          {book.title}
+        </div>
+        <div className="h-px w-4 bg-white/30" />
+      </div>
+      <div className="text-[8px] text-white/75 truncate relative z-10">
+        {book.author || 'Unknown'}
+      </div>
+    </div>
+  );
+};
 
 interface BookshelvesViewProps {
   books: Book[];
@@ -357,34 +393,7 @@ export const BookshelvesView: React.FC<BookshelvesViewProps> = memo(({
                             className="group relative w-[76px] sm:w-[90px] shrink-0 cursor-pointer select-none"
                           >
                             <div className="ehsaan-poster relative w-full aspect-[5/7] rounded-t-[9px] rounded-b-[3px] overflow-hidden bg-[var(--surface2)]">
-                              {book.coverUrl ? (
-                                <img
-                                  src={book.coverUrl}
-                                  alt={book.title}
-                                  loading="lazy"
-                                  decoding="async"
-                                  referrerPolicy="no-referrer"
-                                  className="w-full h-full object-cover"
-                                />
-                              ) : (
-                                <div
-                                  className={`w-full h-full ${colorClass} p-2 flex flex-col justify-between text-white relative`}
-                                >
-                                  <div className="absolute inset-1 rounded-[5px] border border-white/12 pointer-events-none" />
-                                  <span className="text-[7px] font-mono uppercase tracking-wider text-white/55 truncate relative z-10">
-                                    {book.genre || 'Book'}
-                                  </span>
-                                  <div className="space-y-1 my-auto relative z-10">
-                                    <div className="font-serif-title font-bold text-[10px] sm:text-[10.5px] leading-[1.18] line-clamp-3">
-                                      {book.title}
-                                    </div>
-                                    <div className="h-px w-4 bg-white/30" />
-                                  </div>
-                                  <div className="text-[8px] text-white/75 truncate relative z-10">
-                                    {book.author || 'Unknown'}
-                                  </div>
-                                </div>
-                              )}
+                              <ShelfBookCover book={book} colorClass={colorClass} />
 
                               {/* Favorite Heart Indicator */}
                               {book.isFavorite && (

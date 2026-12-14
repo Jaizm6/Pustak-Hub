@@ -15,7 +15,9 @@ import {
   saveShelves,
   uid,
   dedupeBooksById,
+  ingestBookAssets,
   isManualCover,
+  migrateBookAssetsOnce,
 } from './utils/storage';
 import { fetchVerifiedBookMetadata } from './utils/googleBooks';
 import { deleteBookFile } from './utils/fileStore';
@@ -272,6 +274,19 @@ function PustakHubAppContent() {
     return () => window.removeEventListener('storage', handleStorageChange);
   }, []);
 
+  // One-time startup migration of inline data: covers and fileContent into IndexedDB book_assets
+  useEffect(() => {
+    let active = true;
+    void migrateBookAssetsOnce().then((res) => {
+      if (active && res.status === 'migrated' && res.migratedBooks > 0 && res.books) {
+        setBooks(dedupeBooksById(res.books));
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
   // Load curated starter library asynchronously only when localStorage is empty
   useEffect(() => {
     if (hasSavedBooks()) {
@@ -373,7 +388,13 @@ function PustakHubAppContent() {
     if (activeBooks.length === 0) return;
 
     const missingSpotlight = activeBooks
-      .filter((b) => b.status === 'reading' && !isManualCover(b) && (!b.coverUrl || !b.coverUrl.trim()))
+      .filter(
+        (b) =>
+          b.status === 'reading' &&
+          !isManualCover(b) &&
+          !b.hasLocalCover &&
+          (!b.coverUrl || !b.coverUrl.trim())
+      )
       .slice(0, 3);
 
     spotlightHydratedRef.current = true;
@@ -395,7 +416,7 @@ function PustakHubAppContent() {
           const nowIso = new Date().toISOString();
           const next = prev.map((book) => {
             const meta = metaMap.get(book.id);
-            if (!meta?.coverUrl || isManualCover(book) || book.coverUrl) return book;
+            if (!meta?.coverUrl || isManualCover(book) || book.coverUrl || book.hasLocalCover) return book;
             changed = true;
             return { ...book, coverUrl: meta.coverUrl, coverSource: 'online' as const, updatedAt: nowIso };
           });
@@ -423,16 +444,57 @@ function PustakHubAppContent() {
   const syncShelves = useMemo(() => shelves.map((s) => ensureShelfTimestamp(s)), [shelves]);
   const syncVocab = useMemo(() => customVocabWords.map((v) => ensureVocabTimestamp(v)), [customVocabWords]);
 
+  // Handle on-demand "Fetch cover" action for covers missing locally (e.g. synced from another device)
+  useEffect(() => {
+    const onFetchCover = async (e: Event) => {
+      const bookId = (e as CustomEvent<{ bookId?: string }>).detail?.bookId;
+      if (!bookId) return;
+      if (loadStrictOfflineMode()) {
+        showToast('Strict Offline Mode is active — disable it in Settings to fetch covers.');
+        return;
+      }
+      const target = latestBooksRef.current.find((b) => b.id === bookId);
+      if (!target) return;
+      showToast(`Fetching cover for "${target.title}"...`);
+      try {
+        const meta = await fetchVerifiedBookMetadata(target.title, target.author || '', target.isbn);
+        if (meta?.coverUrl) {
+          const nowIso = new Date().toISOString();
+          setBooks((prev) =>
+            prev.map((b) =>
+              b.id === bookId
+                ? { ...b, coverUrl: meta.coverUrl, coverSource: 'online' as const, updatedAt: nowIso }
+                : b
+            )
+          );
+          showToast(`Cover updated for "${target.title}"`);
+        } else {
+          showToast(`No online cover found for "${target.title}"`);
+        }
+      } catch {
+        showToast('Could not fetch cover right now');
+      }
+    };
+    window.addEventListener('pustak-fetch-book-cover', onFetchCover);
+    return () => window.removeEventListener('pustak-fetch-book-cover', onFetchCover);
+  }, [showToast]);
+
   const handleApplyMergedPayload = useCallback(async (merged: PustakSyncPayload) => {
     const current = latestLibraryStateRef.current;
-    const applied = await applyMergedPayloadSafely(merged, {
-      books: current.books,
-      shelves: current.shelves,
-      vocabWords: current.customVocabWords,
-      readingGoal: current.readingGoal,
-      theme: current.theme,
-      appLogoId: current.appLogoId,
-    });
+    const cleanedIncomingBooks = Array.isArray(merged.books)
+      ? await ingestBookAssets(merged.books)
+      : merged.books;
+    const applied = await applyMergedPayloadSafely(
+      { ...merged, books: cleanedIncomingBooks },
+      {
+        books: current.books,
+        shelves: current.shelves,
+        vocabWords: current.customVocabWords,
+        readingGoal: current.readingGoal,
+        theme: current.theme,
+        appLogoId: current.appLogoId,
+      }
+    );
     if (Array.isArray(applied.books)) {
       setBooks(dedupeBooksById(applied.books));
     }
@@ -1231,7 +1293,9 @@ function PustakHubAppContent() {
     notes: '',
     synopsis: undefined,
     coverUrl: null,
+    hasLocalCover: false,
     fileContent: null,
+    hasLocalText: false,
     fileUrl: null,
     hasFile: false,
     fileName: null,
@@ -1998,17 +2062,19 @@ function PustakHubAppContent() {
             books={activeBooks}
             onImportBooks={(imported, options) => {
               const nowIso = new Date().toISOString();
-              const mergedImport = dedupeBooksById(
+              const stamped = dedupeBooksById(
                 imported.map((b) => ensureBookTimestamp(b, nowIso))
               );
-              if (options?.replaceAll) {
-                void saveBooks(mergedImport, { replaceAll: true, reason: 'json_import' })
-                  .then((saved) => setBooks(saved))
-                  .catch(() => {});
-              } else {
-                setBooks((prev) => dedupeBooksById([...mergedImport, ...prev]));
-                void saveBooks(mergedImport).catch(() => {});
-              }
+              void ingestBookAssets(stamped).then((mergedImport) => {
+                if (options?.replaceAll) {
+                  void saveBooks(mergedImport, { replaceAll: true, reason: 'json_import' })
+                    .then((saved) => setBooks(saved))
+                    .catch(() => {});
+                } else {
+                  setBooks((prev) => dedupeBooksById([...mergedImport, ...prev]));
+                  void saveBooks(mergedImport).catch(() => {});
+                }
+              });
             }}
             theme={theme}
             onThemeChange={setTheme}

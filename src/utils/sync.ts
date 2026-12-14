@@ -1,4 +1,5 @@
 import { Book } from '../types/book';
+import { stripHeavyAssetsForSync } from './storage';
 
 const SYNC_KEY_STORAGE = 'pustak_sync_key_v1';
 const AUTO_SYNC_STORAGE = 'pustak_auto_sync_enabled_v1';
@@ -45,7 +46,10 @@ export async function pushToSyncServer(syncKey: string, books: Book[]): Promise<
   const res = await fetch('/api/sync/push', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ syncKey: syncKey.trim().toUpperCase(), books }),
+    body: JSON.stringify({
+      syncKey: syncKey.trim().toUpperCase(),
+      books: books.map(stripHeavyAssetsForSync),
+    }),
   });
   if (!res.ok) {
     const err = await res.json().catch(() => ({}));

@@ -16,6 +16,9 @@ import {
   Check,
 } from 'lucide-react';
 import { Book, BookStatus, Shelf } from '../types/book';
+import { useBookCover, setBookCover, isBookAssetsAvailable } from '../utils/fileStore';
+import { compressCoverUrl, isHttpsCoverUrl } from '../utils/storage';
+import { fetchVerifiedBookMetadata } from '../utils/googleBooks';
 import { coverGradientClasses } from './BookCardGrid';
 
 interface BookPreviewModalProps {
@@ -57,12 +60,45 @@ export const BookPreviewModal: React.FC<BookPreviewModalProps> = ({
   showToast,
 }) => {
   const [showShelfPicker, setShowShelfPicker] = useState(false);
+  const [isFetchingCover, setIsFetchingCover] = useState(false);
+  const { src: coverSrc, isMissingLocalCover } = useBookCover(book);
 
   useEffect(() => {
     setShowShelfPicker(false);
   }, [book?.id]);
 
   if (!book) return null;
+
+  const handleFetchCover = async () => {
+    if (isFetchingCover) return;
+    setIsFetchingCover(true);
+    try {
+      const meta = await fetchVerifiedBookMetadata(book.title, book.author || '', book.isbn);
+      if (meta.coverUrl && isHttpsCoverUrl(meta.coverUrl)) {
+        let hasLocalCover = Boolean(book.hasLocalCover);
+        if (isBookAssetsAvailable()) {
+          const compressed = await compressCoverUrl(meta.coverUrl);
+          if (compressed) {
+            await setBookCover(book.id, compressed);
+            hasLocalCover = true;
+          }
+        }
+        onUpdateBook({
+          ...book,
+          coverUrl: meta.coverUrl,
+          hasLocalCover: hasLocalCover || undefined,
+          coverSource: 'online',
+        });
+        showToast('Cover fetched');
+      } else {
+        showToast('No verified cover found online');
+      }
+    } catch {
+      showToast('Failed to fetch cover');
+    } finally {
+      setIsFetchingCover(false);
+    }
+  };
 
   const percent =
     book.totalPages > 0
@@ -145,11 +181,11 @@ export const BookPreviewModal: React.FC<BookPreviewModalProps> = ({
 
         {/* Atmospheric Blurred Cover Header */}
         <div className="relative overflow-hidden px-4 sm:px-6 pt-4 pb-4 shrink-0">
-          {book.coverUrl && (
+          {coverSrc && (
             <div
               className="absolute inset-0 opacity-24 blur-xl scale-115 pointer-events-none"
               style={{
-                backgroundImage: `url(${book.coverUrl})`,
+                backgroundImage: `url(${coverSrc})`,
                 backgroundSize: 'cover',
                 backgroundPosition: 'center',
               }}
@@ -172,22 +208,32 @@ export const BookPreviewModal: React.FC<BookPreviewModalProps> = ({
 
           <div className="relative z-10 flex items-start gap-3.5 sm:gap-4">
             {/* Compact 5:7 Poster */}
-            <div className="ehsaan-poster w-[74px] sm:w-[86px] aspect-[5/7] rounded-[11px] overflow-hidden bg-[var(--surface2)] shrink-0">
-              {book.coverUrl ? (
+            <div className="ehsaan-poster w-[74px] sm:w-[86px] aspect-[5/7] rounded-[11px] overflow-hidden bg-[var(--surface2)] shrink-0 relative">
+              {coverSrc ? (
                 <img
-                  src={book.coverUrl}
+                  src={coverSrc}
                   alt={book.title}
                   referrerPolicy="no-referrer"
                   className="w-full h-full object-cover"
                 />
               ) : (
                 <div
-                  className={`w-full h-full ${coverGradientClasses[0]} p-2.5 flex flex-col items-center justify-center text-center text-white`}
+                  className={`w-full h-full ${coverGradientClasses[0]} p-2 flex flex-col items-center justify-center text-center text-white gap-1`}
                 >
-                  <BookOpen className="w-5 h-5 mb-1 opacity-70" />
-                  <span className="font-serif-title font-bold text-xs line-clamp-3">
+                  <BookOpen className="w-4 h-4 opacity-70" />
+                  <span className="font-serif-title font-bold text-[10px] line-clamp-2">
                     {book.title}
                   </span>
+                  {(isMissingLocalCover || !book.coverUrl) && (
+                    <button
+                      type="button"
+                      onClick={handleFetchCover}
+                      disabled={isFetchingCover}
+                      className="px-1.5 py-0.5 rounded bg-black/55 hover:bg-black/75 border border-white/20 text-[8.5px] font-semibold text-[var(--amber)] cursor-pointer disabled:opacity-50"
+                    >
+                      {isFetchingCover ? '...' : 'Fetch cover'}
+                    </button>
+                  )}
                 </div>
               )}
               {percent > 0 && (

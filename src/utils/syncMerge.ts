@@ -316,7 +316,7 @@ export async function applyMergedPayloadSafely(
   reason = 'sync_apply'
 ): Promise<PustakSyncPayload> {
   let finalMerged!: PustakSyncPayload;
-  await runLockedLibraryReplace(reason, (currentStored) => {
+  const saved = await runLockedLibraryReplace(reason, (currentStored) => {
     const storedPayload: PustakSyncPayload = {
       version: 1,
       updatedAt: inMemoryLocal?.updatedAt || new Date(0).toISOString(),
@@ -350,7 +350,14 @@ export async function applyMergedPayloadSafely(
       theme: finalMerged.theme || currentStored.theme,
     };
   });
-  return finalMerged;
+  return {
+    ...finalMerged,
+    books: saved.books,
+    shelves: saved.shelves,
+    vocabWords: saved.vocabWords,
+    readingGoal: saved.readingGoal,
+    theme: saved.theme,
+  };
 }
 
 export function isExpiredTrashItem(deletedAt?: number | string | null, retentionDays = 30): boolean {

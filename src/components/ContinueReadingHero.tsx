@@ -8,6 +8,7 @@ import {
   Star,
 } from 'lucide-react';
 import { Book } from '../types/book';
+import { useBookCover } from '../utils/fileStore';
 import { coverGradientClasses } from './BookCardGrid';
 
 interface ContinueReadingHeroProps {
@@ -44,7 +45,9 @@ export const ContinueReadingHero: React.FC<ContinueReadingHeroProps> = memo(({
     };
 
     const sortedReading = [...readingBooks].sort(
-      (a, b) => Number(Boolean(b.coverUrl)) - Number(Boolean(a.coverUrl))
+      (a, b) =>
+        Number(Boolean(b.coverUrl || b.hasLocalCover)) -
+        Number(Boolean(a.coverUrl || a.hasLocalCover))
     );
     pushUnique(sortedReading, 5);
 
@@ -53,10 +56,17 @@ export const ContinueReadingHero: React.FC<ContinueReadingHeroProps> = memo(({
     }
     if (picked.length < 5) {
       const topRated = [...allBooks]
-        .filter((b) => Boolean(b.coverUrl) || (b.rating || 0) >= 4 || (b.globalRating || 0) >= 4.2)
+        .filter(
+          (b) =>
+            Boolean(b.coverUrl || b.hasLocalCover) ||
+            (b.rating || 0) >= 4 ||
+            (b.globalRating || 0) >= 4.2
+        )
         .sort((a, b) => {
-          const scoreA = (a.coverUrl ? 10 : 0) + (a.rating || 0) * 2 + (a.globalRating || 0);
-          const scoreB = (b.coverUrl ? 10 : 0) + (b.rating || 0) * 2 + (b.globalRating || 0);
+          const scoreA =
+            (a.coverUrl || a.hasLocalCover ? 10 : 0) + (a.rating || 0) * 2 + (a.globalRating || 0);
+          const scoreB =
+            (b.coverUrl || b.hasLocalCover ? 10 : 0) + (b.rating || 0) * 2 + (b.globalRating || 0);
           return scoreB - scoreA;
         });
       pushUnique(topRated, 5);
@@ -75,9 +85,12 @@ export const ContinueReadingHero: React.FC<ContinueReadingHeroProps> = memo(({
     }
   }, [slides.length, activeIndex]);
 
-  if (slides.length === 0) return null;
+  const activeCandidate = slides[activeIndex] || slides[0] || null;
+  const { src: activeCoverSrc } = useBookCover(activeCandidate);
 
-  const active = slides[activeIndex] || slides[0];
+  if (slides.length === 0 || !activeCandidate) return null;
+
+  const active = activeCandidate;
   const percent =
     active.totalPages > 0
       ? Math.min(100, Math.round(((active.pagesRead || 0) / active.totalPages) * 100))
@@ -99,12 +112,12 @@ export const ContinueReadingHero: React.FC<ContinueReadingHeroProps> = memo(({
       className="relative overflow-hidden rounded-[22px] border border-[var(--border)] bg-[var(--surface)] mb-4 sm:mb-5 shadow-md h-[168px] sm:h-[182px] flex flex-col justify-between"
     >
       {/* Lightweight Atmospheric Cover Backdrop (Zero live CSS blur GPU stall) */}
-      {active.coverUrl ? (
+      {activeCoverSrc ? (
         <div
           key={`bg-${active.id}`}
           className="absolute inset-0 opacity-18 pointer-events-none"
           style={{
-            backgroundImage: `url(${active.coverUrl})`,
+            backgroundImage: `url(${activeCoverSrc})`,
             backgroundSize: 'cover',
             backgroundPosition: 'center 25%',
           }}
@@ -127,9 +140,9 @@ export const ContinueReadingHero: React.FC<ContinueReadingHeroProps> = memo(({
           onClick={() => onSelectBook(active)}
           className="ehsaan-poster w-[62px] sm:w-[76px] h-[88px] sm:h-[108px] rounded-[10px] overflow-hidden bg-[var(--surface2)] shrink-0 cursor-pointer relative"
         >
-          {active.coverUrl ? (
+          {activeCoverSrc ? (
             <img
-              src={active.coverUrl}
+              src={activeCoverSrc}
               alt={active.title}
               referrerPolicy="no-referrer"
               className="w-full h-full object-cover"

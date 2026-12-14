@@ -23,8 +23,17 @@ import {
   ExternalLink,
 } from 'lucide-react';
 import { Book, BookStatus, Quote, Shelf } from '../types/book';
-import { compressImage, uid } from '../utils/storage';
-import { saveBookFile, extractTextFromPdf } from '../utils/fileStore';
+import { compressImage, compressCoverUrl, isHttpsCoverUrl, uid } from '../utils/storage';
+import {
+  saveBookFile,
+  extractTextFromPdf,
+  useBookCover,
+  getBookText,
+  setBookCover,
+  setBookText,
+  isBookAssetsAvailable,
+} from '../utils/fileStore';
+import { fetchVerifiedBookMetadata } from '../utils/googleBooks';
 import { GLOBAL_GENRES } from '../utils/genres';
 import { statusBadge, formatBadge } from './BookCardGrid';
 import { QuoteCardModal } from './QuoteCardModal';
@@ -81,6 +90,8 @@ export const BookDetailModal: React.FC<BookDetailModalProps> = ({
   const [aiHistory, setAiHistory] = useState<Array<{ role: 'user' | 'assistant'; content: string }>>([]);
   const [isAiLoading, setIsAiLoading] = useState(false);
   const [aiResponse, setAiResponse] = useState<string | null>(null);
+  const [isFetchingCover, setIsFetchingCover] = useState(false);
+  const { src: coverSrc, isMissingLocalCover } = useBookCover(book);
 
   if (!isOpen) return null;
 
@@ -160,15 +171,56 @@ export const BookDetailModal: React.FC<BookDetailModalProps> = ({
     try {
       showToast('Compressing cover image...');
       const dataUrl = await compressImage(file);
-      onUpdateBook({ ...book, coverUrl: dataUrl });
+      if (isBookAssetsAvailable()) {
+        await setBookCover(book.id, dataUrl);
+        onUpdateBook({ ...book, coverUrl: null, hasLocalCover: true, coverSource: 'manual' });
+      } else {
+        onUpdateBook({ ...book, coverUrl: dataUrl, coverSource: 'manual' });
+      }
       showToast('Cover image updated');
     } catch {
       showToast('Failed to process image');
     }
   };
 
-  const handleRemoveCover = () => {
-    onUpdateBook({ ...book, coverUrl: null });
+  const handleFetchCover = async () => {
+    if (isFetchingCover) return;
+    setIsFetchingCover(true);
+    try {
+      const meta = await fetchVerifiedBookMetadata(book.title, book.author || '', book.isbn);
+      if (meta.coverUrl && isHttpsCoverUrl(meta.coverUrl)) {
+        let hasLocalCover = Boolean(book.hasLocalCover);
+        if (isBookAssetsAvailable()) {
+          const compressed = await compressCoverUrl(meta.coverUrl);
+          if (compressed) {
+            await setBookCover(book.id, compressed);
+            hasLocalCover = true;
+          }
+        }
+        onUpdateBook({
+          ...book,
+          coverUrl: meta.coverUrl,
+          hasLocalCover: hasLocalCover || undefined,
+          coverSource: 'online',
+        });
+        showToast('Cover fetched');
+      } else {
+        showToast('No verified cover found online');
+      }
+    } catch {
+      showToast('Failed to fetch cover');
+    } finally {
+      setIsFetchingCover(false);
+    }
+  };
+
+  const handleRemoveCover = async () => {
+    if (isBookAssetsAvailable()) {
+      try {
+        await setBookCover(book.id, null);
+      } catch {}
+    }
+    onUpdateBook({ ...book, coverUrl: null, hasLocalCover: false, coverSource: undefined });
     showToast('Cover removed');
   };
 
@@ -189,11 +241,20 @@ export const BookDetailModal: React.FC<BookDetailModalProps> = ({
         content = await file.text();
       }
 
+      let storedFileContent = content;
+      let hasLocalText = Boolean(book.hasLocalText);
+      if (content && isBookAssetsAvailable()) {
+        await setBookText(book.id, content);
+        storedFileContent = undefined;
+        hasLocalText = true;
+      }
+
       onUpdateBook({
         ...book,
         fileName: file.name,
         fileUrl: url,
-        fileContent: content,
+        fileContent: storedFileContent,
+        hasLocalText: hasLocalText || undefined,
         totalPages: totalP || book.totalPages,
         format: file.name.toLowerCase().endsWith('.pdf') ? 'pdf' : book.format,
         hasFile: true,
@@ -204,7 +265,7 @@ export const BookDetailModal: React.FC<BookDetailModalProps> = ({
     }
   };
 
-  const handleDownloadBookFile = () => {
+  const handleDownloadBookFile = async () => {
     if (book.fileUrl) {
       const a = document.createElement('a');
       a.href = book.fileUrl;
@@ -213,8 +274,13 @@ export const BookDetailModal: React.FC<BookDetailModalProps> = ({
       a.click();
       document.body.removeChild(a);
       showToast('Downloaded book file to local storage');
-    } else if (book.fileContent) {
-      const blob = new Blob([book.fileContent], { type: 'text/plain;charset=utf-8' });
+    } else if (book.hasLocalText || book.fileContent) {
+      const text = (await getBookText(book.id)) || book.fileContent || '';
+      if (!text) {
+        showToast('Book text not available locally');
+        return;
+      }
+      const blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
@@ -436,8 +502,8 @@ export const BookDetailModal: React.FC<BookDetailModalProps> = ({
             <div className="flex flex-row md:flex-col gap-3 sm:gap-4 items-start">
               {/* Compact Cover */}
               <div className="w-20 sm:w-24 md:w-32 aspect-[5/7] mx-auto md:mx-auto shrink-0 rounded-xl overflow-hidden bg-[var(--surface2)] border border-[var(--border)] flex items-center justify-center relative group shadow-md">
-                {book.coverUrl ? (
-                  <img src={book.coverUrl} alt={book.title} className="w-full h-full object-cover" />
+                {coverSrc ? (
+                  <img src={coverSrc} alt={book.title} className="w-full h-full object-cover" />
                 ) : (
                   <div className="w-full h-full cover-c0 p-3 flex flex-col items-center justify-center text-center text-white/90">
                     <BookOpen className="w-6 h-6 mb-1 opacity-60" />
@@ -477,7 +543,19 @@ export const BookDetailModal: React.FC<BookDetailModalProps> = ({
                   </label>
                 </div>
 
-                {book.coverUrl && (
+                {(!coverSrc || isMissingLocalCover) && (
+                  <button
+                    type="button"
+                    onClick={handleFetchCover}
+                    disabled={isFetchingCover}
+                    className="w-full py-1 px-2 bg-[var(--amber)]/15 hover:bg-[var(--amber)]/25 text-[var(--amber)] border border-[var(--amber)]/30 rounded-md transition-colors flex items-center justify-center gap-1 cursor-pointer text-[11px] font-semibold disabled:opacity-50"
+                  >
+                    <Sparkles className="w-3 h-3 shrink-0" />
+                    <span>{isFetchingCover ? 'Fetching cover...' : 'Fetch cover'}</span>
+                  </button>
+                )}
+
+                {(coverSrc || book.hasLocalCover) && (
                   <button
                     onClick={handleRemoveCover}
                     className="w-full py-0.5 text-[10px] text-[var(--text2)] hover:text-red-400 transition-colors text-center"

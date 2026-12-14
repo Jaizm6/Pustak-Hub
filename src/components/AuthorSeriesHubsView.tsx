@@ -1,6 +1,7 @@
 import React, { useMemo, useState, memo } from 'react';
 import { User, Layers, Star, CheckCircle2, ChevronRight } from 'lucide-react';
 import { Book } from '../types/book';
+import { useBookCover } from '../utils/fileStore';
 import { coverGradientClasses } from './BookCardGrid';
 
 interface AuthorSeriesHubsViewProps {
@@ -16,6 +17,7 @@ const MiniHubCover: React.FC<{
   badge?: string;
   onClick: () => void;
 }> = ({ book, index, badge, onClick }) => {
+  const { src: coverSrc } = useBookCover(book);
   const [imgError, setImgError] = useState(false);
 
   return (
@@ -25,9 +27,9 @@ const MiniHubCover: React.FC<{
       title={book.title}
       className="relative w-8 h-[46px] rounded-[6px] overflow-hidden bg-[var(--surface2)] border border-[var(--border)] hover:border-[var(--amber)] shrink-0 shadow-2xs transition-transform duration-150 hover:-translate-y-0.5 cursor-pointer"
     >
-      {book.coverUrl && !imgError ? (
+      {coverSrc && !imgError ? (
         <img
-          src={book.coverUrl}
+          src={coverSrc}
           alt={book.title}
           loading="lazy"
           referrerPolicy="no-referrer"

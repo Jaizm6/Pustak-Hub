@@ -39,7 +39,14 @@ import {
 } from 'lucide-react';
 import { Book, Quote, BookHighlight, HighlightColor, VocabWord } from '../types/book';
 import { uid } from '../utils/storage';
-import { getBookFile, saveBookFile, extractTextFromPdf } from '../utils/fileStore';
+import {
+  getBookFile,
+  saveBookFile,
+  extractTextFromPdf,
+  getBookText,
+  setBookText,
+  isBookAssetsAvailable,
+} from '../utils/fileStore';
 import { QuoteCardModal } from './QuoteCardModal';
 import { SpeedReaderModal } from './SpeedReaderModal';
 import { PdfViewer } from './PdfViewer';
@@ -97,6 +104,7 @@ export const ReaderModal: React.FC<ReaderModalProps> = ({
 
   // PDF & View Mode State
   const [pdfRecord, setPdfRecord] = useState<{ blob: Blob; url: string; fileName: string } | null>(null);
+  const [loadedBookText, setLoadedBookText] = useState<string | null>(null);
   const [activeViewTab, setActiveViewTab] = useState<'reader' | 'pdf'>('reader');
   const [isCheckingPdf, setIsCheckingPdf] = useState<boolean>(true);
 
@@ -146,22 +154,27 @@ export const ReaderModal: React.FC<ReaderModalProps> = ({
     );
   }, [book.format, book.fileName, book.fileType]);
 
-  // Load PDF file from IndexedDB on open
+  // Load PDF file and book text lazily from IndexedDB only when Reader opens
   useEffect(() => {
     let isCancelled = false;
     async function checkFile() {
       setIsCheckingPdf(true);
       try {
-        const stored = await getBookFile(book.id);
+        const [stored, storedText] = await Promise.all([
+          getBookFile(book.id),
+          book.hasLocalText ? getBookText(book.id) : Promise.resolve<string | null>(null),
+        ]);
         if (isCancelled) return;
+        const resolvedText = storedText || book.fileContent || null;
+        setLoadedBookText(resolvedText);
         if (stored) {
           setPdfRecord(stored);
-          if (isLikelyPdf || !book.fileContent) {
+          if (isLikelyPdf || !resolvedText) {
             setActiveViewTab('pdf');
           }
         } else if (book.fileUrl && isLikelyPdf) {
           setActiveViewTab('pdf');
-        } else if (isLikelyPdf && !book.fileContent) {
+        } else if (isLikelyPdf && !resolvedText) {
           setActiveViewTab('pdf');
         } else {
           setActiveViewTab('reader');
@@ -175,12 +188,14 @@ export const ReaderModal: React.FC<ReaderModalProps> = ({
 
     if (isOpen) {
       checkFile();
+    } else {
+      setLoadedBookText(null);
     }
 
     return () => {
       isCancelled = true;
     };
-  }, [book.id, isOpen, isLikelyPdf, book.fileContent, book.fileUrl]);
+  }, [book.id, isOpen, isLikelyPdf, book.hasLocalText, book.fileContent, book.fileUrl]);
 
   // Keyboard Escape listener to exit reader
   useEffect(() => {
@@ -198,11 +213,12 @@ export const ReaderModal: React.FC<ReaderModalProps> = ({
   // Raw Content
   const contentToDisplay = useMemo(() => {
     return (
+      loadedBookText ||
       book.fileContent ||
       book.synopsis ||
       ''
     );
-  }, [book.fileContent, book.synopsis]);
+  }, [loadedBookText, book.fileContent, book.synopsis]);
 
   // Extract Chapters for Table of Contents (Koodo Reader feature)
   const chapters = useMemo(() => {
@@ -280,7 +296,7 @@ export const ReaderModal: React.FC<ReaderModalProps> = ({
       const url = await saveBookFile(book.id, file, file.name);
       setPdfRecord({ blob: file, url, fileName: file.name });
 
-      let extractedText = book.fileContent;
+      let extractedText = loadedBookText || book.fileContent || null;
       let totalPages = book.totalPages;
 
       if (file.name.toLowerCase().endsWith('.pdf') || file.type.includes('pdf')) {
@@ -293,11 +309,21 @@ export const ReaderModal: React.FC<ReaderModalProps> = ({
         setActiveViewTab('reader');
       }
 
+      let storedInAssets = Boolean(book.hasLocalText);
+      if (extractedText) {
+        setLoadedBookText(extractedText);
+        if (isBookAssetsAvailable()) {
+          await setBookText(book.id, extractedText);
+          storedInAssets = true;
+        }
+      }
+
       const updatedBook: Book = {
         ...book,
         fileName: file.name,
         fileUrl: url,
-        fileContent: extractedText,
+        fileContent: storedInAssets ? undefined : extractedText,
+        hasLocalText: storedInAssets,
         totalPages: totalPages || book.totalPages,
         format: file.name.toLowerCase().endsWith('.pdf') ? 'pdf' : book.format,
         hasFile: true,

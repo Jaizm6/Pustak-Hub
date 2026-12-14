@@ -25,7 +25,14 @@ import {
 } from 'lucide-react';
 import { Book, BookStatus, ThemeMode } from '../types/book';
 import { PustakSyncPayload, SyncStatusBannerState } from '../types/sync';
-import { compressAllBookCovers, fetchAllMissingCovers, kbSize, uid } from '../utils/storage';
+import {
+  compressAllBookCovers,
+  fetchAllMissingCovers,
+  ingestBookAssets,
+  kbSize,
+  prepareBooksForJsonExport,
+  uid,
+} from '../utils/storage';
 import { M3ExpressiveLoader } from './M3Shapes';
 import { SyncBackupPanel } from './SyncBackupPanel';
 import { APP_LOGO_OPTIONS, AppLogoId, DEFAULT_APP_LOGO_ID } from '../lib/appLogos';
@@ -454,7 +461,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   }, [books]);
 
   const booksWithCovers = useMemo(() => {
-    return books.filter((b) => !!b.coverUrl);
+    return books.filter((b) => Boolean(b.coverUrl?.trim() || b.hasLocalCover));
   }, [books]);
 
   const avgCoverKb = useMemo(() => {
@@ -463,7 +470,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   }, [coverKbTotal, booksWithCovers]);
 
   const booksMissingCovers = useMemo(() => {
-    return books.filter((b) => !b.coverUrl || !b.coverUrl.trim());
+    return books.filter((b) => (!b.coverUrl || !b.coverUrl.trim()) && !b.hasLocalCover);
   }, [books]);
 
   // Aggregate stats for Reading Report
@@ -522,7 +529,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       0
     );
     const totalNotes = liveBooks.reduce((acc, b) => acc + (b.notes ? 1 : 0), 0);
-    const approxBytes = new Blob([JSON.stringify(liveBooks)]).size;
+    const rawStored = typeof localStorage !== 'undefined' ? localStorage.getItem('pustak_books_v7') : null;
+    const approxBytes = new Blob([rawStored ?? JSON.stringify(liveBooks)]).size;
     const kb = (approxBytes / 1024).toFixed(1);
     return { count: liveBooks.length, totalQuotes, totalNotes, kb };
   }, [books]);
@@ -665,8 +673,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     }
   };
 
-  const handleExportJSON = () => {
-    const exportable = books
+  const handleExportJSON = async () => {
+    const filtered = books
       .filter((b) => !b.deletedAt)
       .map((b) => ({
         ...b,
@@ -675,6 +683,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         noteItems: b.noteItems?.filter((n) => !n.deletedAt),
         vocabWords: b.vocabWords?.filter((v) => !v.deletedAt),
       }));
+    const exportable = await prepareBooksForJsonExport(filtered);
     const dataStr =
       'data:text/json;charset=utf-8,' + encodeURIComponent(JSON.stringify(exportable, null, 2));
     const downloadAnchor = document.createElement('a');
@@ -695,12 +704,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     if (!file) return;
 
     const reader = new FileReader();
-    reader.onload = (ev) => {
+    reader.onload = async (ev) => {
       try {
         const parsed = JSON.parse(ev.target?.result as string);
         if (!Array.isArray(parsed)) throw new Error('Invalid backup file structure.');
-        onImportBooks(parsed, { replaceAll: true });
-        showToast(`Imported ${parsed.length} books successfully!`);
+        const cleaned = await ingestBookAssets(parsed);
+        onImportBooks(cleaned, { replaceAll: true });
+        showToast(`Imported ${cleaned.length} books successfully!`);
         onClose();
       } catch {
         setImportError('Failed to parse backup file. Please select a valid Pushtak-Hub JSON backup.');
