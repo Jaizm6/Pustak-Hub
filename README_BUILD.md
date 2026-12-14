@@ -24,6 +24,6 @@ After saving the secrets, **delete the `keystore-private` artifact and delete th
 - On your Android phone, open **GitHub → Releases → `latest-apk`**, tap the `.apk` file to download it, and tap the downloaded file to install/upgrade (allow installing from your browser if prompted).
 
 ## 4. Optional Backend API URL (`API_BASE_URL`)
-- To enable AI features and server-proxied sync inside the Android APK, add an optional **Repository Variable** (not a secret) named `API_BASE_URL` under **GitHub → Settings → Secrets and variables → Actions → Variables** (e.g. `https://your-server.example.com`).
+- To enable AI features and server-proxied sync inside the Android APK, **set GitHub repository variable `API_BASE_URL` for APK builds** (not a secret) under **GitHub → Settings → Secrets and variables → Actions → Variables** (e.g. `https://your-server.example.com`). The code defaults `VITE_API_BASE_URL` to an empty string (`''`) when unset.
 - If `API_BASE_URL` is left empty, the APK still works offline for your local library, and AI actions display `"AI features need a server URL"`.
 - `android/` is listed in `.gitignore` and generated automatically in CI via `npx cap add android` whenever missing (`appId: com.jaiz.pustakhub`, HTTPS scheme, mixed/cleartext traffic disabled).
