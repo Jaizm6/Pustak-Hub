@@ -1,0 +1,29 @@
+# Android APK CI Build Guide
+
+## 1. Generate the Signing Keystore (One-Time)
+1. Go to **GitHub → Actions → Create Android Keystore** (`.github/workflows/create-keystore.yml`).
+2. Click **Run workflow** and wait for it to finish.
+3. Download the **`keystore-private`** zip artifact (expires automatically after 1 day).
+4. Record the SHA-256 fingerprint printed in the job log if needed for OAuth/Google Sign-In configuration.
+
+## 2. Add the 4 GitHub Actions Secrets
+Open **GitHub → Settings → Secrets and variables → Actions** and add these 4 repository secrets using the files inside `keystore-private.zip`:
+
+- `ANDROID_KEYSTORE_BASE64` — full text inside `keystore.base64`
+- `ANDROID_KEY_ALIAS` — alias from `secrets.txt` (`pustak`)
+- `ANDROID_KEYSTORE_PASSWORD` — keystore password from `secrets.txt`
+- `ANDROID_KEY_PASSWORD` — key password from `secrets.txt`
+
+After saving the secrets, **delete the `keystore-private` artifact and delete that workflow run**.
+
+> **WARNING: Back up your keystore and never lose it.**
+> Store `keystore.base64` and `secrets.txt` in a password manager or encrypted offline backup. Android requires every future update of an installed APK to be signed with the exact same key—if you lose it, users must uninstall the app (losing local device data unless synced/exported) before installing a newly signed build.
+
+## 3. Build & Download the APK on Your Phone
+- Every push to `main` (or manual run of **Build Android APK**) runs type-checking, tests, builds the web bundle, signs the release APK, uploads it as a 30-day artifact (`pustak-hub-<versionName>.apk`), and updates the **`latest-apk`** GitHub pre-release.
+- On your Android phone, open **GitHub → Releases → `latest-apk`**, tap the `.apk` file to download it, and tap the downloaded file to install/upgrade (allow installing from your browser if prompted).
+
+## 4. Known Repo Notes Before First Successful Run
+- **`android/` is not committed**: the workflow generates it via `npx cap add android` before `npx cap sync android`.
+- **`capacitor.config.ts` `appId`**: currently `com.jaiz.pushtak-hub` (contains a hyphen `-`, which Android/Java package names disallow—change to e.g. `com.jaiz.pushtakhub` before running CI).
+- **Relative `/api/*` calls**: the app currently calls `/api/...` using relative paths, which require a reachable server URL when running standalone inside a Capacitor APK.
