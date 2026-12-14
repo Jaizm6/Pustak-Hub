@@ -1147,7 +1147,9 @@ export interface BookAssetsMigrationResult {
  * One-time startup migration moving inline `data:` covers and `fileContent` from
  * `pustak_books_v7` into IndexedDB `book_assets`, keeping `https://` covers inline.
  */
-export async function migrateBookAssetsOnce(): Promise<BookAssetsMigrationResult> {
+export async function migrateBookAssetsOnce(
+  onProgress?: (processed: number, total: number) => void
+): Promise<BookAssetsMigrationResult> {
   if (typeof localStorage === 'undefined') {
     return { status: 'idb_unavailable', migratedBooks: 0 };
   }
@@ -1194,45 +1196,56 @@ export async function migrateBookAssetsOnce(): Promise<BookAssetsMigrationResult
     }
 
     try {
+      onProgress?.(0, storedBooks.length);
       await createPreChangeSafetySnapshotUnlocked('book_assets_migration');
 
       const migratedList: Book[] = [];
       let migratedCount = 0;
+      const CHUNK_SIZE = 20;
 
-      for (const book of storedBooks) {
-        if (!book || typeof book !== 'object' || !book.id) {
-          migratedList.push(book);
-          continue;
-        }
-
-        let changed = false;
-        let nextBook: Book = { ...book };
-
-        if (isDataCoverUrl(book.coverUrl)) {
-          const coverData = book.coverUrl!.trim();
-          await setBookCover(book.id, coverData);
-          const verifiedCover = await getBookCover(book.id, { bypassCache: true });
-          if (verifiedCover === null || verifiedCover.length !== coverData.length) {
-            throw new Error(`Asset migration read-back failed for ${book.id}:cover`);
+      for (let i = 0; i < storedBooks.length; i += CHUNK_SIZE) {
+        const chunk = storedBooks.slice(i, i + CHUNK_SIZE);
+        for (const book of chunk) {
+          if (!book || typeof book !== 'object' || !book.id) {
+            migratedList.push(book);
+            continue;
           }
-          nextBook = { ...nextBook, coverUrl: null, hasLocalCover: true };
-          changed = true;
-        }
 
-        if (typeof book.fileContent === 'string' && book.fileContent.length > 0) {
-          const textData = book.fileContent;
-          await setBookText(book.id, textData);
-          const verifiedText = await getBookText(book.id);
-          if (verifiedText === null || verifiedText.length !== textData.length) {
-            throw new Error(`Asset migration read-back failed for ${book.id}:text`);
+          let changed = false;
+          let nextBook: Book = { ...book };
+
+          if (isDataCoverUrl(book.coverUrl)) {
+            const coverData = book.coverUrl!.trim();
+            await setBookCover(book.id, coverData);
+            const verifiedCover = await getBookCover(book.id, { bypassCache: true });
+            if (verifiedCover === null || verifiedCover.length !== coverData.length) {
+              throw new Error(`Asset migration read-back failed for ${book.id}:cover`);
+            }
+            nextBook = { ...nextBook, coverUrl: null, hasLocalCover: true };
+            changed = true;
           }
-          const { fileContent: _fc, ...rest } = nextBook;
-          nextBook = { ...rest, hasLocalText: true };
-          changed = true;
+
+          if (typeof book.fileContent === 'string' && book.fileContent.length > 0) {
+            const textData = book.fileContent;
+            await setBookText(book.id, textData);
+            const verifiedText = await getBookText(book.id);
+            if (verifiedText === null || verifiedText.length !== textData.length) {
+              throw new Error(`Asset migration read-back failed for ${book.id}:text`);
+            }
+            const { fileContent: _fc, ...rest } = nextBook;
+            nextBook = { ...rest, hasLocalText: true };
+            changed = true;
+          }
+
+          if (changed) migratedCount++;
+          migratedList.push(nextBook);
         }
 
-        if (changed) migratedCount++;
-        migratedList.push(nextBook);
+        const processed = Math.min(i + CHUNK_SIZE, storedBooks.length);
+        onProgress?.(processed, storedBooks.length);
+        if (processed < storedBooks.length) {
+          await new Promise<void>((resolve) => setTimeout(resolve, 0));
+        }
       }
 
       const saved = await saveVerifiedListUnlocked(

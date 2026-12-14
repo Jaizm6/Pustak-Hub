@@ -274,14 +274,22 @@ function PustakHubAppContent() {
     return () => window.removeEventListener('storage', handleStorageChange);
   }, []);
 
+  const [isPreparingStorage, setIsPreparingStorage] = useState(false);
+
   // One-time startup migration of inline data: covers and fileContent into IndexedDB book_assets
   useEffect(() => {
     let active = true;
-    void migrateBookAssetsOnce().then((res) => {
-      if (active && res.status === 'migrated' && res.migratedBooks > 0 && res.books) {
-        setBooks(dedupeBooksById(res.books));
-      }
-    });
+    void migrateBookAssetsOnce(() => {
+      if (active) setIsPreparingStorage(true);
+    })
+      .then((res) => {
+        if (active && res.status === 'migrated' && res.migratedBooks > 0 && res.books) {
+          setBooks(dedupeBooksById(res.books));
+        }
+      })
+      .finally(() => {
+        if (active) setIsPreparingStorage(false);
+      });
     return () => {
       active = false;
     };
@@ -1382,6 +1390,16 @@ function PustakHubAppContent() {
           onStatusChange={setSyncBanner}
           showToast={showToast}
         />
+
+        {isPreparingStorage && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="fixed bottom-4 right-4 z-[70] px-3.5 py-2 rounded-xl bg-[var(--surface2)] border border-[var(--border)] shadow-lg text-xs font-medium text-[var(--text)]"
+          >
+            Preparing storage…
+          </div>
+        )}
 
       {/* Sidebar */}
       <Sidebar

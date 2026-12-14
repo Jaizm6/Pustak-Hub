@@ -383,4 +383,47 @@ describe('book_assets IndexedDB migration and local asset protection', () => {
     expect(exported[1].coverUrl).toBe('https://example.com/cover.jpg');
     expect(exported[1].fileContent).toBeUndefined();
   });
+
+  it('migrates cover-only, text-only, and empty books without throwing and sets the migrated flag', async () => {
+    const mockIdb = createMockIndexedDB();
+    Object.defineProperty(globalThis, 'indexedDB', {
+      value: mockIdb,
+      configurable: true,
+      writable: true,
+    });
+
+    const coverOnlyData = 'data:image/webp;base64,' + 'F'.repeat(140);
+    const textOnlyData = 'Full text for text-only book.';
+    const initialBooks: Book[] = [
+      makeBook({ id: 'b-cover-only', coverUrl: coverOnlyData, fileContent: undefined }),
+      makeBook({ id: 'b-text-only', coverUrl: null, fileContent: textOnlyData }),
+      makeBook({ id: 'b-empty', coverUrl: null, fileContent: undefined }),
+    ];
+    localStorage.setItem(BOOKS_KEY, JSON.stringify(initialBooks));
+
+    const res = await migrateBookAssetsOnce();
+    expect(res.status).toBe('migrated');
+    expect(res.migratedBooks).toBe(2);
+    expect(localStorage.getItem(MIGRATED_KEY)).toBe('1');
+
+    const stored = loadBooks();
+    const cBook = stored.find((b) => b.id === 'b-cover-only')!;
+    const tBook = stored.find((b) => b.id === 'b-text-only')!;
+    const eBook = stored.find((b) => b.id === 'b-empty')!;
+
+    expect(cBook.coverUrl).toBeNull();
+    expect(cBook.hasLocalCover).toBe(true);
+    expect(cBook.hasLocalText).toBeUndefined();
+    expect(await getBookCover('b-cover-only', { bypassCache: true })).toBe(coverOnlyData);
+
+    expect(tBook.fileContent).toBeUndefined();
+    expect(tBook.hasLocalText).toBe(true);
+    expect(tBook.hasLocalCover).toBeUndefined();
+    expect(await getBookText('b-text-only')).toBe(textOnlyData);
+
+    expect(eBook.coverUrl).toBeNull();
+    expect(eBook.fileContent).toBeUndefined();
+    expect(eBook.hasLocalCover).toBeUndefined();
+    expect(eBook.hasLocalText).toBeUndefined();
+  });
 });
