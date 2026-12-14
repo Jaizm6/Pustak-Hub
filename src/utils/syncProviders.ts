@@ -6,6 +6,7 @@ import {
   ProviderStatus,
 } from '../types/sync';
 import { mergePustakData } from './syncMerge';
+import { apiUrl } from './apiBase';
 import {
   computePayloadHash,
   decryptBackupString,
@@ -379,7 +380,7 @@ async function remoteStorageRequest(
   headers: Record<string, string>,
   body?: string
 ): Promise<{ ok: boolean; status: number; text: string }> {
-  const res = await fetchWithTimeout('/api/proxy/remote-storage', {
+  const res = await fetchWithTimeout(apiUrl('/api/proxy/remote-storage'), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ url, method, headers, body }),

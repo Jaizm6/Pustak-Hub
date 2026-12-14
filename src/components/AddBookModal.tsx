@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { Book, BookStatus, Shelf } from '../types/book';
 import { compressImage, compressCoverUrl, isDataCoverUrl, isHttpsCoverUrl, uid } from '../utils/storage';
+import { AI_SERVER_REQUIRED_MESSAGE, apiUrl, isAiServerUnavailable } from '../utils/apiBase';
 import {
   saveBookFile,
   extractTextFromPdf,
@@ -219,11 +220,15 @@ export const AddBookModal: React.FC<AddBookModalProps> = ({
       showToast('Please type a book title first');
       return;
     }
+    if (isAiServerUnavailable()) {
+      showToast(AI_SERVER_REQUIRED_MESSAGE);
+      return;
+    }
     setIsAiLoading(true);
     showToast('Fetching book metadata with Gemini AI...');
 
     try {
-      const res = await fetch('/api/gemini/autofill', {
+      const res = await fetch(apiUrl('/api/gemini/autofill'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ title, author }),

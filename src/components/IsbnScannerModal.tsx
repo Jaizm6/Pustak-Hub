@@ -3,6 +3,7 @@ import { ArrowLeft, X, Camera, Scan, BookOpen, Search, Check, AlertCircle, Loade
 import { Html5QrcodeScanner, Html5QrcodeSupportedFormats } from 'html5-qrcode';
 import { Book } from '../types/book';
 import { uid } from '../utils/storage';
+import { AI_SERVER_REQUIRED_MESSAGE, apiUrl, isAiServerUnavailable } from '../utils/apiBase';
 
 interface IsbnScannerModalProps {
   isOpen: boolean;
@@ -155,7 +156,10 @@ export const IsbnScannerModal: React.FC<IsbnScannerModalProps> = ({
       }
 
       // Fallback: Gemini AI Fill
-      const geminiRes = await fetch('/api/gemini/autofill', {
+      if (isAiServerUnavailable()) {
+        throw new Error(AI_SERVER_REQUIRED_MESSAGE);
+      }
+      const geminiRes = await fetch(apiUrl('/api/gemini/autofill'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ title: `ISBN ${cleanIsbn}` }),

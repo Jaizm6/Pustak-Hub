@@ -39,6 +39,7 @@ import {
 } from 'lucide-react';
 import { Book, Quote, BookHighlight, HighlightColor, VocabWord } from '../types/book';
 import { uid } from '../utils/storage';
+import { AI_SERVER_REQUIRED_MESSAGE, apiUrl, isAiServerUnavailable } from '../utils/apiBase';
 import {
   getBookFile,
   saveBookFile,
@@ -579,12 +580,16 @@ export const ReaderModal: React.FC<ReaderModalProps> = ({
 
   const handleExplainSelectedQuote = async () => {
     if (!selectedText) return;
+    if (isAiServerUnavailable()) {
+      showToast(AI_SERVER_REQUIRED_MESSAGE);
+      return;
+    }
     setIsExplaining(true);
     setAiExplanation(null);
     showToast('Analyzing passage with Gemini AI...');
 
     try {
-      const res = await fetch('/api/gemini/explain-quote', {
+      const res = await fetch(apiUrl('/api/gemini/explain-quote'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

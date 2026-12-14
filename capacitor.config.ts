@@ -1,7 +1,16 @@
-const config = {
-  appId: 'com.jaiz.pushtak-hub',
+import type { CapacitorConfig } from '@capacitor/cli';
+
+const config: CapacitorConfig = {
+  appId: 'com.jaiz.pustakhub',
   appName: 'Pushtak-Hub',
   webDir: 'dist',
+  server: {
+    androidScheme: 'https',
+    cleartext: false,
+  },
+  android: {
+    allowMixedContent: false,
+  },
   plugins: {
     GoogleAuth: {
       scopes: [

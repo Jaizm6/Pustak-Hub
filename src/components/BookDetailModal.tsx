@@ -23,6 +23,7 @@ import {
   ExternalLink,
 } from 'lucide-react';
 import { Book, BookStatus, Quote, Shelf } from '../types/book';
+import { AI_SERVER_REQUIRED_MESSAGE, apiUrl, isAiServerUnavailable } from '../utils/apiBase';
 import { compressImage, compressCoverUrl, isHttpsCoverUrl, uid } from '../utils/storage';
 import {
   saveBookFile,
@@ -306,9 +307,13 @@ export const BookDetailModal: React.FC<BookDetailModalProps> = ({
   };
 
   const handleLookupRating = async () => {
+    if (isAiServerUnavailable()) {
+      showToast(AI_SERVER_REQUIRED_MESSAGE);
+      return;
+    }
     showToast('Looking up Goodreads rating...');
     try {
-      const res = await fetch('/api/gemini/lookup-rating', {
+      const res = await fetch(apiUrl('/api/gemini/lookup-rating'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ title: book.title, author: book.author }),
@@ -332,12 +337,16 @@ export const BookDetailModal: React.FC<BookDetailModalProps> = ({
   };
 
   const handleAiAction = async (type: string) => {
+    if (isAiServerUnavailable()) {
+      showToast(AI_SERVER_REQUIRED_MESSAGE);
+      return;
+    }
     setIsAiLoading(true);
     setAiResponse(null);
     showToast(`Gemini thinking on [${type}]...`);
 
     try {
-      const res = await fetch('/api/gemini/action', {
+      const res = await fetch(apiUrl('/api/gemini/action'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -367,6 +376,10 @@ export const BookDetailModal: React.FC<BookDetailModalProps> = ({
   const handleAiChatSend = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!aiQuestion.trim() || isAiLoading) return;
+    if (isAiServerUnavailable()) {
+      showToast(AI_SERVER_REQUIRED_MESSAGE);
+      return;
+    }
 
     const q = aiQuestion.trim();
     setAiQuestion('');
@@ -375,7 +388,7 @@ export const BookDetailModal: React.FC<BookDetailModalProps> = ({
     setIsAiLoading(true);
 
     try {
-      const res = await fetch('/api/gemini/chat', {
+      const res = await fetch(apiUrl('/api/gemini/chat'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

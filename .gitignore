@@ -10,3 +10,4 @@ public/assets/aistudio/
 *.mp4
 user_audio.mp3
 transcript.txt
+android/
