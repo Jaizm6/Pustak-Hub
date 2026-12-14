@@ -1,0 +1,67 @@
+name: Show Android Keystore Fingerprints
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  fingerprints:
+    name: Print SHA-1 & SHA-256 Fingerprints
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+
+    steps:
+      - name: Verify signing secrets are configured
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: |
+          missing=()
+          [ -z "$ANDROID_KEYSTORE_BASE64" ] && missing+=("ANDROID_KEYSTORE_BASE64")
+          [ -z "$ANDROID_KEYSTORE_PASSWORD" ] && missing+=("ANDROID_KEYSTORE_PASSWORD")
+          [ -z "$ANDROID_KEY_ALIAS" ] && missing+=("ANDROID_KEY_ALIAS")
+          if [ "${#missing[@]}" -gt 0 ]; then
+            echo "::error::Missing required Android keystore secrets: ${missing[*]}. Run create-keystore.yml first and add the secrets under Settings -> Secrets and variables -> Actions."
+            exit 1
+          fi
+
+      - name: Setup JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Extract SHA-1 and SHA-256 fingerprints to job summary
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: |
+          set -euo pipefail
+          echo "::add-mask::${ANDROID_KEYSTORE_BASE64}"
+          echo "::add-mask::${ANDROID_KEYSTORE_PASSWORD}"
+          echo "::add-mask::${ANDROID_KEY_ALIAS}"
+
+          KEYSTORE_FILE=$(mktemp)
+          trap 'rm -f "$KEYSTORE_FILE"' EXIT
+          chmod 600 "$KEYSTORE_FILE"
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_FILE"
+
+          KEYTOOL_OUT=$(keytool -list -v -keystore "$KEYSTORE_FILE" -alias "$ANDROID_KEY_ALIAS" -storepass:env ANDROID_KEYSTORE_PASSWORD)
+          SHA1_LINE=$(printf '%s\n' "$KEYTOOL_OUT" | grep -m1 'SHA1:' | sed 's/^[[:space:]]*//')
+          SHA256_LINE=$(printf '%s\n' "$KEYTOOL_OUT" | grep -m1 'SHA256:' | sed 's/^[[:space:]]*//')
+
+          {
+            echo "## Android Keystore Certificate Fingerprints"
+            echo ""
+            echo '```text'
+            echo "${SHA1_LINE}"
+            echo "${SHA256_LINE}"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          rm -f "$KEYSTORE_FILE"
