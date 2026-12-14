@@ -18,6 +18,9 @@ import {
   ingestBookAssets,
   isManualCover,
   migrateBookAssetsOnce,
+  flushPendingLibraryWrites,
+  getLibraryBackend,
+  onLibraryExternalUpdate,
 } from './utils/storage';
 import { fetchVerifiedBookMetadata } from './utils/googleBooks';
 import { deleteBookFile } from './utils/fileStore';
@@ -212,30 +215,14 @@ function PustakHubAppContent() {
       isFirstBooksRender.current = false;
       return;
     }
-    let idleId: number | null = null;
-    const timer = window.setTimeout(() => {
-      const ric = (window as unknown as { requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number }).requestIdleCallback;
-      if (typeof ric === 'function') {
-        idleId = ric(() => {
-          void saveBooks(latestBooksRef.current).catch(() => {});
-        }, { timeout: 1200 });
-      } else {
-        void saveBooks(latestBooksRef.current).catch(() => {});
-      }
-    }, 450);
-    return () => {
-      window.clearTimeout(timer);
-      const cic = (window as unknown as { cancelIdleCallback?: (id: number) => void }).cancelIdleCallback;
-      if (idleId !== null && typeof cic === 'function') {
-        cic(idleId);
-      }
-    };
+    void saveBooks(books).catch(() => {});
   }, [books]);
 
   useEffect(() => {
     const flushBooks = () => {
       if (!isFirstBooksRender.current) {
         void saveBooks(latestBooksRef.current).catch(() => {});
+        void flushPendingLibraryWrites().catch(() => {});
       }
     };
     window.addEventListener('pagehide', flushBooks);
@@ -261,17 +248,26 @@ function PustakHubAppContent() {
 
   // Live Cross-Window / Multi-Tab Synchronization
   useEffect(() => {
-    const handleStorageChange = (e: StorageEvent) => {
-      if (!e.key || e.key.startsWith('pustak_books')) {
+    const unsubscribeBroadcast = onLibraryExternalUpdate((store) => {
+      if (store === 'books') {
         setBooks(loadBooks());
-      } else if (e.key.startsWith('pustak_shelves')) {
+      } else if (store === 'shelves') {
         setShelves(loadShelves());
-      } else if (e.key === 'folio_vocab_v1') {
+      } else if (store === 'vocab') {
         setCustomVocabWords(loadVocabWords());
       }
+    });
+    const handleStorageChange = () => {
+      if (getLibraryBackend() !== 'localStorage') return;
+      setBooks(loadBooks());
+      setShelves(loadShelves());
+      setCustomVocabWords(loadVocabWords());
     };
     window.addEventListener('storage', handleStorageChange);
-    return () => window.removeEventListener('storage', handleStorageChange);
+    return () => {
+      unsubscribeBroadcast();
+      window.removeEventListener('storage', handleStorageChange);
+    };
   }, []);
 
   const [isPreparingStorage, setIsPreparingStorage] = useState(false);

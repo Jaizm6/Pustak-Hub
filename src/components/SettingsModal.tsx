@@ -28,11 +28,14 @@ import { PustakSyncPayload, SyncStatusBannerState } from '../types/sync';
 import {
   compressAllBookCovers,
   fetchAllMissingCovers,
+  getLibraryStorageMetrics,
+  getLibraryStorageMetricsSync,
   ingestBookAssets,
   kbSize,
   prepareBooksForJsonExport,
   uid,
 } from '../utils/storage';
+import type { LibraryStorageMetrics } from '../utils/libraryDb';
 import { M3ExpressiveLoader } from './M3Shapes';
 import { SyncBackupPanel } from './SyncBackupPanel';
 import { APP_LOGO_OPTIONS, AppLogoId, DEFAULT_APP_LOGO_ID } from '../lib/appLogos';
@@ -521,6 +524,23 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     };
   }, [books]);
 
+  const [libraryMetrics, setLibraryMetrics] = useState<LibraryStorageMetrics>(() =>
+    getLibraryStorageMetricsSync()
+  );
+
+  useEffect(() => {
+    if (!isOpen) return;
+    let active = true;
+    void getLibraryStorageMetrics()
+      .then((metrics) => {
+        if (active) setLibraryMetrics(metrics);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [isOpen, books]);
+
   // Storage metrics
   const storageMetrics = useMemo(() => {
     const liveBooks = books.filter((b) => !b.deletedAt);
@@ -529,11 +549,19 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       0
     );
     const totalNotes = liveBooks.reduce((acc, b) => acc + (b.notes ? 1 : 0), 0);
-    const rawStored = typeof localStorage !== 'undefined' ? localStorage.getItem('pustak_books_v7') : null;
-    const approxBytes = new Blob([rawStored ?? JSON.stringify(liveBooks)]).size;
-    const kb = (approxBytes / 1024).toFixed(1);
-    return { count: liveBooks.length, totalQuotes, totalNotes, kb };
-  }, [books]);
+    const kb = (libraryMetrics.totalBytes / 1024).toFixed(1);
+    return {
+      count: liveBooks.length,
+      totalQuotes,
+      totalNotes,
+      kb,
+      backend: libraryMetrics.backend,
+      booksCount: libraryMetrics.booksCount,
+      shelvesCount: libraryMetrics.shelvesCount,
+      vocabCount: libraryMetrics.vocabCount,
+      totalRecords: libraryMetrics.totalRecords,
+    };
+  }, [books, libraryMetrics]);
 
   const activePalette = useMemo(
     () => PALETTE_PREVIEWS.find((p) => p.id === theme) || PALETTE_PREVIEWS[0],
@@ -1710,7 +1738,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               {/* SUBSCREEN: STORAGE & COVER CACHE */}
               {currentScreen === 'storage' && (
                 <>
-                  <SettingsCard caption="Local Vault Storage">
+                  <SettingsCard
+                    caption={`Local Vault Storage · ${storageMetrics.totalRecords} records (${storageMetrics.booksCount} books · ${storageMetrics.shelvesCount} shelves · ${storageMetrics.vocabCount} vocab)`}
+                  >
                     <div className="p-4 space-y-3">
                       <div className="w-full h-3 bg-[var(--bg)] rounded-full overflow-hidden flex">
                         <div className="h-full bg-[var(--amber)] w-[65%]" title="Books data" />
@@ -1734,7 +1764,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           <span className="block font-bold text-sm text-emerald-500 tabular-nums">
                             {storageMetrics.kb} KB
                           </span>
-                          <span className="text-[11px] text-[var(--text3)]">Total JSON</span>
+                          <span className="text-[11px] text-[var(--text3)]">
+                            {storageMetrics.backend === 'indexeddb' ? 'IndexedDB' : 'Local JSON'}
+                          </span>
                         </div>
                       </div>
                     </div>

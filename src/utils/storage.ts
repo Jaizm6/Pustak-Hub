@@ -10,6 +10,8 @@ import {
   setBookCover,
   setBookText,
 } from './fileStore';
+import * as libraryDb from './libraryDb';
+import type { LibraryMetaFlags, LibraryStorageMetrics, LibraryStoreName } from './libraryDb';
 
 const STORAGE_KEYS = {
   BOOKS: 'pustak_books_v7',
@@ -19,7 +21,16 @@ const STORAGE_KEYS = {
   VOCAB: 'folio_vocab_v1',
   PRE_CHANGE_SNAPSHOT_FALLBACK: 'pustak_pre_change_snapshot_v1',
   ASSETS_MIGRATED: 'pustak_assets_migrated_v1',
+  IDB_MIGRATED: 'pustak_idb_library_v1',
+  BOOKS_LEGACY_BACKUP: 'pustak_books_v7_legacy_backup',
+  SHELVES_LEGACY_BACKUP: 'pustak_shelves_v5_legacy_backup',
+  VOCAB_LEGACY_BACKUP: 'folio_vocab_v1_legacy_backup',
+  LEGACY_BACKUP_AT: 'pustak_idb_legacy_backup_at_v1',
 };
+
+const LEGACY_BACKUP_RETENTION_MS = 14 * 24 * 60 * 60 * 1000;
+const IDB_WRITE_DEBOUNCE_MS = 200;
+const LIBRARY_BROADCAST_CHANNEL = 'pustak_library_sync_v1';
 
 export function isDataCoverUrl(url?: string | null): boolean {
   return typeof url === 'string' && url.trim().toLowerCase().startsWith('data:');
@@ -228,15 +239,720 @@ function formatWriteError(label: string, err: unknown): string {
   return `Failed to save ${label}. Your in-memory library is intact.`;
 }
 
+type PersistedEntry<T extends LifecycleItem> = {
+  item: T;
+  lifecycleKey: string;
+  serialized: string;
+};
+
+interface PendingStoreWrite<T extends LifecycleItem> {
+  label: string;
+  replaceAll: boolean;
+  reason?: string;
+  resolvers: Array<{ resolve: (items: T[]) => void; reject: (err: unknown) => void }>;
+}
+
+let libraryBackend: 'localStorage' | 'indexeddb' = 'localStorage';
+let libraryBooted = false;
+let libraryBootPromise: Promise<{ backend: 'localStorage' | 'indexeddb' }> | null = null;
+
+const libraryCache: {
+  books: Book[] | null;
+  shelves: Shelf[] | null;
+  vocab: VocabWord[] | null;
+} = {
+  books: null,
+  shelves: null,
+  vocab: null,
+};
+
+const persistedSnapshots: {
+  books: Map<string, PersistedEntry<Book>>;
+  shelves: Map<string, PersistedEntry<Shelf>>;
+  vocab: Map<string, PersistedEntry<VocabWord>>;
+} = {
+  books: new Map(),
+  shelves: new Map(),
+  vocab: new Map(),
+};
+
+const pendingStoreWrites: Partial<Record<LibraryStoreName, PendingStoreWrite<any>>> = {};
+let flushDebounceTimer: ReturnType<typeof setTimeout> | null = null;
+let lifecycleListenersInstalled = false;
+let broadcastChannel: BroadcastChannel | null = null;
+const instanceTabId = `tab_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+
+const externalUpdateListeners = new Set<(store: LibraryStoreName) => void>();
+
+export function onLibraryExternalUpdate(listener: (store: LibraryStoreName) => void): () => void {
+  externalUpdateListeners.add(listener);
+  return () => {
+    externalUpdateListeners.delete(listener);
+  };
+}
+
+function notifyExternalUpdate(store: LibraryStoreName): void {
+  externalUpdateListeners.forEach((fn) => {
+    try {
+      fn(store);
+    } catch {}
+  });
+}
+
+export function getLibraryBackend(): 'localStorage' | 'indexeddb' {
+  return libraryBackend;
+}
+
+function getLifecycleKey(item: LifecycleItem): string {
+  return `${toTimestampMs(item.updatedAt)}:${toTimestampMs(item.deletedAt)}:${toTimestampMs(item.purgedAt)}`;
+}
+
+function makePersistedEntry<T extends LifecycleItem>(item: T): PersistedEntry<T> {
+  return {
+    item,
+    lifecycleKey: getLifecycleKey(item),
+    serialized: JSON.stringify(item),
+  };
+}
+
+function hydratePersistedMap<T extends LifecycleItem>(
+  map: Map<string, PersistedEntry<T>>,
+  items: T[]
+): void {
+  map.clear();
+  for (const item of items) {
+    if (item && typeof item.id === 'string' && item.id) {
+      map.set(item.id, makePersistedEntry(item));
+    }
+  }
+}
+
+function computeRecordDiff<T extends LifecycleItem>(
+  persistedMap: Map<string, PersistedEntry<T>>,
+  nextList: T[],
+  replaceAll: boolean
+): { changedRecords: T[]; removedIds: string[] } {
+  const changedRecords: T[] = [];
+  const nextIds = new Set<string>();
+  for (const item of nextList) {
+    if (!item || typeof item.id !== 'string' || !item.id) continue;
+    nextIds.add(item.id);
+    const prev = persistedMap.get(item.id);
+    const lifecycleKey = getLifecycleKey(item);
+    const serialized = JSON.stringify(item);
+    if (!prev || prev.lifecycleKey !== lifecycleKey || prev.serialized !== serialized) {
+      changedRecords.push(item);
+    }
+  }
+  const removedIds: string[] = [];
+  if (replaceAll) {
+    for (const id of persistedMap.keys()) {
+      if (!nextIds.has(id)) {
+        removedIds.push(id);
+      }
+    }
+  }
+  return { changedRecords, removedIds };
+}
+
+function broadcastStoreChanges<T extends LifecycleItem>(
+  store: LibraryStoreName,
+  records: T[],
+  removedIds: string[]
+): void {
+  if (!broadcastChannel || (records.length === 0 && removedIds.length === 0)) return;
+  try {
+    broadcastChannel.postMessage({
+      type: 'records-updated',
+      tabId: instanceTabId,
+      store,
+      records,
+      removedIds,
+    });
+  } catch {}
+}
+
+function initBroadcastChannel(): void {
+  if (broadcastChannel || typeof BroadcastChannel === 'undefined') return;
+  try {
+    broadcastChannel = new BroadcastChannel(LIBRARY_BROADCAST_CHANNEL);
+    broadcastChannel.onmessage = (event: MessageEvent) => {
+      const data = event?.data as
+        | {
+            type?: string;
+            tabId?: string;
+            store?: LibraryStoreName;
+            records?: LifecycleItem[];
+            removedIds?: string[];
+          }
+        | undefined;
+      if (!data || data.type !== 'records-updated' || data.tabId === instanceTabId || !data.store) {
+        return;
+      }
+      const store = data.store;
+      const incoming = Array.isArray(data.records) ? data.records : [];
+      const removedIds = Array.isArray(data.removedIds) ? data.removedIds : [];
+      if (incoming.length === 0 && removedIds.length === 0) return;
+
+      const currentList = (libraryCache[store] || []) as LifecycleItem[];
+      const removedSet = new Set(removedIds);
+      const filteredCurrent =
+        removedSet.size > 0 ? currentList.filter((item) => !removedSet.has(item.id)) : currentList;
+      const merged = mergeListsByNewerId(filteredCurrent, incoming);
+      (libraryCache as Record<LibraryStoreName, any>)[store] = merged;
+      const snapMap = persistedSnapshots[store] as Map<string, PersistedEntry<LifecycleItem>>;
+      for (const id of removedIds) {
+        snapMap.delete(id);
+      }
+      const mergedById = new Map(merged.map((m) => [m.id, m]));
+      for (const rec of incoming) {
+        const winner = mergedById.get(rec.id);
+        if (winner) {
+          snapMap.set(winner.id, makePersistedEntry(winner));
+        }
+      }
+      notifyExternalUpdate(store);
+    };
+  } catch {
+    broadcastChannel = null;
+  }
+}
+
+const handleVisibilityChangeFlush = () => {
+  if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+    void flushPendingLibraryWrites().catch(() => {});
+  }
+};
+
+const handlePageHideFlush = () => {
+  void flushPendingLibraryWrites().catch(() => {});
+};
+
+function installLifecycleFlushListeners(): void {
+  if (lifecycleListenersInstalled) return;
+  lifecycleListenersInstalled = true;
+  if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+    document.addEventListener('visibilitychange', handleVisibilityChangeFlush);
+  }
+  if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+    window.addEventListener('pagehide', handlePageHideFlush);
+  }
+}
+
+async function flushStoreToIdbUnlocked<T extends LifecycleItem>(
+  store: LibraryStoreName,
+  label: string,
+  options?: SaveListOptions,
+  skipSnapshot = false
+): Promise<T[]> {
+  const snapMap = persistedSnapshots[store] as unknown as Map<string, PersistedEntry<T>>;
+  let targetList = ((libraryCache[store] as unknown as T[] | null) ?? []).slice();
+
+  if (options?.replaceAll && !skipSnapshot) {
+    await createPreChangeSafetySnapshotUnlocked(options.reason || `replace_${label}`);
+  }
+
+  let { changedRecords, removedIds } = computeRecordDiff(snapMap, targetList, Boolean(options?.replaceAll));
+  if (changedRecords.length === 0 && removedIds.length === 0) {
+    return targetList;
+  }
+
+  // Merge against live IndexedDB records for non-replaceAll writes so stale writes never overwrite newer records
+  if (!options?.replaceAll && changedRecords.length > 0) {
+    const liveMap = await libraryDb.idbGetRecordsByIds<T>(
+      store,
+      changedRecords.map((r) => r.id)
+    );
+    const liveExisting: T[] = [];
+    for (const rec of changedRecords) {
+      const live = liveMap.get(rec.id);
+      if (live) liveExisting.push(live);
+    }
+    if (liveExisting.length > 0) {
+      const resolved = mergeListsByNewerId(liveExisting, changedRecords);
+      const resolvedById = new Map(resolved.map((r) => [r.id, r]));
+      targetList = targetList.map((item) => resolvedById.get(item.id) ?? item);
+      (libraryCache as Record<LibraryStoreName, any>)[store] = targetList;
+      changedRecords = resolved.filter((rec) => {
+        const live = liveMap.get(rec.id);
+        return !live || JSON.stringify(live) !== JSON.stringify(rec);
+      });
+    }
+  }
+
+  if (changedRecords.length === 0 && removedIds.length === 0) {
+    return targetList;
+  }
+
+  const writeAndVerify = async (): Promise<boolean> => {
+    await libraryDb.idbWriteRecords(store, changedRecords, removedIds);
+    const writtenIds = changedRecords.map((r) => r.id);
+    const readBackMap = await libraryDb.idbGetRecordsByIds<T>(store, writtenIds);
+    for (const rec of changedRecords) {
+      const readBack = readBackMap.get(rec.id);
+      if (!readBack || JSON.stringify(readBack).length !== JSON.stringify(rec).length) {
+        return false;
+      }
+    }
+    if (removedIds.length > 0) {
+      const deletedMap = await libraryDb.idbGetRecordsByIds<T>(store, removedIds);
+      for (const id of removedIds) {
+        if (deletedMap.get(id) !== undefined) return false;
+      }
+    }
+    return true;
+  };
+
+  try {
+    let verified = false;
+    try {
+      verified = await writeAndVerify();
+    } catch {
+      verified = false;
+    }
+    if (!verified) {
+      verified = await writeAndVerify();
+    }
+    if (!verified) {
+      const msg = `Could not verify saved ${label}. Your in-memory library is intact.`;
+      notifyStorageError(msg);
+      throw new Error(msg);
+    }
+
+    for (const rec of changedRecords) {
+      snapMap.set(rec.id, makePersistedEntry(rec));
+    }
+    for (const id of removedIds) {
+      snapMap.delete(id);
+    }
+    broadcastStoreChanges(store, changedRecords, removedIds);
+    return targetList;
+  } catch (err) {
+    if (!(err instanceof Error && err.message.startsWith('Could not verify saved'))) {
+      notifyStorageError(formatWriteError(label, err));
+    }
+    throw err;
+  }
+}
+
+export function flushPendingLibraryWrites(): Promise<void> {
+  if (flushDebounceTimer !== null) {
+    clearTimeout(flushDebounceTimer);
+    flushDebounceTimer = null;
+  }
+  const stores = Object.keys(pendingStoreWrites) as LibraryStoreName[];
+  if (stores.length === 0) {
+    return Promise.resolve();
+  }
+
+  const batch = stores.map((store) => {
+    const entry = pendingStoreWrites[store]!;
+    delete pendingStoreWrites[store];
+    return { store, entry };
+  });
+
+  return withLibraryWriteLock(async () => {
+    let firstError: unknown = null;
+    for (const { store, entry } of batch) {
+      try {
+        const result = await flushStoreToIdbUnlocked(
+          store,
+          entry.label,
+          { replaceAll: entry.replaceAll, reason: entry.reason }
+        );
+        entry.resolvers.forEach((r) => r.resolve(result));
+      } catch (err) {
+        if (!firstError) firstError = err;
+        entry.resolvers.forEach((r) => r.reject(err));
+      }
+    }
+    if (firstError) throw firstError;
+  });
+}
+
+function enqueueIdbStoreSave<T extends LifecycleItem>(
+  store: LibraryStoreName,
+  incoming: T[],
+  label: string,
+  options?: SaveListOptions
+): Promise<T[]> {
+  const currentCache = ((libraryCache[store] as unknown as T[] | null) ?? []).slice();
+  const normalizedIncoming =
+    store === 'books'
+      ? (dedupeBooksById(incoming as unknown as Book[]) as unknown as T[])
+      : mergeListsByNewerId([], incoming);
+  const protectedIncoming =
+    store === 'books' && options?.replaceAll && options.reason !== 'book_assets_migration'
+      ? (preserveLocalBookAssets(
+          currentCache as unknown as Book[],
+          normalizedIncoming as unknown as Book[]
+        ) as unknown as T[])
+      : normalizedIncoming;
+  const nextList = options?.replaceAll
+    ? protectedIncoming
+    : mergeListsByNewerId(currentCache, protectedIncoming);
+
+  (libraryCache as Record<LibraryStoreName, any>)[store] = nextList;
+
+  if (options?.replaceAll) {
+    const existingPending = pendingStoreWrites[store];
+    if (existingPending) {
+      delete pendingStoreWrites[store];
+    }
+    return withLibraryWriteLock(async () => {
+      try {
+        const saved = await flushStoreToIdbUnlocked<T>(store, label, options);
+        existingPending?.resolvers.forEach((r) => r.resolve(saved));
+        return saved;
+      } catch (err) {
+        existingPending?.resolvers.forEach((r) => r.reject(err));
+        throw err;
+      }
+    });
+  }
+
+  return new Promise<T[]>((resolve, reject) => {
+    const existing = pendingStoreWrites[store];
+    if (existing) {
+      existing.resolvers.push({ resolve, reject });
+    } else {
+      pendingStoreWrites[store] = {
+        label,
+        replaceAll: false,
+        reason: options?.reason,
+        resolvers: [{ resolve, reject }],
+      };
+    }
+
+    if (flushDebounceTimer === null) {
+      flushDebounceTimer = setTimeout(() => {
+        flushDebounceTimer = null;
+        void flushPendingLibraryWrites().catch(() => {});
+      }, IDB_WRITE_DEBOUNCE_MS);
+    }
+  });
+}
+
+function renameLegacyLocalStorageKey(oldKey: string, backupKey: string): void {
+  const raw = localStorage.getItem(oldKey);
+  if (raw === null) return;
+  try {
+    localStorage.setItem(backupKey, raw);
+    if (localStorage.getItem(backupKey) === raw) {
+      localStorage.removeItem(oldKey);
+    }
+  } catch (err) {
+    console.warn(`[Pustak Storage] Could not rename ${oldKey} to ${backupKey}; keeping original intact:`, err);
+  }
+}
+
+export interface LibraryIdbMigrationResult {
+  status: 'already_migrated' | 'idb_unavailable' | 'migrated' | 'failed';
+  counts: { books: number; shelves: number; vocab: number };
+  error?: string;
+}
+
+export async function migrateLibraryToIndexedDBOnce(
+  onProgress?: (processed: number, total: number) => void
+): Promise<LibraryIdbMigrationResult> {
+  if (typeof localStorage === 'undefined') {
+    return { status: 'idb_unavailable', counts: { books: 0, shelves: 0, vocab: 0 } };
+  }
+  if (localStorage.getItem(STORAGE_KEYS.IDB_MIGRATED) === '1') {
+    return { status: 'already_migrated', counts: { books: 0, shelves: 0, vocab: 0 } };
+  }
+  if (!libraryDb.isLibraryIdbAvailable()) {
+    return { status: 'idb_unavailable', counts: { books: 0, shelves: 0, vocab: 0 } };
+  }
+
+  return withLibraryWriteLock(async () => {
+    if (localStorage.getItem(STORAGE_KEYS.IDB_MIGRATED) === '1') {
+      return { status: 'already_migrated', counts: { books: 0, shelves: 0, vocab: 0 } };
+    }
+
+    const parseRawArray = <T extends LifecycleItem>(key: string, label: string): T[] => {
+      const raw = localStorage.getItem(key);
+      if (!raw) return [];
+      const parsed = JSON.parse(raw);
+      if (!Array.isArray(parsed)) {
+        throw new Error(`Stored ${label} payload is not an array`);
+      }
+      return parsed as T[];
+    };
+
+    try {
+      const rawBooks = dedupeBooksById(parseRawArray<Book>(STORAGE_KEYS.BOOKS, 'books'));
+      const rawShelves = mergeListsByNewerId([], parseRawArray<Shelf>(STORAGE_KEYS.SHELVES, 'shelves'));
+      const rawVocab = mergeListsByNewerId([], parseRawArray<VocabWord>(STORAGE_KEYS.VOCAB, 'vocab'));
+
+      const totalRecords = rawBooks.length + rawShelves.length + rawVocab.length;
+      onProgress?.(0, totalRecords);
+
+      await createPreChangeSafetySnapshotUnlocked('idb_library_migration');
+
+      const CHUNK_SIZE = 50;
+      let processed = 0;
+
+      const copyAndVerifyStore = async <T extends LifecycleItem>(
+        storeName: LibraryStoreName,
+        records: T[]
+      ): Promise<void> => {
+        await libraryDb.idbClearAndPutAll(storeName, []);
+        for (let i = 0; i < records.length; i += CHUNK_SIZE) {
+          const chunk = records.slice(i, i + CHUNK_SIZE);
+          await libraryDb.idbWriteRecords(storeName, chunk);
+          const readBackMap = await libraryDb.idbGetRecordsByIds<T>(
+            storeName,
+            chunk.map((r) => r.id)
+          );
+          for (const rec of chunk) {
+            const readBack = readBackMap.get(rec.id);
+            if (!readBack || JSON.stringify(readBack).length !== JSON.stringify(rec).length) {
+              throw new Error(`IndexedDB migration read-back failed for ${storeName}:${rec.id}`);
+            }
+          }
+          processed += chunk.length;
+          onProgress?.(processed, totalRecords);
+          if (i + CHUNK_SIZE < records.length) {
+            await new Promise<void>((resolve) => setTimeout(resolve, 0));
+          }
+        }
+
+        const allInIdb = await libraryDb.idbGetAllRecords<T>(storeName);
+        const expectedIds = new Set(records.map((r) => r.id));
+        const actualIds = new Set(allInIdb.map((r) => r.id));
+        if (
+          allInIdb.length !== records.length ||
+          actualIds.size !== expectedIds.size ||
+          !Array.from(expectedIds).every((id) => actualIds.has(id))
+        ) {
+          throw new Error(`IndexedDB migration count/id verification failed for ${storeName}`);
+        }
+      };
+
+      await copyAndVerifyStore('books', rawBooks);
+      await copyAndVerifyStore('shelves', rawShelves);
+      await copyAndVerifyStore('vocab', rawVocab);
+
+      const now = Date.now();
+      const flags: LibraryMetaFlags = {
+        key: 'flags',
+        migratedAt: now,
+        legacyBackupRenamedAt: now,
+        lastSuccessfulIdbRunAt: now,
+      };
+      await libraryDb.idbSetMeta(flags);
+
+      renameLegacyLocalStorageKey(STORAGE_KEYS.BOOKS, STORAGE_KEYS.BOOKS_LEGACY_BACKUP);
+      renameLegacyLocalStorageKey(STORAGE_KEYS.SHELVES, STORAGE_KEYS.SHELVES_LEGACY_BACKUP);
+      renameLegacyLocalStorageKey(STORAGE_KEYS.VOCAB, STORAGE_KEYS.VOCAB_LEGACY_BACKUP);
+      localStorage.setItem(STORAGE_KEYS.LEGACY_BACKUP_AT, String(now));
+      localStorage.setItem(STORAGE_KEYS.IDB_MIGRATED, '1');
+
+      libraryCache.books = rawBooks;
+      libraryCache.shelves = rawShelves;
+      libraryCache.vocab = rawVocab;
+      hydratePersistedMap(persistedSnapshots.books, rawBooks);
+      hydratePersistedMap(persistedSnapshots.shelves, rawShelves);
+      hydratePersistedMap(persistedSnapshots.vocab, rawVocab);
+      libraryBackend = 'indexeddb';
+
+      return {
+        status: 'migrated',
+        counts: { books: rawBooks.length, shelves: rawShelves.length, vocab: rawVocab.length },
+      };
+    } catch (err) {
+      console.warn('[Pustak Storage] IndexedDB library migration aborted; keeping localStorage:', err);
+      libraryBackend = 'localStorage';
+      return {
+        status: 'failed',
+        counts: { books: 0, shelves: 0, vocab: 0 },
+        error: err instanceof Error ? err.message : 'IndexedDB migration failed',
+      };
+    }
+  });
+}
+
+async function cleanupExpiredLegacyBackupsIfSafe(): Promise<void> {
+  if (libraryBackend !== 'indexeddb' || typeof localStorage === 'undefined') return;
+  if (localStorage.getItem(STORAGE_KEYS.IDB_MIGRATED) !== '1') return;
+
+  try {
+    const flags = await libraryDb.idbGetMeta<LibraryMetaFlags>('flags');
+    const renamedAt =
+      flags?.legacyBackupRenamedAt ||
+      Number(localStorage.getItem(STORAGE_KEYS.LEGACY_BACKUP_AT) || '0');
+    const previousSuccessfulRunAt = flags?.lastSuccessfulIdbRunAt || 0;
+    const now = Date.now();
+
+    if (
+      renamedAt > 0 &&
+      previousSuccessfulRunAt > renamedAt &&
+      now - renamedAt >= LEGACY_BACKUP_RETENTION_MS
+    ) {
+      localStorage.removeItem(STORAGE_KEYS.BOOKS_LEGACY_BACKUP);
+      localStorage.removeItem(STORAGE_KEYS.SHELVES_LEGACY_BACKUP);
+      localStorage.removeItem(STORAGE_KEYS.VOCAB_LEGACY_BACKUP);
+      await libraryDb.idbSetMeta<LibraryMetaFlags>({
+        ...(flags || { key: 'flags' }),
+        key: 'flags',
+        lastSuccessfulIdbRunAt: now,
+        legacyBackupsCleanedAt: now,
+      });
+      return;
+    }
+
+    await libraryDb.idbSetMeta<LibraryMetaFlags>({
+      ...(flags || { key: 'flags' }),
+      key: 'flags',
+      lastSuccessfulIdbRunAt: now,
+    });
+  } catch {}
+}
+
+export async function initializeLibraryStorage(
+  onProgress?: (processed: number, total: number) => void
+): Promise<{ backend: 'localStorage' | 'indexeddb' }> {
+  if (libraryBooted) {
+    return { backend: libraryBackend };
+  }
+  if (libraryBootPromise) {
+    return libraryBootPromise;
+  }
+
+  libraryBootPromise = (async () => {
+    installLifecycleFlushListeners();
+
+    if (typeof localStorage === 'undefined' || !libraryDb.isLibraryIdbAvailable()) {
+      libraryBackend = 'localStorage';
+      libraryBooted = true;
+      return { backend: libraryBackend };
+    }
+
+    if (localStorage.getItem(STORAGE_KEYS.IDB_MIGRATED) !== '1') {
+      const migResult = await migrateLibraryToIndexedDBOnce(onProgress);
+      if (migResult.status === 'migrated' || migResult.status === 'already_migrated') {
+        initBroadcastChannel();
+        libraryBooted = true;
+        return { backend: 'indexeddb' as const };
+      }
+      libraryBackend = 'localStorage';
+      libraryBooted = true;
+      return { backend: 'localStorage' as const };
+    }
+
+    try {
+      const [books, shelves, vocab] = await Promise.all([
+        libraryDb.idbGetAllRecords<Book>('books'),
+        libraryDb.idbGetAllRecords<Shelf>('shelves'),
+        libraryDb.idbGetAllRecords<VocabWord>('vocab'),
+      ]);
+      const dedupedBooks = dedupeBooksById(books);
+      libraryCache.books = dedupedBooks;
+      libraryCache.shelves = shelves;
+      libraryCache.vocab = vocab;
+      hydratePersistedMap(persistedSnapshots.books, dedupedBooks);
+      hydratePersistedMap(persistedSnapshots.shelves, shelves);
+      hydratePersistedMap(persistedSnapshots.vocab, vocab);
+      libraryBackend = 'indexeddb';
+      initBroadcastChannel();
+      await cleanupExpiredLegacyBackupsIfSafe();
+      libraryBooted = true;
+      return { backend: 'indexeddb' as const };
+    } catch (err) {
+      console.warn('[Pustak Storage] Failed loading library from IndexedDB; falling back to localStorage:', err);
+      libraryBackend = 'localStorage';
+      libraryBooted = true;
+      return { backend: 'localStorage' as const };
+    }
+  })();
+
+  try {
+    return await libraryBootPromise;
+  } finally {
+    libraryBootPromise = null;
+  }
+}
+
+export function getLibraryStorageMetricsSync(): LibraryStorageMetrics {
+  const books = libraryBackend === 'indexeddb' ? (libraryCache.books || []) : readStoredArrayUnlocked<Book>(STORAGE_KEYS.BOOKS);
+  const shelves = libraryBackend === 'indexeddb' ? (libraryCache.shelves || []) : readStoredArrayUnlocked<Shelf>(STORAGE_KEYS.SHELVES);
+  const vocab = libraryBackend === 'indexeddb' ? (libraryCache.vocab || []) : readStoredArrayUnlocked<VocabWord>(STORAGE_KEYS.VOCAB);
+  const measure = (val: unknown) => {
+    const s = JSON.stringify(val);
+    return typeof TextEncoder !== 'undefined' ? new TextEncoder().encode(s).length : s.length;
+  };
+  return {
+    backend: libraryBackend,
+    booksCount: books.length,
+    shelvesCount: shelves.length,
+    vocabCount: vocab.length,
+    totalRecords: books.length + shelves.length + vocab.length,
+    totalBytes: measure(books) + measure(shelves) + measure(vocab),
+  };
+}
+
+export async function getLibraryStorageMetrics(): Promise<LibraryStorageMetrics> {
+  if (libraryBackend === 'indexeddb' && libraryDb.isLibraryIdbAvailable()) {
+    try {
+      return await libraryDb.idbMeasureLibraryStorage();
+    } catch {}
+  }
+  return getLibraryStorageMetricsSync();
+}
+
+export function resetLibraryStorageForTests(): void {
+  if (flushDebounceTimer !== null) {
+    clearTimeout(flushDebounceTimer);
+    flushDebounceTimer = null;
+  }
+  for (const key of Object.keys(pendingStoreWrites) as LibraryStoreName[]) {
+    delete pendingStoreWrites[key];
+  }
+  libraryBackend = 'localStorage';
+  libraryBooted = false;
+  libraryBootPromise = null;
+  libraryCache.books = null;
+  libraryCache.shelves = null;
+  libraryCache.vocab = null;
+  persistedSnapshots.books.clear();
+  persistedSnapshots.shelves.clear();
+  persistedSnapshots.vocab.clear();
+  if (broadcastChannel) {
+    try {
+      broadcastChannel.close();
+    } catch {}
+    broadcastChannel = null;
+  }
+  if (lifecycleListenersInstalled) {
+    if (typeof document !== 'undefined' && typeof document.removeEventListener === 'function') {
+      document.removeEventListener('visibilitychange', handleVisibilityChangeFlush);
+    }
+    if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
+      window.removeEventListener('pagehide', handlePageHideFlush);
+    }
+    lifecycleListenersInstalled = false;
+  }
+}
+
 const MAX_LOCAL_SNAPSHOTS = 3;
 
 async function createPreChangeSafetySnapshotUnlocked(reason: string): Promise<PreChangeSafetySnapshot> {
   const snapshot: PreChangeSafetySnapshot = {
     reason,
     savedAt: Date.now(),
-    booksRaw: localStorage.getItem(STORAGE_KEYS.BOOKS),
-    shelvesRaw: localStorage.getItem(STORAGE_KEYS.SHELVES),
-    vocabRaw: localStorage.getItem(STORAGE_KEYS.VOCAB),
+    booksRaw:
+      libraryBackend === 'indexeddb'
+        ? JSON.stringify(libraryCache.books || [])
+        : localStorage.getItem(STORAGE_KEYS.BOOKS),
+    shelvesRaw:
+      libraryBackend === 'indexeddb'
+        ? JSON.stringify(libraryCache.shelves || [])
+        : localStorage.getItem(STORAGE_KEYS.SHELVES),
+    vocabRaw:
+      libraryBackend === 'indexeddb'
+        ? JSON.stringify(libraryCache.vocab || [])
+        : localStorage.getItem(STORAGE_KEYS.VOCAB),
     goalRaw: localStorage.getItem(STORAGE_KEYS.GOAL),
     themeRaw: localStorage.getItem(STORAGE_KEYS.THEME),
   };
@@ -809,6 +1525,9 @@ export function enrichBook(book: Book, idx: number): Book {
 }
 
 export function hasSavedBooks(): boolean {
+  if (libraryBackend === 'indexeddb') {
+    return Boolean(libraryCache.books && libraryCache.books.length > 0);
+  }
   try {
     const raw = localStorage.getItem(STORAGE_KEYS.BOOKS);
     if (!raw || raw === '[]') return false;
@@ -855,6 +1574,9 @@ export async function getSampleBooksAsync(): Promise<Book[]> {
 }
 
 export function loadBooks(): Book[] {
+  if (libraryBackend === 'indexeddb') {
+    return libraryCache.books ? [...libraryCache.books] : [];
+  }
   try {
     const raw = localStorage.getItem(STORAGE_KEYS.BOOKS);
     if (!raw) return [];
@@ -868,12 +1590,18 @@ export function loadBooks(): Book[] {
 
 export function saveBooks(books: Book[], options?: SaveListOptions): Promise<Book[]> {
   const normalized = dedupeBooksById(books);
+  if (libraryBackend === 'indexeddb') {
+    return enqueueIdbStoreSave('books', normalized, 'books', options);
+  }
   return withLibraryWriteLock(() =>
     saveVerifiedListUnlocked(STORAGE_KEYS.BOOKS, normalized, 'books', options)
   );
 }
 
 export function loadVocabWords(): VocabWord[] {
+  if (libraryBackend === 'indexeddb') {
+    return libraryCache.vocab ? [...libraryCache.vocab] : [];
+  }
   try {
     const raw = localStorage.getItem(STORAGE_KEYS.VOCAB);
     if (!raw) return [];
@@ -888,6 +1616,9 @@ export function saveVocabWords(
   words: VocabWord[],
   options?: SaveListOptions
 ): Promise<VocabWord[]> {
+  if (libraryBackend === 'indexeddb') {
+    return enqueueIdbStoreSave('vocab', words, 'vocabulary', options);
+  }
   return withLibraryWriteLock(() =>
     saveVerifiedListUnlocked(STORAGE_KEYS.VOCAB, words, 'vocabulary', options)
   );
@@ -1001,22 +1732,28 @@ export function getDefaultShelves(): Shelf[] {
 
 export function loadShelves(): Shelf[] {
   try {
-    const raw = localStorage.getItem(STORAGE_KEYS.SHELVES);
     const defaultShelves = getDefaultShelves();
-    if (!raw) return defaultShelves;
-    const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed) || parsed.length === 0) return getDefaultShelves();
-    
-    // Ensure all 22 Notion curated lists are present by merging
+    let parsed: Shelf[];
+    if (libraryBackend === 'indexeddb') {
+      if (!libraryCache.shelves || libraryCache.shelves.length === 0) return defaultShelves;
+      parsed = libraryCache.shelves;
+    } else {
+      const raw = localStorage.getItem(STORAGE_KEYS.SHELVES);
+      if (!raw) return defaultShelves;
+      const json = JSON.parse(raw);
+      if (!Array.isArray(json) || json.length === 0) return defaultShelves;
+      parsed = json as Shelf[];
+    }
+
+    // Ensure all curated lists are present by merging
     const map = new Map<string, Shelf>();
     defaultShelves.forEach((s) => map.set(s.id, s));
     parsed.forEach((s: Shelf) => {
-      // Filter out old legacy default shelf ids
       if (!['shelf:quick', 'shelf:top', 'shelf:tomes', 'shelf:backlog', 'shelf:favorites', 'shelf:must_read'].includes(s.id)) {
         map.set(s.id, s);
       }
     });
-    
+
     return Array.from(map.values());
   } catch {
     return getDefaultShelves();
@@ -1024,6 +1761,9 @@ export function loadShelves(): Shelf[] {
 }
 
 export function saveShelves(shelves: Shelf[], options?: SaveListOptions): Promise<Shelf[]> {
+  if (libraryBackend === 'indexeddb') {
+    return enqueueIdbStoreSave('shelves', shelves, 'shelves', options);
+  }
   return withLibraryWriteLock(() =>
     saveVerifiedListUnlocked(STORAGE_KEYS.SHELVES, shelves, 'shelves', options)
   );
@@ -1033,7 +1773,82 @@ export async function runLockedLibraryReplace(
   reason: string,
   computeNext: (currentStored: LocalLibrarySnapshot) => LocalLibrarySnapshot
 ): Promise<LocalLibrarySnapshot> {
+  if (flushDebounceTimer !== null) {
+    clearTimeout(flushDebounceTimer);
+    flushDebounceTimer = null;
+  }
+
   return withLibraryWriteLock(async () => {
+    if (libraryBackend === 'indexeddb') {
+      // Flush any queued edits before computing merged replacement
+      const pendingKeys = Object.keys(pendingStoreWrites) as LibraryStoreName[];
+      for (const store of pendingKeys) {
+        const entry = pendingStoreWrites[store]!;
+        delete pendingStoreWrites[store];
+        try {
+          const flushed = await flushStoreToIdbUnlocked(store, entry.label, {
+            replaceAll: entry.replaceAll,
+            reason: entry.reason,
+          });
+          entry.resolvers.forEach((r) => r.resolve(flushed));
+        } catch (err) {
+          entry.resolvers.forEach((r) => r.reject(err));
+        }
+      }
+
+      const prevBooks = (libraryCache.books || []).slice();
+      const prevShelves = (libraryCache.shelves || []).slice();
+      const prevVocab = (libraryCache.vocab || []).slice();
+      const prevGoalRaw = localStorage.getItem(STORAGE_KEYS.GOAL);
+      const prevThemeRaw = localStorage.getItem(STORAGE_KEYS.THEME);
+
+      const currentStored: LocalLibrarySnapshot = {
+        books: prevBooks,
+        shelves: prevShelves,
+        vocabWords: prevVocab,
+        readingGoal: loadReadingGoal(),
+        theme: loadTheme(),
+      };
+
+      const next = computeNext(currentStored);
+      await createPreChangeSafetySnapshotUnlocked(reason);
+
+      try {
+        libraryCache.books = preserveLocalBookAssets(currentStored.books, dedupeBooksById(next.books));
+        libraryCache.shelves = mergeListsByNewerId([], next.shelves);
+        libraryCache.vocab = mergeListsByNewerId([], next.vocabWords);
+
+        const books = await flushStoreToIdbUnlocked<Book>(
+          'books',
+          'books',
+          { replaceAll: true, reason },
+          true
+        );
+        const shelves = await flushStoreToIdbUnlocked<Shelf>(
+          'shelves',
+          'shelves',
+          { replaceAll: true, reason },
+          true
+        );
+        const vocabWords = await flushStoreToIdbUnlocked<VocabWord>(
+          'vocab',
+          'vocabulary',
+          { replaceAll: true, reason },
+          true
+        );
+        const readingGoal = saveReadingGoalUnlocked(next.readingGoal, { replaceAll: true });
+        const theme = saveThemeUnlocked(next.theme);
+        return { books, shelves, vocabWords, readingGoal, theme };
+      } catch (err) {
+        libraryCache.books = prevBooks;
+        libraryCache.shelves = prevShelves;
+        libraryCache.vocab = prevVocab;
+        restoreRawUnlocked(STORAGE_KEYS.GOAL, prevGoalRaw);
+        restoreRawUnlocked(STORAGE_KEYS.THEME, prevThemeRaw);
+        throw err;
+      }
+    }
+
     const prevBooksRaw = localStorage.getItem(STORAGE_KEYS.BOOKS);
     const prevShelvesRaw = localStorage.getItem(STORAGE_KEYS.SHELVES);
     const prevVocabRaw = localStorage.getItem(STORAGE_KEYS.VOCAB);
@@ -1165,25 +1980,33 @@ export async function migrateBookAssetsOnce(
       return { status: 'already_migrated', migratedBooks: 0 };
     }
 
-    const raw = localStorage.getItem(STORAGE_KEYS.BOOKS);
-    if (!raw) {
-      localStorage.setItem(STORAGE_KEYS.ASSETS_MIGRATED, '1');
-      return { status: 'migrated', migratedBooks: 0 };
-    }
-
     let storedBooks: Book[];
-    try {
-      const parsed = JSON.parse(raw);
-      if (!Array.isArray(parsed)) {
-        return { status: 'failed', migratedBooks: 0, error: 'Stored books payload is not an array' };
+    if (libraryBackend === 'indexeddb') {
+      storedBooks = (libraryCache.books || []).slice();
+      if (storedBooks.length === 0) {
+        localStorage.setItem(STORAGE_KEYS.ASSETS_MIGRATED, '1');
+        return { status: 'migrated', migratedBooks: 0 };
       }
-      storedBooks = parsed as Book[];
-    } catch (err) {
-      return {
-        status: 'failed',
-        migratedBooks: 0,
-        error: err instanceof Error ? err.message : 'Failed to parse stored books',
-      };
+    } else {
+      const raw = localStorage.getItem(STORAGE_KEYS.BOOKS);
+      if (!raw) {
+        localStorage.setItem(STORAGE_KEYS.ASSETS_MIGRATED, '1');
+        return { status: 'migrated', migratedBooks: 0 };
+      }
+
+      try {
+        const parsed = JSON.parse(raw);
+        if (!Array.isArray(parsed)) {
+          return { status: 'failed', migratedBooks: 0, error: 'Stored books payload is not an array' };
+        }
+        storedBooks = parsed as Book[];
+      } catch (err) {
+        return {
+          status: 'failed',
+          migratedBooks: 0,
+          error: err instanceof Error ? err.message : 'Failed to parse stored books',
+        };
+      }
     }
 
     const hasHeavyBook = storedBooks.some(
@@ -1248,13 +2071,24 @@ export async function migrateBookAssetsOnce(
         }
       }
 
-      const saved = await saveVerifiedListUnlocked(
-        STORAGE_KEYS.BOOKS,
-        migratedList,
-        'books',
-        { replaceAll: true, reason: 'book_assets_migration' },
-        true
-      );
+      let saved: Book[];
+      if (libraryBackend === 'indexeddb') {
+        libraryCache.books = dedupeBooksById(migratedList);
+        saved = await flushStoreToIdbUnlocked<Book>(
+          'books',
+          'books',
+          { replaceAll: true, reason: 'book_assets_migration' },
+          true
+        );
+      } else {
+        saved = await saveVerifiedListUnlocked(
+          STORAGE_KEYS.BOOKS,
+          migratedList,
+          'books',
+          { replaceAll: true, reason: 'book_assets_migration' },
+          true
+        );
+      }
       localStorage.setItem(STORAGE_KEYS.ASSETS_MIGRATED, '1');
       return { status: 'migrated', migratedBooks: migratedCount, books: saved };
     } catch (err) {

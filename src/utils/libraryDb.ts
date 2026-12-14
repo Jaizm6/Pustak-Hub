@@ -1,0 +1,256 @@
+/**
+ * IndexedDB storage engine for the Pustak-Hub library (one record per item).
+ * Stores:
+ *   - books   (keyPath: 'id')
+ *   - shelves (keyPath: 'id')
+ *   - vocab   (keyPath: 'id')
+ *   - meta    (keyPath: 'key')
+ */
+
+export type LibraryStoreName = 'books' | 'shelves' | 'vocab';
+
+export const LIBRARY_DB_NAME = 'pustak_library_db_v1';
+export const LIBRARY_DB_VERSION = 1;
+
+export const LIBRARY_STORES = {
+  BOOKS: 'books' as const,
+  SHELVES: 'shelves' as const,
+  VOCAB: 'vocab' as const,
+  META: 'meta' as const,
+};
+
+export interface LibraryMetaFlags {
+  key: 'flags';
+  migratedAt?: number;
+  legacyBackupRenamedAt?: number;
+  lastSuccessfulIdbRunAt?: number;
+  legacyBackupsCleanedAt?: number;
+}
+
+export interface LibraryMetaLastWrite {
+  key: 'lastWrite';
+  timestamp: number;
+  store: LibraryStoreName;
+  writtenCount: number;
+  deletedCount: number;
+}
+
+export interface LibraryStorageMetrics {
+  backend: 'indexeddb' | 'localStorage';
+  booksCount: number;
+  shelvesCount: number;
+  vocabCount: number;
+  totalRecords: number;
+  totalBytes: number;
+}
+
+function getIndexedDBFactory(): IDBFactory | null {
+  if (typeof globalThis !== 'undefined' && globalThis.indexedDB) {
+    return globalThis.indexedDB;
+  }
+  if (typeof window !== 'undefined' && window.indexedDB) {
+    return window.indexedDB;
+  }
+  return null;
+}
+
+export function isLibraryIdbAvailable(): boolean {
+  return getIndexedDBFactory() !== null;
+}
+
+export function openLibraryDb(): Promise<IDBDatabase> {
+  return new Promise((resolve, reject) => {
+    const idb = getIndexedDBFactory();
+    if (!idb) {
+      reject(new Error('IndexedDB is unavailable'));
+      return;
+    }
+
+    const request = idb.open(LIBRARY_DB_NAME, LIBRARY_DB_VERSION);
+    request.onupgradeneeded = () => {
+      const db = request.result;
+      if (!db.objectStoreNames.contains(LIBRARY_STORES.BOOKS)) {
+        db.createObjectStore(LIBRARY_STORES.BOOKS, { keyPath: 'id' });
+      }
+      if (!db.objectStoreNames.contains(LIBRARY_STORES.SHELVES)) {
+        db.createObjectStore(LIBRARY_STORES.SHELVES, { keyPath: 'id' });
+      }
+      if (!db.objectStoreNames.contains(LIBRARY_STORES.VOCAB)) {
+        db.createObjectStore(LIBRARY_STORES.VOCAB, { keyPath: 'id' });
+      }
+      if (!db.objectStoreNames.contains(LIBRARY_STORES.META)) {
+        db.createObjectStore(LIBRARY_STORES.META, { keyPath: 'key' });
+      }
+    };
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error || new Error('Failed to open library IndexedDB'));
+  });
+}
+
+async function withDb<T>(fn: (db: IDBDatabase) => Promise<T>): Promise<T> {
+  const db = await openLibraryDb();
+  try {
+    return await fn(db);
+  } finally {
+    if (typeof db.close === 'function') {
+      db.close();
+    }
+  }
+}
+
+export async function idbGetAllRecords<T>(storeName: LibraryStoreName): Promise<T[]> {
+  return withDb(
+    (db) =>
+      new Promise<T[]>((resolve, reject) => {
+        const tx = db.transaction(storeName, 'readonly');
+        const req = tx.objectStore(storeName).getAll();
+        req.onsuccess = () => resolve(Array.isArray(req.result) ? (req.result as T[]) : []);
+        req.onerror = () => reject(req.error || new Error(`Failed reading ${storeName}`));
+      })
+  );
+}
+
+export async function idbGetRecordsByIds<T>(
+  storeName: LibraryStoreName,
+  ids: string[]
+): Promise<Map<string, T | undefined>> {
+  if (ids.length === 0) return new Map();
+  return withDb(
+    (db) =>
+      new Promise<Map<string, T | undefined>>((resolve, reject) => {
+        const tx = db.transaction(storeName, 'readonly');
+        const store = tx.objectStore(storeName);
+        const result = new Map<string, T | undefined>();
+
+        for (const id of ids) {
+          const req = store.get(id);
+          req.onsuccess = () => {
+            result.set(id, req.result as T | undefined);
+          };
+          req.onerror = () => {
+            reject(req.error || new Error(`Failed reading ${storeName}:${id}`));
+          };
+        }
+
+        tx.oncomplete = () => resolve(result);
+        tx.onerror = () => reject(tx.error || new Error(`Read transaction failed for ${storeName}`));
+        tx.onabort = () => reject(tx.error || new Error(`Read transaction aborted for ${storeName}`));
+      })
+  );
+}
+
+export async function idbWriteRecords<T extends { id: string }>(
+  storeName: LibraryStoreName,
+  recordsToPut: T[],
+  idsToDelete: string[] = []
+): Promise<void> {
+  if (recordsToPut.length === 0 && idsToDelete.length === 0) return;
+
+  await withDb(
+    (db) =>
+      new Promise<void>((resolve, reject) => {
+        const tx = db.transaction([storeName, LIBRARY_STORES.META], 'readwrite');
+        const store = tx.objectStore(storeName);
+        const metaStore = tx.objectStore(LIBRARY_STORES.META);
+
+        for (const record of recordsToPut) {
+          store.put(record);
+        }
+        for (const id of idsToDelete) {
+          store.delete(id);
+        }
+
+        const lastWrite: LibraryMetaLastWrite = {
+          key: 'lastWrite',
+          timestamp: Date.now(),
+          store: storeName,
+          writtenCount: recordsToPut.length,
+          deletedCount: idsToDelete.length,
+        };
+        metaStore.put(lastWrite);
+
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error || new Error(`Write transaction failed for ${storeName}`));
+        tx.onabort = () => reject(tx.error || new Error(`Write transaction aborted for ${storeName}`));
+      })
+  );
+}
+
+export async function idbClearAndPutAll<T extends { id: string }>(
+  storeName: LibraryStoreName,
+  records: T[]
+): Promise<void> {
+  await withDb(
+    (db) =>
+      new Promise<void>((resolve, reject) => {
+        const tx = db.transaction([storeName, LIBRARY_STORES.META], 'readwrite');
+        const store = tx.objectStore(storeName);
+        const metaStore = tx.objectStore(LIBRARY_STORES.META);
+
+        store.clear();
+        for (const record of records) {
+          store.put(record);
+        }
+        metaStore.put({
+          key: 'lastWrite',
+          timestamp: Date.now(),
+          store: storeName,
+          writtenCount: records.length,
+          deletedCount: 0,
+        } satisfies LibraryMetaLastWrite);
+
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error || new Error(`Replace transaction failed for ${storeName}`));
+        tx.onabort = () => reject(tx.error || new Error(`Replace transaction aborted for ${storeName}`));
+      })
+  );
+}
+
+export async function idbGetMeta<T>(key: string): Promise<T | null> {
+  return withDb(
+    (db) =>
+      new Promise<T | null>((resolve, reject) => {
+        const tx = db.transaction(LIBRARY_STORES.META, 'readonly');
+        const req = tx.objectStore(LIBRARY_STORES.META).get(key);
+        req.onsuccess = () => resolve((req.result as T | undefined) ?? null);
+        req.onerror = () => reject(req.error || new Error(`Failed reading meta:${key}`));
+      })
+  );
+}
+
+export async function idbSetMeta<T extends { key: string }>(record: T): Promise<void> {
+  await withDb(
+    (db) =>
+      new Promise<void>((resolve, reject) => {
+        const tx = db.transaction(LIBRARY_STORES.META, 'readwrite');
+        tx.objectStore(LIBRARY_STORES.META).put(record);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error || new Error(`Failed writing meta:${record.key}`));
+        tx.onabort = () => reject(tx.error || new Error(`Aborted writing meta:${record.key}`));
+      })
+  );
+}
+
+export async function idbMeasureLibraryStorage(): Promise<LibraryStorageMetrics> {
+  const [books, shelves, vocab] = await Promise.all([
+    idbGetAllRecords<unknown>('books'),
+    idbGetAllRecords<unknown>('shelves'),
+    idbGetAllRecords<unknown>('vocab'),
+  ]);
+  const measureBytes = (arr: unknown[]): number => {
+    let total = 0;
+    for (const item of arr) {
+      const json = JSON.stringify(item);
+      total += typeof TextEncoder !== 'undefined' ? new TextEncoder().encode(json).length : json.length;
+    }
+    return total;
+  };
+  return {
+    backend: 'indexeddb',
+    booksCount: books.length,
+    shelvesCount: shelves.length,
+    vocabCount: vocab.length,
+    totalRecords: books.length + shelves.length + vocab.length,
+    totalBytes: measureBytes(books) + measureBytes(shelves) + measureBytes(vocab),
+  };
+}
