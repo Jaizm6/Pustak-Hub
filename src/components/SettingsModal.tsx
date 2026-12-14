@@ -30,12 +30,14 @@ import {
   fetchAllMissingCovers,
   getLibraryStorageMetrics,
   getLibraryStorageMetricsSync,
+  getStoragePersistenceStatus,
   ingestBookAssets,
   kbSize,
   prepareBooksForJsonExport,
   uid,
 } from '../utils/storage';
 import type { LibraryStorageMetrics } from '../utils/libraryDb';
+import { runLibraryHealthCheck, type HealthCheckReport } from '../utils/libraryHealthCheck';
 import { M3ExpressiveLoader } from './M3Shapes';
 import { SyncBackupPanel } from './SyncBackupPanel';
 import { APP_LOGO_OPTIONS, AppLogoId, DEFAULT_APP_LOGO_ID } from '../lib/appLogos';
@@ -527,13 +529,41 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [libraryMetrics, setLibraryMetrics] = useState<LibraryStorageMetrics>(() =>
     getLibraryStorageMetricsSync()
   );
+  const [storagePersisted, setStoragePersisted] = useState<boolean | null>(null);
+  const [healthReport, setHealthReport] = useState<HealthCheckReport | null>(null);
+  const [isRunningHealthCheck, setIsRunningHealthCheck] = useState(false);
+
+  const handleRunHealthCheck = async () => {
+    setIsRunningHealthCheck(true);
+    try {
+      const report = await runLibraryHealthCheck();
+      setHealthReport(report);
+    } catch {
+      showToast('Library Health Check failed to complete.');
+    } finally {
+      setIsRunningHealthCheck(false);
+    }
+  };
+
+  const handleCopyHealthReport = async () => {
+    if (!healthReport) return;
+    try {
+      await navigator.clipboard.writeText(healthReport.text);
+      showToast('Health report copied to clipboard!');
+    } catch {
+      showToast('Unable to copy report on this browser.');
+    }
+  };
 
   useEffect(() => {
     if (!isOpen) return;
     let active = true;
-    void getLibraryStorageMetrics()
-      .then((metrics) => {
-        if (active) setLibraryMetrics(metrics);
+    void Promise.all([getLibraryStorageMetrics(), getStoragePersistenceStatus()])
+      .then(([metrics, persisted]) => {
+        if (active) {
+          setLibraryMetrics(metrics);
+          setStoragePersisted(persisted);
+        }
       })
       .catch(() => {});
     return () => {
@@ -622,7 +652,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         id: 'storage',
         group: 'data',
         title: 'Storage & cover cache',
-        keywords: 'storage memory cache cover compression verify fetch high-res localstorage',
+        keywords: 'storage memory cache cover compression verify fetch high-res localstorage indexeddb health check diagnostic',
         icon: HardDrive,
         circleBg: 'bg-indigo-500',
         rightValue: `${storageMetrics.kb} KB`,
@@ -1769,6 +1799,43 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           </span>
                         </div>
                       </div>
+                      <div className="flex items-center justify-between text-[11px] text-[var(--text3)] px-1">
+                        <span>Browser Storage Guarantee</span>
+                        <span className="font-semibold text-[var(--text2)]">
+                          Persistent: {storagePersisted === true ? 'yes' : 'no'}
+                        </span>
+                      </div>
+                    </div>
+                  </SettingsCard>
+
+                  <SettingsCard caption="Library Health Check (Read-Only)">
+                    <div className="p-4 space-y-3">
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={handleRunHealthCheck}
+                          disabled={isRunningHealthCheck}
+                          className="m3-press flex-1 h-9 px-3.5 rounded-full bg-[var(--surface2)] hover:bg-[var(--surface3)] text-[var(--text)] text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
+                        >
+                          <ShieldCheck className="w-3.5 h-3.5 text-[var(--amber)]" />
+                          <span>{isRunningHealthCheck ? 'Checking…' : 'Library Health Check'}</span>
+                        </button>
+                        {healthReport && (
+                          <button
+                            type="button"
+                            onClick={handleCopyHealthReport}
+                            className="m3-press h-9 px-3.5 rounded-full bg-[var(--amber)]/15 hover:bg-[var(--amber)]/25 text-[var(--amber)] text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                          >
+                            <Copy className="w-3.5 h-3.5" />
+                            <span>Copy report</span>
+                          </button>
+                        )}
+                      </div>
+                      {healthReport && (
+                        <pre className="p-3 rounded-2xl bg-[var(--bg)] border border-[var(--border)] text-[11px] leading-relaxed font-mono text-[var(--text2)] whitespace-pre-wrap break-words max-h-64 overflow-y-auto select-all">
+                          {healthReport.text}
+                        </pre>
+                      )}
                     </div>
                   </SettingsCard>
 

@@ -25,6 +25,7 @@ export interface LibraryMetaFlags {
   legacyBackupRenamedAt?: number;
   lastSuccessfulIdbRunAt?: number;
   legacyBackupsCleanedAt?: number;
+  storagePersisted?: boolean;
 }
 
 export interface LibraryMetaLastWrite {

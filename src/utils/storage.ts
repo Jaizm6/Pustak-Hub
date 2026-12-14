@@ -30,6 +30,7 @@ const STORAGE_KEYS = {
 
 const LEGACY_BACKUP_RETENTION_MS = 14 * 24 * 60 * 60 * 1000;
 const IDB_WRITE_DEBOUNCE_MS = 200;
+const IDB_WRITE_MAX_AGE_MS = 300;
 const LIBRARY_BROADCAST_CHANNEL = 'pustak_library_sync_v1';
 
 export function isDataCoverUrl(url?: string | null): boolean {
@@ -278,6 +279,8 @@ const persistedSnapshots: {
 
 const pendingStoreWrites: Partial<Record<LibraryStoreName, PendingStoreWrite<any>>> = {};
 let flushDebounceTimer: ReturnType<typeof setTimeout> | null = null;
+let pendingBatchStartedAt: number | null = null;
+let lastKnownStoragePersisted: boolean | null = null;
 let lifecycleListenersInstalled = false;
 let broadcastChannel: BroadcastChannel | null = null;
 const instanceTabId = `tab_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
@@ -540,6 +543,7 @@ export function flushPendingLibraryWrites(): Promise<void> {
     clearTimeout(flushDebounceTimer);
     flushDebounceTimer = null;
   }
+  pendingBatchStartedAt = null;
   const stores = Object.keys(pendingStoreWrites) as LibraryStoreName[];
   if (stores.length === 0) {
     return Promise.resolve();
@@ -624,7 +628,14 @@ function enqueueIdbStoreSave<T extends LifecycleItem>(
       };
     }
 
-    if (flushDebounceTimer === null) {
+    const now = Date.now();
+    if (pendingBatchStartedAt === null) {
+      pendingBatchStartedAt = now;
+    }
+
+    if (now - pendingBatchStartedAt >= IDB_WRITE_MAX_AGE_MS) {
+      void flushPendingLibraryWrites().catch(() => {});
+    } else if (flushDebounceTimer === null) {
       flushDebounceTimer = setTimeout(() => {
         flushDebounceTimer = null;
         void flushPendingLibraryWrites().catch(() => {});
@@ -681,6 +692,38 @@ export async function migrateLibraryToIndexedDBOnce(
     };
 
     try {
+      const hasAnyLegacyKey =
+        localStorage.getItem(STORAGE_KEYS.BOOKS) !== null ||
+        localStorage.getItem(STORAGE_KEYS.SHELVES) !== null ||
+        localStorage.getItem(STORAGE_KEYS.VOCAB) !== null;
+
+      if (!hasAnyLegacyKey) {
+        const [existingIdbBooks, existingIdbShelves, existingIdbVocab] = await Promise.all([
+          libraryDb.idbGetAllRecords<Book>('books'),
+          libraryDb.idbGetAllRecords<Shelf>('shelves'),
+          libraryDb.idbGetAllRecords<VocabWord>('vocab'),
+        ]);
+        if (existingIdbBooks.length + existingIdbShelves.length + existingIdbVocab.length > 0) {
+          const dedupedExistingBooks = dedupeBooksById(existingIdbBooks);
+          localStorage.setItem(STORAGE_KEYS.IDB_MIGRATED, '1');
+          libraryCache.books = dedupedExistingBooks;
+          libraryCache.shelves = existingIdbShelves;
+          libraryCache.vocab = existingIdbVocab;
+          hydratePersistedMap(persistedSnapshots.books, dedupedExistingBooks);
+          hydratePersistedMap(persistedSnapshots.shelves, existingIdbShelves);
+          hydratePersistedMap(persistedSnapshots.vocab, existingIdbVocab);
+          libraryBackend = 'indexeddb';
+          return {
+            status: 'migrated',
+            counts: {
+              books: dedupedExistingBooks.length,
+              shelves: existingIdbShelves.length,
+              vocab: existingIdbVocab.length,
+            },
+          };
+        }
+      }
+
       const rawBooks = dedupeBooksById(parseRawArray<Book>(STORAGE_KEYS.BOOKS, 'books'));
       const rawShelves = mergeListsByNewerId([], parseRawArray<Shelf>(STORAGE_KEYS.SHELVES, 'shelves'));
       const rawVocab = mergeListsByNewerId([], parseRawArray<VocabWord>(STORAGE_KEYS.VOCAB, 'vocab'));
@@ -735,19 +778,32 @@ export async function migrateLibraryToIndexedDBOnce(
       await copyAndVerifyStore('vocab', rawVocab);
 
       const now = Date.now();
+      let storagePersisted: boolean | undefined;
+      if (
+        typeof navigator !== 'undefined' &&
+        navigator.storage &&
+        typeof navigator.storage.persist === 'function'
+      ) {
+        try {
+          storagePersisted = await navigator.storage.persist();
+          lastKnownStoragePersisted = storagePersisted;
+        } catch {}
+      }
+
       const flags: LibraryMetaFlags = {
         key: 'flags',
         migratedAt: now,
         legacyBackupRenamedAt: now,
         lastSuccessfulIdbRunAt: now,
+        ...(typeof storagePersisted === 'boolean' ? { storagePersisted } : {}),
       };
       await libraryDb.idbSetMeta(flags);
 
+      localStorage.setItem(STORAGE_KEYS.IDB_MIGRATED, '1');
       renameLegacyLocalStorageKey(STORAGE_KEYS.BOOKS, STORAGE_KEYS.BOOKS_LEGACY_BACKUP);
       renameLegacyLocalStorageKey(STORAGE_KEYS.SHELVES, STORAGE_KEYS.SHELVES_LEGACY_BACKUP);
       renameLegacyLocalStorageKey(STORAGE_KEYS.VOCAB, STORAGE_KEYS.VOCAB_LEGACY_BACKUP);
       localStorage.setItem(STORAGE_KEYS.LEGACY_BACKUP_AT, String(now));
-      localStorage.setItem(STORAGE_KEYS.IDB_MIGRATED, '1');
 
       libraryCache.books = rawBooks;
       libraryCache.shelves = rawShelves;
@@ -901,11 +957,40 @@ export async function getLibraryStorageMetrics(): Promise<LibraryStorageMetrics>
   return getLibraryStorageMetricsSync();
 }
 
+export async function getStoragePersistenceStatus(): Promise<boolean | null> {
+  if (
+    typeof navigator !== 'undefined' &&
+    navigator.storage &&
+    typeof navigator.storage.persisted === 'function'
+  ) {
+    try {
+      const persisted = await navigator.storage.persisted();
+      lastKnownStoragePersisted = persisted;
+      return persisted;
+    } catch {}
+  }
+  if (lastKnownStoragePersisted !== null) {
+    return lastKnownStoragePersisted;
+  }
+  if (libraryBackend === 'indexeddb' && libraryDb.isLibraryIdbAvailable()) {
+    try {
+      const flags = await libraryDb.idbGetMeta<LibraryMetaFlags>('flags');
+      if (typeof flags?.storagePersisted === 'boolean') {
+        lastKnownStoragePersisted = flags.storagePersisted;
+        return flags.storagePersisted;
+      }
+    } catch {}
+  }
+  return null;
+}
+
 export function resetLibraryStorageForTests(): void {
   if (flushDebounceTimer !== null) {
     clearTimeout(flushDebounceTimer);
     flushDebounceTimer = null;
   }
+  pendingBatchStartedAt = null;
+  lastKnownStoragePersisted = null;
   for (const key of Object.keys(pendingStoreWrites) as LibraryStoreName[]) {
     delete pendingStoreWrites[key];
   }

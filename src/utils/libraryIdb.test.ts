@@ -336,4 +336,27 @@ describe('IndexedDB library storage & migration', () => {
     expect(localStorage.getItem(SHELVES_LEGACY_BACKUP)).toBeNull();
     expect(localStorage.getItem(VOCAB_LEGACY_BACKUP)).toBeNull();
   });
+
+  it('killing the migration between rename and flag does not lose or empty the library on next start', async () => {
+    const books = [makeBook({ id: 'b-crash-1', title: 'Survives Kill' })];
+    const shelves = [makeShelf({ id: 's-crash-1', name: 'Crash Shelf' })];
+    const vocab = [makeVocab({ id: 'v-crash-1', word: 'resilient' })];
+
+    // Simulate records already copied to IDB and legacy keys renamed, but process killed before flag was written
+    await libraryDb.idbWriteRecords('books', books);
+    await libraryDb.idbWriteRecords('shelves', shelves);
+    await libraryDb.idbWriteRecords('vocab', vocab);
+    localStorage.setItem(BOOKS_LEGACY_BACKUP, JSON.stringify(books));
+    localStorage.removeItem(BOOKS_KEY);
+    localStorage.removeItem(SHELVES_KEY);
+    localStorage.removeItem(VOCAB_KEY);
+    localStorage.removeItem(IDB_MIGRATED_KEY);
+
+    const boot = await initializeLibraryStorage();
+    expect(boot.backend).toBe('indexeddb');
+    expect(localStorage.getItem(IDB_MIGRATED_KEY)).toBe('1');
+    expect(loadBooks().map((b) => b.id)).toEqual(['b-crash-1']);
+    expect(loadVocabWords().map((v) => v.id)).toEqual(['v-crash-1']);
+    expect(await libraryDb.idbGetAllRecords<Book>('books')).toHaveLength(1);
+  });
 });

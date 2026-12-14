@@ -267,6 +267,78 @@ export async function setBookText(bookId: string, text: string | null): Promise<
 }
 
 /**
+ * Read-only inspection of `book_assets` and `book_files` for health diagnostics.
+ * Never writes, migrates, or deletes any records.
+ */
+export async function inspectBookAssetsReadOnly(): Promise<{
+  available: boolean;
+  keys: Set<string>;
+  assetBytes: number;
+  assetCount: number;
+  fileBytes: number;
+}> {
+  if (!isBookAssetsAvailable()) {
+    return { available: false, keys: new Set(), assetBytes: 0, assetCount: 0, fileBytes: 0 };
+  }
+  try {
+    const db = await openDB();
+    try {
+      const keys = new Set<string>();
+      let assetBytes = 0;
+      let assetCount = 0;
+      let fileBytes = 0;
+      const encoder = typeof TextEncoder !== 'undefined' ? new TextEncoder() : null;
+
+      if (db.objectStoreNames.contains(ASSETS_STORE)) {
+        await new Promise<void>((resolve, reject) => {
+          const tx = db.transaction(ASSETS_STORE, 'readonly');
+          const store = tx.objectStore(ASSETS_STORE);
+          const cursorReq = store.openCursor();
+          cursorReq.onsuccess = () => {
+            const cursor = cursorReq.result;
+            if (!cursor) return;
+            const k = String(cursor.key);
+            keys.add(k);
+            assetCount += 1;
+            if (typeof cursor.value === 'string') {
+              assetBytes += encoder ? encoder.encode(cursor.value).length : cursor.value.length;
+            }
+            cursor.continue();
+          };
+          cursorReq.onerror = () => reject(cursorReq.error || new Error('Failed scanning book_assets'));
+          tx.oncomplete = () => resolve();
+          tx.onerror = () => reject(tx.error || new Error('book_assets readonly tx failed'));
+        });
+      }
+
+      if (db.objectStoreNames.contains(STORE_NAME)) {
+        await new Promise<void>((resolve, reject) => {
+          const tx = db.transaction(STORE_NAME, 'readonly');
+          const req = tx.objectStore(STORE_NAME).getAll();
+          req.onsuccess = () => {
+            const records = Array.isArray(req.result) ? (req.result as StoredFileRecord[]) : [];
+            for (const rec of records) {
+              if (rec?.blob && typeof rec.blob.size === 'number') {
+                fileBytes += rec.blob.size;
+              }
+            }
+          };
+          req.onerror = () => reject(req.error || new Error('Failed reading book_files'));
+          tx.oncomplete = () => resolve();
+          tx.onerror = () => reject(tx.error || new Error('book_files readonly tx failed'));
+        });
+      }
+
+      return { available: true, keys, assetBytes, assetCount, fileBytes };
+    } finally {
+      if (typeof db.close === 'function') db.close();
+    }
+  } catch {
+    return { available: false, keys: new Set(), assetBytes: 0, assetCount: 0, fileBytes: 0 };
+  }
+}
+
+/**
  * Delete both local cover and text assets for a book (used on permanent purge).
  */
 export async function deleteBookAssets(bookId: string): Promise<void> {
