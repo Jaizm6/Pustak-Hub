@@ -19,6 +19,11 @@ jobs:
       version_name: ${{ steps.version.outputs.version_name }}
       version_code: ${{ steps.version.outputs.version_code }}
       apk_name: ${{ steps.version.outputs.apk_name }}
+      app_name: ${{ steps.version.outputs.app_name }}
+      app_id: ${{ steps.version.outputs.app_id }}
+      changelog: ${{ steps.version.outputs.changelog }}
+      apk_size: ${{ steps.sign.outputs.apk_size }}
+      apk_sha256: ${{ steps.sign.outputs.apk_sha256 }}
 
     steps:
       - name: Verify signing secrets are configured
@@ -40,6 +45,8 @@ jobs:
 
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 25
 
       - name: Setup Node.js 20
         uses: actions/setup-node@v4
@@ -70,17 +77,29 @@ jobs:
           VITE_API_BASE_URL: ${{ vars.API_BASE_URL }}
         run: npm run build
 
-      - name: Compute APK versionCode and versionName
+      - name: Compute APK metadata and commit changelog
         id: version
         run: |
           PKG_VERSION=$(node -p "require('./package.json').version")
+          APP_NAME=$(node -p "require('./capacitor.config.json').appName")
+          APP_ID=$(node -p "require('./capacitor.config.json').appId")
           VERSION_CODE="${GITHUB_RUN_NUMBER}"
           VERSION_NAME="${PKG_VERSION}.${GITHUB_RUN_NUMBER}"
-          APK_NAME="pustak-hub-${VERSION_NAME}.apk"
+          APK_NAME="Pushtak-Hub-v${VERSION_NAME}.apk"
           echo "version_code=${VERSION_CODE}" >> "$GITHUB_OUTPUT"
           echo "version_name=${VERSION_NAME}" >> "$GITHUB_OUTPUT"
           echo "apk_name=${APK_NAME}" >> "$GITHUB_OUTPUT"
-          echo "Resolved versionCode=${VERSION_CODE}, versionName=${VERSION_NAME}"
+          echo "app_name=${APP_NAME}" >> "$GITHUB_OUTPUT"
+          echo "app_id=${APP_ID}" >> "$GITHUB_OUTPUT"
+
+          {
+            echo "changelog<<__CHANGELOG_EOF__"
+            git log -n 15 --no-merges --pretty=format:"- %s (\`%h\`)" || echo "- Automated build \`${GITHUB_SHA}\`"
+            echo ""
+            echo "__CHANGELOG_EOF__"
+          } >> "$GITHUB_OUTPUT"
+
+          echo "Resolved appName=${APP_NAME} (${APP_ID}), versionCode=${VERSION_CODE}, versionName=${VERSION_NAME}"
 
       - name: Prepare and sync Capacitor Android project
         run: |
@@ -89,18 +108,27 @@ jobs:
           fi
           npx cap sync android
 
-      - name: Inject versionCode and versionName into Android Gradle config
+      - name: Inject app name, versionCode, and versionName into Android config
         env:
+          APP_NAME: ${{ steps.version.outputs.app_name }}
           VERSION_CODE: ${{ steps.version.outputs.version_code }}
           VERSION_NAME: ${{ steps.version.outputs.version_name }}
         run: |
           node -e '
             const fs = require("fs");
-            const path = "android/app/build.gradle";
-            let text = fs.readFileSync(path, "utf8");
-            text = text.replace(/versionCode\s+\d+/, `versionCode ${process.env.VERSION_CODE}`);
-            text = text.replace(/versionName\s+"[^"]*"/, `versionName "${process.env.VERSION_NAME}"`);
-            fs.writeFileSync(path, text, "utf8");
+            const gradlePath = "android/app/build.gradle";
+            let gradle = fs.readFileSync(gradlePath, "utf8");
+            gradle = gradle.replace(/versionCode\s+\d+/, `versionCode ${process.env.VERSION_CODE}`);
+            gradle = gradle.replace(/versionName\s+"[^"]*"/, `versionName "${process.env.VERSION_NAME}"`);
+            fs.writeFileSync(gradlePath, gradle, "utf8");
+
+            const stringsPath = "android/app/src/main/res/values/strings.xml";
+            if (fs.existsSync(stringsPath)) {
+              let strings = fs.readFileSync(stringsPath, "utf8");
+              strings = strings.replace(/<string name="app_name">[^<]*<\/string>/, `<string name="app_name">${process.env.APP_NAME}</string>`);
+              strings = strings.replace(/<string name="title_activity_main">[^<]*<\/string>/, `<string name="title_activity_main">${process.env.APP_NAME}</string>`);
+              fs.writeFileSync(stringsPath, strings, "utf8");
+            }
           '
 
       - name: Setup JDK 17
@@ -119,6 +147,7 @@ jobs:
           ./gradlew assembleRelease
 
       - name: Sign and verify release APK
+        id: sign
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
@@ -157,6 +186,11 @@ jobs:
             "$ALIGNED_APK"
           "$APKSIGNER" verify --verbose "$SIGNED_APK"
 
+          APK_SIZE=$(du -h "$SIGNED_APK" | cut -f1)
+          APK_SHA256=$(sha256sum "$SIGNED_APK" | awk '{print $1}')
+          echo "apk_size=${APK_SIZE}" >> "$GITHUB_OUTPUT"
+          echo "apk_sha256=${APK_SHA256}" >> "$GITHUB_OUTPUT"
+
       - name: Upload signed APK artifact
         uses: actions/upload-artifact@v4
         with:
@@ -182,19 +216,51 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           APK_NAME: ${{ needs.build.outputs.apk_name }}
+          APP_NAME: ${{ needs.build.outputs.app_name }}
+          APP_ID: ${{ needs.build.outputs.app_id }}
           VERSION_NAME: ${{ needs.build.outputs.version_name }}
           VERSION_CODE: ${{ needs.build.outputs.version_code }}
+          APK_SIZE: ${{ needs.build.outputs.apk_size }}
+          APK_SHA256: ${{ needs.build.outputs.apk_sha256 }}
+          CHANGELOG_LINES: ${{ needs.build.outputs.changelog }}
           COMMIT_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
           TAG="latest-apk"
-          TITLE="Pushtak-Hub Android APK (v${VERSION_NAME})"
-          NOTES="Automated signed release APK for commit \`${COMMIT_SHA}\` (versionCode: \`${VERSION_CODE}\`, versionName: \`${VERSION_NAME}\`)."
+          TITLE="${APP_NAME} v${VERSION_NAME} (Android APK)"
           APK_PATH="release-apk/${APK_NAME}"
+          SHORT_SHA="${COMMIT_SHA:0:7}"
+          NOTES_FILE=$(mktemp)
+          trap 'rm -f "$NOTES_FILE"' EXIT
+
+          cat > "$NOTES_FILE" <<EOF
+          ## ${APP_NAME} — Android Release \`v${VERSION_NAME}\`
+
+          | Detail | Value |
+          | :--- | :--- |
+          | **App Name** | ${APP_NAME} |
+          | **Version** | \`v${VERSION_NAME}\` (Build \`${VERSION_CODE}\`) |
+          | **Package ID** | \`${APP_ID}\` |
+          | **Android Support** | Android 5.1+ (API 22) · Target API 34 |
+          | **APK File** | \`${APK_NAME}\` (${APK_SIZE}) |
+          | **SHA-256** | \`${APK_SHA256}\` |
+          | **Commit** | \`${SHORT_SHA}\` |
+
+          ### Changelog (Recent Changes)
+          ${CHANGELOG_LINES}
+
+          See [\`CHANGELOG.md\`](https://github.com/${GITHUB_REPOSITORY}/blob/main/CHANGELOG.md) for full release history and [\`README_BUILD.md\`](https://github.com/${GITHUB_REPOSITORY}/blob/main/README_BUILD.md) for install instructions.
+          EOF
 
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            OLD_ASSETS=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' || true)
+            for asset in $OLD_ASSETS; do
+              if [[ "$asset" == *.apk && "$asset" != "$APK_NAME" ]]; then
+                gh release delete-asset "$TAG" "$asset" --yes --repo "$GITHUB_REPOSITORY" || true
+              fi
+            done
             gh release upload "$TAG" "$APK_PATH" --clobber --repo "$GITHUB_REPOSITORY"
-            gh release edit "$TAG" --prerelease --title "$TITLE" --notes "$NOTES" --repo "$GITHUB_REPOSITORY"
+            gh release edit "$TAG" --prerelease --title "$TITLE" --notes-file "$NOTES_FILE" --repo "$GITHUB_REPOSITORY"
           else
-            gh release create "$TAG" "$APK_PATH" --prerelease --target "$COMMIT_SHA" --title "$TITLE" --notes "$NOTES" --repo "$GITHUB_REPOSITORY"
+            gh release create "$TAG" "$APK_PATH" --prerelease --target "$COMMIT_SHA" --title "$TITLE" --notes-file "$NOTES_FILE" --repo "$GITHUB_REPOSITORY"
           fi
