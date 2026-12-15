@@ -23,9 +23,14 @@ import {
   getBookProgressPercent,
   updateBookProgress,
 } from '../utils/bookProgress';
+import { openProgressSheet } from '../utils/progressSheetStore';
 import { coverGradientClasses } from './BookCardGrid';
 import { OpenBookMenu } from './OpenBookMenu';
-import { ShowToastFn, UpdateProgressSheet } from './UpdateProgressSheet';
+import type { ShowToastFn } from './UpdateProgressSheet';
+
+export function handleBookPreviewProgressClick(book: Book): void {
+  openProgressSheet(book);
+}
 
 interface BookPreviewModalProps {
   book: Book | null;
@@ -67,12 +72,10 @@ export const BookPreviewModal: React.FC<BookPreviewModalProps> = ({
 }) => {
   const [showShelfPicker, setShowShelfPicker] = useState(false);
   const [isFetchingCover, setIsFetchingCover] = useState(false);
-  const [isProgressSheetOpen, setIsProgressSheetOpen] = useState(false);
   const { src: coverSrc, isMissingLocalCover } = useBookCover(book);
 
   useEffect(() => {
     setShowShelfPicker(false);
-    setIsProgressSheetOpen(false);
   }, [book?.id]);
 
   if (!book) return null;
@@ -454,7 +457,10 @@ export const BookPreviewModal: React.FC<BookPreviewModalProps> = ({
             <div className="flex items-center justify-between gap-2 pt-0.5">
               <button
                 type="button"
-                onClick={() => setIsProgressSheetOpen(true)}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  handleBookPreviewProgressClick(book);
+                }}
                 className="m3-press px-3.5 py-2 rounded-full bg-[var(--surface2)] hover:bg-[var(--surface3)] border border-[var(--border)] text-xs font-bold text-[var(--amber)] inline-flex items-center gap-1.5 cursor-pointer"
               >
                 <SlidersHorizontal className="w-3.5 h-3.5" />
@@ -473,13 +479,6 @@ export const BookPreviewModal: React.FC<BookPreviewModalProps> = ({
           </div>
         </div>
       </div>
-
-      <UpdateProgressSheet
-        book={isProgressSheetOpen ? book : null}
-        onClose={() => setIsProgressSheetOpen(false)}
-        onUpdateBook={onUpdateBook}
-        showToast={showToast}
-      />
     </div>
   );
 };

@@ -3,14 +3,18 @@ import { SlidersHorizontal, Star } from 'lucide-react';
 import { Book } from '../types/book';
 import { useBookCover } from '../utils/fileStore';
 import { getBookProgressPercent } from '../utils/bookProgress';
+import { openProgressSheet } from '../utils/progressSheetStore';
 import { statusBadge, coverGradientClasses } from './BookCardGrid';
+
+export function handleBookCardListProgressClick(book: Book): void {
+  openProgressSheet(book);
+}
 
 interface BookCardListProps {
   book: Book;
   index: number;
   onSelect?: (book: Book) => void;
   onClick?: () => void;
-  onOpenProgressSheet?: (book: Book) => void;
 }
 
 /**
@@ -19,7 +23,7 @@ interface BookCardListProps {
  * and safe Update progress sheet trigger.
  */
 export const BookCardList: React.FC<BookCardListProps> = memo(
-  ({ book, index, onSelect, onClick, onOpenProgressSheet }) => {
+  ({ book, index, onSelect, onClick }) => {
     const { src: coverSrc } = useBookCover(book);
     const percent = getBookProgressPercent(book);
     const isDone = book.status === 'completed';
@@ -127,22 +131,23 @@ export const BookCardList: React.FC<BookCardListProps> = memo(
               </span>
             </div>
 
-            {onOpenProgressSheet && (
-              <div
-                className="flex items-center gap-1 shrink-0"
-                onClick={(e) => e.stopPropagation()}
+            <div
+              className="flex items-center gap-1 shrink-0"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  handleBookCardListProgressClick(book);
+                }}
+                title="Update progress"
+                className="m3-press px-2 py-0.5 rounded-full bg-[var(--surface2)] hover:bg-[var(--surface3)] border border-[var(--border)] text-[10px] font-semibold text-[var(--amber)] flex items-center gap-1 cursor-pointer"
               >
-                <button
-                  type="button"
-                  onClick={() => onOpenProgressSheet(book)}
-                  title="Update progress"
-                  className="m3-press px-2 py-0.5 rounded-full bg-[var(--surface2)] hover:bg-[var(--surface3)] border border-[var(--border)] text-[10px] font-semibold text-[var(--amber)] flex items-center gap-1 cursor-pointer"
-                >
-                  <SlidersHorizontal className="w-2.5 h-2.5" />
-                  <span>Update</span>
-                </button>
-              </div>
-            )}
+                <SlidersHorizontal className="w-2.5 h-2.5" />
+                <span>Update</span>
+              </button>
+            </div>
           </div>
         </div>
       </div>

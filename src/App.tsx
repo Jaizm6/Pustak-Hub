@@ -38,6 +38,11 @@ import { BookshelvesView } from './components/BookshelvesView';
 import { BookPreviewModal } from './components/BookPreviewModal';
 import { UpdateProgressSheet, ShowToastFn } from './components/UpdateProgressSheet';
 import { getBookProgressPercent } from './utils/bookProgress';
+import {
+  closeProgressSheet,
+  syncProgressSheetBook,
+  useProgressSheetState,
+} from './utils/progressSheetStore';
 import { M3ShapeBadge } from './components/M3Shapes';
 import type { ScreenView } from './components/SettingsModal';
 import { AuthProvider } from './context/AuthContext';
@@ -150,7 +155,7 @@ function PustakHubAppContent() {
   const [editingBook, setEditingBook] = useState<Book | null>(null);
   const [previewBook, setPreviewBook] = useState<Book | null>(null);
   const [selectedBook, setSelectedBook] = useState<Book | null>(null);
-  const [progressSheetBook, setProgressSheetBook] = useState<Book | null>(null);
+  const progressSheet = useProgressSheetState();
   const [isGoalModalOpen, setIsGoalModalOpen] = useState(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [settingsInitialScreen, setSettingsInitialScreen] = useState<ScreenView>('main');
@@ -1055,9 +1060,7 @@ function PustakHubAppContent() {
     if (previewBook && previewBook.id === book.id) {
       setPreviewBook(book);
     }
-    if (progressSheetBook && progressSheetBook.id === book.id) {
-      setProgressSheetBook(book);
-    }
+    syncProgressSheetBook(book);
   };
 
   const handleImportBooks = (newBooks: Book[]) => {
@@ -1338,10 +1341,15 @@ function PustakHubAppContent() {
     showToast('Bin emptied');
   };
 
+  const progressSheetBook = useMemo(() => {
+    if (!progressSheet.isOpen || !progressSheet.bookId) return null;
+    return books.find((b) => b.id === progressSheet.bookId) ?? progressSheet.book;
+  }, [progressSheet, books]);
+
   const anyModalOpen = Boolean(
     previewBook ||
       selectedBook ||
-      progressSheetBook ||
+      progressSheet.isOpen ||
       isAddModalOpen ||
       isSettingsOpen ||
       isGoalModalOpen ||
@@ -1808,7 +1816,6 @@ function PustakHubAppContent() {
                       book={book}
                       index={idx}
                       onSelect={handleSelectBook}
-                      onOpenProgressSheet={setProgressSheetBook}
                     />
                   ))}
                 </div>
@@ -2076,10 +2083,10 @@ function PustakHubAppContent() {
         )}
       </Suspense>
 
-      {/* Safe Update Progress Sheet */}
+      {/* Single Portaled Update Progress Sheet */}
       <UpdateProgressSheet
         book={progressSheetBook}
-        onClose={() => setProgressSheetBook(null)}
+        onClose={closeProgressSheet}
         onUpdateBook={handleSaveBook}
         showToast={showToast}
       />

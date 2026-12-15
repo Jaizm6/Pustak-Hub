@@ -38,10 +38,15 @@ import {
   getBookProgressPercent,
   updateBookProgress,
 } from '../utils/bookProgress';
+import { openProgressSheet } from '../utils/progressSheetStore';
 import { statusBadge, formatBadge } from './BookCardGrid';
 import { QuoteCardModal } from './QuoteCardModal';
 import { OpenBookMenu } from './OpenBookMenu';
-import { ShowToastFn, UpdateProgressSheet } from './UpdateProgressSheet';
+import type { ShowToastFn } from './UpdateProgressSheet';
+
+export function handleBookDetailModalProgressClick(book: Book): void {
+  openProgressSheet(book);
+}
 
 interface BookDetailModalProps {
   book: Book;
@@ -68,7 +73,6 @@ export const BookDetailModal: React.FC<BookDetailModalProps> = ({
 
   // Local state for fields
   const [notes, setNotes] = useState(book.notes || '');
-  const [isProgressSheetOpen, setIsProgressSheetOpen] = useState(false);
   const [series, setSeries] = useState(book.series || '');
   const [seriesIndex, setSeriesIndex] = useState<number | ''>(book.seriesIndex ?? '');
   const [tgLink, setTgLink] = useState(book.tgLink || '');
@@ -898,7 +902,7 @@ export const BookDetailModal: React.FC<BookDetailModalProps> = ({
 
                   <button
                     type="button"
-                    onClick={() => setIsProgressSheetOpen(true)}
+                    onClick={() => handleBookDetailModalProgressClick(book)}
                     className="w-full py-2.5 bg-[var(--amber)] text-[var(--bg)] font-bold rounded-lg hover:bg-[var(--amber-light)] transition-colors cursor-pointer flex items-center justify-center gap-1.5"
                   >
                     <SlidersHorizontal className="w-3.5 h-3.5" />
@@ -1157,13 +1161,6 @@ export const BookDetailModal: React.FC<BookDetailModalProps> = ({
         quoteText={quoteCardText}
         book={book}
         page={quoteCardPage}
-        showToast={showToast}
-      />
-
-      <UpdateProgressSheet
-        book={isProgressSheetOpen ? book : null}
-        onClose={() => setIsProgressSheetOpen(false)}
-        onUpdateBook={onUpdateBook}
         showToast={showToast}
       />
     </div>

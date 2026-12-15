@@ -196,4 +196,50 @@ describe('updateBookProgress', () => {
       status: 'reading',
     });
   });
+
+  it('requires confirm and clamps pagesRead when lowering totalPages below pagesRead', () => {
+    const book = makeBook({ totalPages: 400, pagesRead: 300, status: 'reading' });
+
+    const unconfirmed = updateBookProgress(book, { totalPages: 200, now: 5000 });
+    expect(unconfirmed.needsConfirm).toBe(true);
+    expect(unconfirmed.confirmReason).toBe('total_below_pages');
+    expect(unconfirmed.newPages).toBe(200);
+    expect(unconfirmed.book).toBe(book);
+
+    const confirmed = updateBookProgress(book, { totalPages: 200, confirmed: true, now: 5100 });
+    expect(confirmed.needsConfirm).toBe(false);
+    expect(confirmed.book.totalPages).toBe(200);
+    expect(confirmed.book.pagesRead).toBe(200);
+    expect(confirmed.book.updatedAt).toBe(5100);
+  });
+
+  it('stamps fresh updatedAt on Undo so undone state beats remote pre-undo state in sync merge', async () => {
+    const { mergeItems } = await import('../sync/merge');
+    const { mergeBooksSilent } = await import('./syncMerge');
+
+    const initial = makeBook({
+      totalPages: 300,
+      pagesRead: 90,
+      status: 'reading',
+      updatedAt: 10_000,
+      deletedAt: null,
+    });
+
+    const edited = updateBookProgress(initial, { pagesRead: 180, now: 20_000 });
+    const remotePreUndo = { ...edited.book, deletedAt: null };
+    const undone = applyProgressUndo(edited.book, edited.undoSnapshot, 30_000);
+
+    expect(undone.updatedAt).toBe(30_000);
+    expect(undone.pagesRead).toBe(90);
+
+    const itemMerge = mergeItems([undone as any], [remotePreUndo as any], 20_000);
+    expect(itemMerge.toSaveLocal).toHaveLength(0);
+    expect(itemMerge.toUploadRemote).toHaveLength(1);
+    expect((itemMerge.toUploadRemote[0] as any).pagesRead).toBe(90);
+
+    const { merged } = mergeBooksSilent([undone], [remotePreUndo]);
+    expect(merged[0].pagesRead).toBe(90);
+    expect(merged[0].updatedAt).toBe(30_000);
+  });
 });
+

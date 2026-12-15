@@ -55,10 +55,15 @@ import {
   getBookProgressPercent,
   updateBookProgress,
 } from '../utils/bookProgress';
+import { openProgressSheet } from '../utils/progressSheetStore';
 import { BookCardGrid, coverGradientClasses } from './BookCardGrid';
 import { M3ExpressiveLoader } from './M3Shapes';
 import { OpenBookMenu } from './OpenBookMenu';
-import { ShowToastFn, UpdateProgressSheet } from './UpdateProgressSheet';
+import type { ShowToastFn } from './UpdateProgressSheet';
+
+export function handleBookDetailPageProgressClick(book: Book): void {
+  openProgressSheet(book);
+}
 
 interface BookDetailPageProps {
   book: Book;
@@ -107,9 +112,6 @@ export const BookDetailPage: React.FC<BookDetailPageProps> = ({
   const [isEditingSynopsis, setIsEditingSynopsis] = useState(false);
   const [synopsisDraft, setSynopsisDraft] = useState(book.synopsis || '');
   const [isFetchingSynopsis, setIsFetchingSynopsis] = useState(false);
-
-  // Safe Update Progress sheet visibility
-  const [isProgressSheetOpen, setIsProgressSheetOpen] = useState(false);
 
   // Cover visual state & picker modal
   const { src: coverSrc, isMissingLocalCover } = useBookCover(book);
@@ -169,7 +171,6 @@ export const BookDetailPage: React.FC<BookDetailPageProps> = ({
     setCoverSearchQuery(book.title);
     setCoverCandidates([]);
     setBrokenCandidateIds(new Set());
-    setIsProgressSheetOpen(false);
     if (scrollRef.current) {
       scrollRef.current.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
     }
@@ -1443,7 +1444,7 @@ export const BookDetailPage: React.FC<BookDetailPageProps> = ({
 
                   <button
                     type="button"
-                    onClick={() => setIsProgressSheetOpen(true)}
+                    onClick={() => handleBookDetailPageProgressClick(book)}
                     className="m3-press px-4 h-9 rounded-full bg-[var(--amber)] hover:bg-[var(--amber-light)] text-[var(--amber-contrast)] text-xs font-extrabold inline-flex items-center gap-1.5 shadow-xs cursor-pointer"
                   >
                     <SlidersHorizontal className="w-3.5 h-3.5" />
@@ -2598,13 +2599,6 @@ export const BookDetailPage: React.FC<BookDetailPageProps> = ({
           </div>
         </div>
       )}
-
-      <UpdateProgressSheet
-        book={isProgressSheetOpen ? book : null}
-        onClose={() => setIsProgressSheetOpen(false)}
-        onUpdateBook={onUpdateBook}
-        showToast={showToast}
-      />
     </div>
   );
 };

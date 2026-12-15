@@ -32,7 +32,7 @@ export interface UpdateBookProgressResult {
   book: Book;
   changed: boolean;
   needsConfirm: boolean;
-  confirmReason?: 'drop_over_20' | 'drop_to_zero';
+  confirmReason?: 'drop_over_20' | 'drop_to_zero' | 'total_below_pages';
   oldPercent: number;
   newPercent: number;
   oldPages: number;
@@ -236,19 +236,25 @@ export function updateBookProgress(
     progressPercent: nextProgressPercent,
   });
 
-  // Safety check: confirm drops >20 percentage points or to 0
+  // Safety check: confirm drops >20 percentage points, drops to 0, or lowering totalPages below pagesRead
   if (hasProgressInput && !change.confirmed) {
     const droppedToZero =
       (oldPercent > 0 && newPercent === 0) ||
       (nextTotalPages > 0 && oldPages > 0 && nextPagesRead === 0);
     const droppedOver20 = oldPercent - newPercent > 20;
+    const truncatedByTotalPages =
+      change.totalPages !== undefined && nextTotalPages > 0 && nextTotalPages < oldPages;
 
-    if (droppedToZero || droppedOver20) {
+    if (droppedToZero || droppedOver20 || truncatedByTotalPages) {
       return {
         book,
         changed: false,
         needsConfirm: true,
-        confirmReason: droppedToZero ? 'drop_to_zero' : 'drop_over_20',
+        confirmReason: droppedToZero
+          ? 'drop_to_zero'
+          : truncatedByTotalPages
+            ? 'total_below_pages'
+            : 'drop_over_20',
         oldPercent,
         newPercent,
         oldPages,
