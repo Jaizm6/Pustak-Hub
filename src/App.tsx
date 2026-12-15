@@ -43,7 +43,7 @@ import {
   syncProgressSheetBook,
   useProgressSheetState,
 } from './utils/progressSheetStore';
-import { M3ShapeBadge } from './components/M3Shapes';
+import { M3ShapeBadge, M3ExpressiveLoader } from './components/M3Shapes';
 import type { ScreenView } from './components/SettingsModal';
 import { AuthProvider } from './context/AuthContext';
 import { Toast } from './components/Toast';
@@ -80,9 +80,12 @@ import {
 } from './lib/appLogos';
 import { AppLogoProvider } from './components/PushtakLogo';
 
+import { migrateBooksSourcesOnce } from './utils/bookSources';
+import { preloadAddBookModal, preloadBookDetailPage } from './utils/preloadChunks';
+
 // Lazy-loaded heavy modals & dedicated pages (excluded from initial JS bundle)
-const AddBookModal = lazy(() => import('./components/AddBookModal').then((m) => ({ default: m.AddBookModal })));
-const BookDetailPage = lazy(() => import('./components/BookDetailPage').then((m) => ({ default: m.BookDetailPage })));
+const AddBookModal = lazy(() => preloadAddBookModal().then((m) => ({ default: m.AddBookModal })));
+const BookDetailPage = lazy(() => preloadBookDetailPage().then((m) => ({ default: m.BookDetailPage })));
 const ReadingGoalsModal = lazy(() => import('./components/ReadingGoalsModal').then((m) => ({ default: m.ReadingGoalsModal })));
 const SettingsModal = lazy(() => import('./components/SettingsModal').then((m) => ({ default: m.SettingsModal })));
 const ReadingInsightsModal = lazy(() => import('./components/ReadingInsightsModal').then((m) => ({ default: m.ReadingInsightsModal })));
@@ -152,6 +155,7 @@ function PustakHubAppContent() {
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [addModalInitialTab, setAddModalInitialTab] = useState<'manual' | 'ingest'>('manual');
   const [addModalInitialFiles, setAddModalInitialFiles] = useState<File[]>([]);
+  const [addModalFocusSection, setAddModalFocusSection] = useState<'links' | null>(null);
   const [editingBook, setEditingBook] = useState<Book | null>(null);
   const [previewBook, setPreviewBook] = useState<Book | null>(null);
   const [selectedBook, setSelectedBook] = useState<Book | null>(null);
@@ -305,6 +309,32 @@ function PustakHubAppContent() {
   // Clean up any leftover temporary external-reader cache copies on startup
   useEffect(() => {
     void cleanupCachedReaderFiles();
+  }, []);
+
+  // One-time idempotent migration of legacy tgLink / gdriveUrl / pdfDriveUrl into book.sources
+  useEffect(() => {
+    setBooks((prev) => {
+      const { books: migrated, migratedCount } = migrateBooksSourcesOnce(prev);
+      return migratedCount > 0 ? migrated : prev;
+    });
+  }, []);
+
+  // Preload BookDetailPage (and AddBookModal) chunks on browser idle for instant first-tap open
+  useEffect(() => {
+    const triggerPreload = () => {
+      void preloadBookDetailPage();
+      void preloadAddBookModal();
+    };
+    const w = window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+    if (typeof w.requestIdleCallback === 'function') {
+      const id = w.requestIdleCallback(triggerPreload, { timeout: 1500 });
+      return () => w.cancelIdleCallback?.(id);
+    }
+    const timer = window.setTimeout(triggerPreload, 400);
+    return () => window.clearTimeout(timer);
   }, []);
 
   // Load curated starter library asynchronously only when localStorage is empty
@@ -784,6 +814,7 @@ function PustakHubAppContent() {
 
   const handleOpenAddModal = (tab: 'manual' | 'ingest' = 'manual', files: File[] = []) => {
     setEditingBook(null);
+    setAddModalFocusSection(null);
     setAddModalInitialTab(tab);
     setAddModalInitialFiles(files);
     setIsAddModalOpen(true);
@@ -1070,13 +1101,16 @@ function PustakHubAppContent() {
   };
 
   const handleSelectBook = useCallback((book: Book) => {
+    void preloadBookDetailPage();
     setSelectedBook(book);
   }, []);
 
-  const handleEditBook = useCallback((book: Book) => {
+  const handleEditBook = useCallback((book: Book, options?: { focusSection?: 'links' }) => {
+    void preloadAddBookModal();
     setEditingBook(book);
     setAddModalInitialTab('manual');
     setAddModalInitialFiles([]);
+    setAddModalFocusSection(options?.focusSection ?? null);
     setIsAddModalOpen(true);
   }, []);
 
@@ -1137,6 +1171,7 @@ function PustakHubAppContent() {
 
   const handleOpenAddManual = useCallback(() => {
     setEditingBook(null);
+    setAddModalFocusSection(null);
     setAddModalInitialTab('manual');
     setAddModalInitialFiles([]);
     setIsAddModalOpen(true);
@@ -1144,6 +1179,7 @@ function PustakHubAppContent() {
 
   const handleOpenAddIngest = useCallback(() => {
     setEditingBook(null);
+    setAddModalFocusSection(null);
     setAddModalInitialTab('ingest');
     setAddModalInitialFiles([]);
     setIsAddModalOpen(true);
@@ -1948,28 +1984,42 @@ function PustakHubAppContent() {
         showToast={showToast}
       />
 
-      <Suspense fallback={null}>
-        {/* Unified Add / Ingest Book Modal (Merged with BookDrop) */}
-        {isAddModalOpen && (
-          <AddBookModal
-            isOpen={isAddModalOpen}
-            onClose={() => {
-              setIsAddModalOpen(false);
-              setEditingBook(null);
-              setAddModalInitialFiles([]);
-            }}
-            onSaveBook={handleSaveBook}
-            onImportBooks={handleImportBooks}
-            editingBook={editingBook}
-            initialTab={addModalInitialTab}
-            initialFiles={addModalInitialFiles}
-            shelves={activeShelves}
-            showToast={showToast}
-          />
-        )}
-
-        {/* Book Detail Dedicated Page */}
-        {selectedBook && (
+      {/* Book Detail Dedicated Page (isolated Suspense with instant visible skeleton) */}
+      {selectedBook && (
+        <Suspense
+          fallback={
+            <div
+              role="status"
+              aria-label="Loading book details"
+              className="fixed inset-0 z-50 bg-[var(--bg)] flex flex-col"
+            >
+              <header className="h-14 border-b border-[var(--border)]/50 px-3 sm:px-6 flex items-center gap-3">
+                <button
+                  type="button"
+                  onClick={() => setSelectedBook(null)}
+                  aria-label="Go Back"
+                  className="w-9 h-9 rounded-full bg-[var(--surface2)] text-[var(--amber)] flex items-center justify-center cursor-pointer"
+                >
+                  ←
+                </button>
+                <div className="min-w-0">
+                  <div className="font-serif-title font-bold text-sm text-[var(--text)] truncate">
+                    {selectedBook.title}
+                  </div>
+                  {selectedBook.author && (
+                    <div className="text-[11px] text-[var(--text3)] truncate">{selectedBook.author}</div>
+                  )}
+                </div>
+              </header>
+              <div className="flex-1 flex flex-col items-center justify-center gap-4 p-6">
+                <div className="w-28 aspect-[5/7] rounded-xl bg-[var(--surface2)] animate-pulse border border-[var(--border)]" />
+                <div className="w-44 h-4 rounded-full bg-[var(--surface2)] animate-pulse" />
+                <div className="w-28 h-3 rounded-full bg-[var(--surface2)]/70 animate-pulse" />
+                <M3ExpressiveLoader size="md" className="text-[var(--amber)] mt-1" />
+              </div>
+            </div>
+          }
+        >
           <BookDetailPage
             book={selectedBook}
             allBooks={activeBooks}
@@ -1995,7 +2045,48 @@ function PustakHubAppContent() {
             }}
             showToast={showToast}
           />
-        )}
+        </Suspense>
+      )}
+
+      {/* Unified Add / Edit Book Modal (mounted AFTER BookDetailPage in its own Suspense at z-[60]) */}
+      {isAddModalOpen && (
+        <Suspense
+          fallback={
+            <div
+              role="status"
+              aria-label="Loading edit form"
+              className="fixed inset-0 z-[60] flex items-center justify-center bg-black/75 backdrop-blur-xs"
+            >
+              <div className="bg-[var(--surface)] border border-[var(--border)] rounded-3xl px-6 py-5 flex items-center gap-3 shadow-2xl">
+                <M3ExpressiveLoader size="sm" className="text-[var(--amber)]" />
+                <span className="text-xs font-semibold text-[var(--text)]">
+                  {editingBook ? 'Opening editor…' : 'Loading…'}
+                </span>
+              </div>
+            </div>
+          }
+        >
+          <AddBookModal
+            isOpen={isAddModalOpen}
+            onClose={() => {
+              setIsAddModalOpen(false);
+              setEditingBook(null);
+              setAddModalFocusSection(null);
+              setAddModalInitialFiles([]);
+            }}
+            onSaveBook={handleSaveBook}
+            onImportBooks={handleImportBooks}
+            editingBook={editingBook}
+            initialTab={addModalInitialTab}
+            initialFiles={addModalInitialFiles}
+            initialFocusSection={addModalFocusSection}
+            shelves={activeShelves}
+            showToast={showToast}
+          />
+        </Suspense>
+      )}
+
+      <Suspense fallback={null}>
 
         {/* Reading Insights & Series Modal (BookFusion & Calibre-Web) */}
         {isInsightsOpen && (

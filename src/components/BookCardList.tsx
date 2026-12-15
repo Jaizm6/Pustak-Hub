@@ -1,9 +1,11 @@
-import React, { memo } from 'react';
+import React, { memo, useRef } from 'react';
 import { SlidersHorizontal, Star } from 'lucide-react';
 import { Book } from '../types/book';
 import { useBookCover } from '../utils/fileStore';
 import { getBookProgressPercent } from '../utils/bookProgress';
 import { openProgressSheet } from '../utils/progressSheetStore';
+import { createBookCardTapHandlers, BookCardTapState } from '../utils/bookCardTap';
+import { preloadBookDetailPage } from '../utils/preloadChunks';
 import { statusBadge, coverGradientClasses } from './BookCardGrid';
 
 export function handleBookCardListProgressClick(book: Book): void {
@@ -31,14 +33,31 @@ export const BookCardList: React.FC<BookCardListProps> = memo(
     const displayRating =
       book.rating > 0 ? book.rating : book.globalRating ? book.globalRating : null;
 
+    const tapStateRef = useRef<BookCardTapState>({
+      pointerStart: null,
+      suppressClickUntil: 0,
+    });
+
     const handleActivate = () => {
       if (onSelect) onSelect(book);
       else if (onClick) onClick();
     };
 
+    const tapHandlers = createBookCardTapHandlers({
+      state: tapStateRef.current,
+      onOpen: handleActivate,
+      onPreload: () => {
+        void preloadBookDetailPage();
+      },
+    });
+
     return (
       <div
-        onClick={handleActivate}
+        onPointerDown={tapHandlers.onPointerDown}
+        onPointerUp={tapHandlers.onPointerUp}
+        onPointerCancel={tapHandlers.onPointerCancel}
+        onTouchStart={tapHandlers.onTouchStart}
+        onClick={tapHandlers.onClick}
         role="button"
         tabIndex={0}
         onKeyDown={(e) => {
@@ -47,7 +66,7 @@ export const BookCardList: React.FC<BookCardListProps> = memo(
             handleActivate();
           }
         }}
-        className="m3-card-list-perf m3-press group bg-[var(--surface)] border border-[var(--border)] hover:border-[var(--amber)]/50 hover:bg-[var(--surface2)] rounded-[16px] px-2.5 py-2 sm:px-3 sm:py-2.5 flex items-center gap-2.5 sm:gap-3 cursor-pointer select-none shadow-2xs transition-colors"
+        className="m3-card-list-perf touch-manipulation m3-press group bg-[var(--surface)] border border-[var(--border)] hover:border-[var(--amber)]/50 hover:bg-[var(--surface2)] rounded-[16px] px-2.5 py-2 sm:px-3 sm:py-2.5 flex items-center gap-2.5 sm:gap-3 cursor-pointer select-none shadow-2xs transition-colors"
       >
         {/* Compact 5:7 Cover Thumbnail */}
         <div className="w-10 sm:w-11 aspect-[5/7] rounded-[8px] overflow-hidden bg-[var(--surface2)] shrink-0 border border-[var(--border)] relative">

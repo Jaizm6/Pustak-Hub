@@ -64,6 +64,15 @@ export interface ProgressLogEntry {
   status: BookStatus;
 }
 
+export interface BookSource {
+  id: string;
+  title: string;
+  url: string;
+  createdAt: number;
+  updatedAt: number;
+  deletedAt?: number | null;
+}
+
 export interface Book {
   id: string;
   title: string;
@@ -116,7 +125,8 @@ export interface Book {
   series?: string;
   seriesIndex?: number;
   readingTimeMinutes?: number;
-  // External Cloud & Storage Links
+  // External Links (new structured list + legacy fields kept for compatibility)
+  sources?: BookSource[];
   tgLink?: string;
   gdriveUrl?: string;
   pdfDriveUrl?: string;

@@ -29,6 +29,18 @@ import {
   updateBookProgress,
   UpdateBookProgressResult,
 } from '../utils/bookProgress';
+import {
+  MAX_SOURCES_PER_BOOK,
+  migrateBookLegacyLinks,
+  normalizeAndValidateSourceUrl,
+  sanitizeSourceTitle,
+} from '../utils/bookSources';
+import {
+  BookSourcesEditor,
+  buildEditableSourceRows,
+  createEmptySourceRow,
+  EditableBookSourceRow,
+} from './BookSourcesEditor';
 import { M3ShapeBadge, M3ExpressiveLoader } from './M3Shapes';
 import { ShowToastFn } from './UpdateProgressSheet';
 
@@ -57,6 +69,7 @@ interface AddBookModalProps {
   editingBook?: Book | null;
   initialTab?: 'manual' | 'ingest';
   initialFiles?: File[];
+  initialFocusSection?: 'links' | null;
   shelves?: Shelf[];
 }
 
@@ -69,6 +82,7 @@ export const AddBookModal: React.FC<AddBookModalProps> = ({
   editingBook,
   initialTab = 'manual',
   initialFiles = [],
+  initialFocusSection = null,
   shelves = [],
 }) => {
   const [activeTab, setActiveTab] = useState<'manual' | 'ingest'>(editingBook ? 'manual' : initialTab);
@@ -95,9 +109,19 @@ export const AddBookModal: React.FC<AddBookModalProps> = ({
   const [onlineCoverUrl, setOnlineCoverUrl] = useState<string | null>(
     isHttpsCoverUrl(editingBook?.coverUrl) ? editingBook?.coverUrl || null : null
   );
-  const [tgLink, setTgLink] = useState(editingBook?.tgLink || '');
-  const [gdriveUrl, setGdriveUrl] = useState(editingBook?.gdriveUrl || '');
-  const [pdfDriveUrl, setPdfDriveUrl] = useState(editingBook?.pdfDriveUrl || '');
+  const [sourceRows, setSourceRows] = useState<EditableBookSourceRow[]>(() => {
+    const initial = editingBook
+      ? buildEditableSourceRows(migrateBookLegacyLinks(editingBook).book.sources)
+      : [];
+    if (
+      initialFocusSection === 'links' &&
+      !initial.some((r) => !r.deletedAt && !r.url.trim()) &&
+      initial.filter((r) => !r.deletedAt).length < MAX_SOURCES_PER_BOOK
+    ) {
+      return [...initial, createEmptySourceRow()];
+    }
+    return initial;
+  });
 
   const [isAiLoading, setIsAiLoading] = useState(false);
   const [isOnlineSearching, setIsOnlineSearching] = useState(false);
@@ -133,9 +157,16 @@ export const AddBookModal: React.FC<AddBookModalProps> = ({
       setSynopsis(editingBook.synopsis || '');
       setCoverUrl(editingBook.coverUrl || null);
       setOnlineCoverUrl(isHttpsCoverUrl(editingBook.coverUrl) ? editingBook.coverUrl || null : null);
-      setTgLink(editingBook.tgLink || '');
-      setGdriveUrl(editingBook.gdriveUrl || '');
-      setPdfDriveUrl(editingBook.pdfDriveUrl || '');
+      const migrated = migrateBookLegacyLinks(editingBook).book;
+      const nextRows = buildEditableSourceRows(migrated.sources);
+      if (
+        initialFocusSection === 'links' &&
+        !nextRows.some((r) => !r.deletedAt && !r.url.trim()) &&
+        nextRows.filter((r) => !r.deletedAt).length < MAX_SOURCES_PER_BOOK
+      ) {
+        nextRows.push(createEmptySourceRow());
+      }
+      setSourceRows(nextRows);
       setSelectedShelves(editingBook.shelves || []);
       if (editingBook.hasLocalCover && !editingBook.coverUrl) {
         let cancelled = false;
@@ -149,12 +180,10 @@ export const AddBookModal: React.FC<AddBookModalProps> = ({
     } else {
       setSelectedShelves([]);
       setOnlineCoverUrl(null);
-      setTgLink('');
-      setGdriveUrl('');
-      setPdfDriveUrl('');
+      setSourceRows(initialFocusSection === 'links' ? [createEmptySourceRow()] : []);
       setActiveTab(initialTab);
     }
-  }, [editingBook, initialTab]);
+  }, [editingBook, initialTab, initialFocusSection]);
 
   // Handle pre-passed files from drag-and-drop
   useEffect(() => {
@@ -297,6 +326,46 @@ export const AddBookModal: React.FC<AddBookModalProps> = ({
       storedCoverUrl = undefined;
     }
 
+    const now = Date.now();
+    const liveDraftRows = sourceRows.filter((r) => !r.deletedAt && (r.url.trim() || r.title.trim()));
+    if (liveDraftRows.length > MAX_SOURCES_PER_BOOK) {
+      showToast(`Maximum ${MAX_SOURCES_PER_BOOK} links per book allowed`);
+      return;
+    }
+
+    const validatedSources = [];
+    for (const row of sourceRows) {
+      if (row.deletedAt) {
+        if (!row.isNew) {
+          validatedSources.push({
+            id: row.id,
+            title: sanitizeSourceTitle(row.title, row.url),
+            url: row.url.trim(),
+            createdAt: row.createdAt,
+            updatedAt: row.updatedAt || now,
+            deletedAt: row.deletedAt,
+          });
+        }
+        continue;
+      }
+      const trimmedUrl = row.url.trim();
+      const trimmedTitle = row.title.trim();
+      if (!trimmedUrl && !trimmedTitle) continue;
+      const checked = normalizeAndValidateSourceUrl(trimmedUrl);
+      if (!checked.ok) {
+        showToast(checked.error || 'Please enter a valid http:// or https:// link');
+        return;
+      }
+      validatedSources.push({
+        id: row.id,
+        title: sanitizeSourceTitle(trimmedTitle, checked.url),
+        url: checked.url,
+        createdAt: row.createdAt || now,
+        updatedAt: row.updatedAt || now,
+        deletedAt: null,
+      });
+    }
+
     const parsedTotalPages = totalPages !== '' ? Math.max(0, Number(totalPages) || 0) : 0;
     const parsedPagesRead = pagesRead !== '' ? Math.max(0, Number(pagesRead) || 0) : 0;
 
@@ -328,12 +397,13 @@ export const AddBookModal: React.FC<AddBookModalProps> = ({
           : isHttpsCoverUrl(storedCoverUrl)
             ? 'online'
             : editingBook?.coverSource,
-      tgLink: tgLink.trim() || undefined,
-      gdriveUrl: gdriveUrl.trim() || undefined,
-      pdfDriveUrl: pdfDriveUrl.trim() || undefined,
+      sources:
+        validatedSources.length > 0 || Array.isArray(editingBook?.sources)
+          ? validatedSources
+          : undefined,
       shelves: selectedShelves,
       quotes: editingBook?.quotes || [],
-      addedAt: editingBook ? editingBook.addedAt : Date.now(),
+      addedAt: editingBook ? editingBook.addedAt : now,
     };
 
     const progressChange: BookProgressChange = editingBook
@@ -563,7 +633,7 @@ export const AddBookModal: React.FC<AddBookModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/75 backdrop-blur-xs select-none">
+    <div className="fixed inset-0 z-[60] flex items-center justify-center p-3 sm:p-4 bg-black/75 backdrop-blur-xs select-none">
       <div className="m3-animate-in bg-[var(--surface)] border border-[var(--border)] rounded-[32px] w-full max-w-2xl max-h-[92vh] flex flex-col shadow-2xl overflow-hidden">
         {/* Header */}
         <div className="px-4 sm:px-5 py-3 border-b border-[var(--border)] flex items-center justify-between gap-2 bg-[var(--surface2)]">
@@ -884,44 +954,12 @@ export const AddBookModal: React.FC<AddBookModalProps> = ({
               </label>
             </div>
 
-            {/* External Reading Links (http/https) */}
-            <div className="space-y-2 pt-1">
-              <label className="font-semibold text-[var(--text2)] block">
-                External Links (http:// or https://)
-              </label>
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                <div>
-                  <label className="text-[10px] text-[var(--text3)] block mb-1">Telegram Link</label>
-                  <input
-                    type="url"
-                    placeholder="https://t.me/..."
-                    value={tgLink}
-                    onChange={(e) => setTgLink(e.target.value)}
-                    className="w-full bg-[var(--surface2)] border border-[var(--border)] focus:border-[var(--amber)] rounded-lg p-2 text-xs text-[var(--text)] outline-none"
-                  />
-                </div>
-                <div>
-                  <label className="text-[10px] text-[var(--text3)] block mb-1">Google Drive</label>
-                  <input
-                    type="url"
-                    placeholder="https://drive.google.com/..."
-                    value={gdriveUrl}
-                    onChange={(e) => setGdriveUrl(e.target.value)}
-                    className="w-full bg-[var(--surface2)] border border-[var(--border)] focus:border-[var(--amber)] rounded-lg p-2 text-xs text-[var(--text)] outline-none"
-                  />
-                </div>
-                <div>
-                  <label className="text-[10px] text-[var(--text3)] block mb-1">PDF Drive / Web</label>
-                  <input
-                    type="url"
-                    placeholder="https://..."
-                    value={pdfDriveUrl}
-                    onChange={(e) => setPdfDriveUrl(e.target.value)}
-                    className="w-full bg-[var(--surface2)] border border-[var(--border)] focus:border-[var(--amber)] rounded-lg p-2 text-xs text-[var(--text)] outline-none"
-                  />
-                </div>
-              </div>
-            </div>
+            {/* Links (book.sources) */}
+            <BookSourcesEditor
+              rows={sourceRows}
+              onChange={setSourceRows}
+              autoFocusEmpty={initialFocusSection === 'links'}
+            />
 
             {/* Synopsis & Notes */}
             <div>

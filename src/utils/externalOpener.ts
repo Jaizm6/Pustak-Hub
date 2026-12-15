@@ -3,6 +3,11 @@ import { Browser } from '@capacitor/browser';
 import { Directory, Filesystem } from '@capacitor/filesystem';
 import { FileOpener } from '@capacitor-community/file-opener';
 import type { Book } from '../types/book';
+import {
+  MAX_SOURCES_PER_BOOK,
+  normalizeAndValidateSourceUrl,
+  sanitizeSourceTitle,
+} from './bookSources';
 
 export interface ExternalBookLink {
   id: string;
@@ -55,18 +60,41 @@ const KNOWN_LINK_FIELDS: Array<{ key: string; label: string }> = [
 ];
 
 export function getBookExternalLinks(book: Book): ExternalBookLink[] {
-  const record = book as unknown as Record<string, unknown>;
   const seenUrls = new Set<string>();
+  const tombstonedUrls = new Set<string>();
   const links: ExternalBookLink[] = [];
 
+  // 1. Live book.sources first
+  if (Array.isArray(book.sources)) {
+    for (const source of book.sources) {
+      if (!source || typeof source !== 'object') continue;
+      const checked = normalizeAndValidateSourceUrl(source.url);
+      if (source.deletedAt) {
+        if (checked.ok) tombstonedUrls.add(checked.url);
+        continue;
+      }
+      if (!checked.ok || seenUrls.has(checked.url)) continue;
+      seenUrls.add(checked.url);
+      links.push({
+        id: source.id,
+        label: sanitizeSourceTitle(source.title, checked.url),
+        url: checked.url,
+      });
+      if (links.length >= MAX_SOURCES_PER_BOOK) return links;
+    }
+  }
+
+  // 2. Any legacy fields not yet migrated (and not tombstoned in sources)
+  const record = book as unknown as Record<string, unknown>;
   for (const field of KNOWN_LINK_FIELDS) {
+    if (links.length >= MAX_SOURCES_PER_BOOK) break;
     const val = record[field.key];
     if (typeof val !== 'string') continue;
-    const trimmed = val.trim();
-    if (!isAllowedExternalUrl(trimmed)) continue;
-    if (seenUrls.has(trimmed)) continue;
-    seenUrls.add(trimmed);
-    links.push({ id: field.key, label: field.label, url: trimmed });
+    const checked = normalizeAndValidateSourceUrl(val);
+    if (!checked.ok) continue;
+    if (seenUrls.has(checked.url) || tombstonedUrls.has(checked.url)) continue;
+    seenUrls.add(checked.url);
+    links.push({ id: field.key, label: field.label, url: checked.url });
   }
 
   return links;
@@ -94,8 +122,9 @@ function openViaSystemAnchor(url: string): boolean {
  * via rel="noopener noreferrer" anchor on web. Never loads inside the app WebView.
  */
 export async function openExternalUrl(rawUrl: string): Promise<boolean> {
-  if (!isAllowedExternalUrl(rawUrl)) return false;
-  const safeUrl = rawUrl.trim();
+  const checked = normalizeAndValidateSourceUrl(rawUrl);
+  if (!checked.ok || !isAllowedExternalUrl(checked.url)) return false;
+  const safeUrl = checked.url;
 
   if (Capacitor.isNativePlatform()) {
     try {

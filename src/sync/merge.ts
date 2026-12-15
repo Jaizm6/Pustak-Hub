@@ -1,3 +1,6 @@
+import type { BookSource } from '../types/book';
+import { mergeBookSources } from '../utils/bookSources';
+
 export const CLOCK_NOISE_MS = 2000;
 
 export interface SyncableItem {
@@ -193,36 +196,101 @@ export function mergeItems<T extends SyncableItem>(
       continue;
     }
 
+    const hasNestedSources =
+      Array.isArray((localItem as { sources?: unknown }).sources) ||
+      Array.isArray((remoteItem as { sources?: unknown }).sources);
+    const mergedSources = hasNestedSources
+      ? mergeBookSources(
+          (localItem as { sources?: BookSource[] }).sources,
+          (remoteItem as { sources?: BookSource[] }).sources
+        )
+      : undefined;
+
+    const withMergedSources = (item: T): T =>
+      mergedSources !== undefined
+        ? ({ ...deepClone(item), sources: deepClone(mergedSources) } as T)
+        : deepClone(item);
+
     const localChanged = localItem.updatedAt - safeLastSync >= CLOCK_NOISE_MS;
     const remoteChanged = remoteItem.updatedAt - safeLastSync >= CLOCK_NOISE_MS;
 
     if (localChanged && remoteChanged) {
       const remoteWins = remoteItem.updatedAt > localItem.updatedAt;
+      const winner = withMergedSources(remoteWins ? remoteItem : localItem);
       const older = remoteWins ? localItem : remoteItem;
-      if (remoteWins) {
-        toSaveLocal.push(deepClone(remoteItem));
+
+      if (mergedSources !== undefined) {
+        const localSourcesNorm = JSON.stringify(canonicalize((localItem as { sources?: unknown }).sources ?? []));
+        const remoteSourcesNorm = JSON.stringify(canonicalize((remoteItem as { sources?: unknown }).sources ?? []));
+        const mergedSourcesNorm = JSON.stringify(canonicalize(mergedSources));
+        if (mergedSourcesNorm !== localSourcesNorm) {
+          toSaveLocal.push(deepClone(winner));
+        }
+        if (mergedSourcesNorm !== remoteSourcesNorm) {
+          toUploadRemote.push(deepClone(winner));
+        }
+        if (mergedSourcesNorm === localSourcesNorm && mergedSourcesNorm === remoteSourcesNorm) {
+          if (remoteWins) toSaveLocal.push(deepClone(winner));
+          else toUploadRemote.push(deepClone(winner));
+        }
+      } else if (remoteWins) {
+        toSaveLocal.push(winner);
       } else {
-        toUploadRemote.push(deepClone(localItem));
+        toUploadRemote.push(winner);
       }
-      const baseTitle =
-        typeof older.title === 'string' && older.title.length > 0
-          ? older.title
-          : typeof older.name === 'string' && older.name.length > 0
-          ? older.name
-          : 'Untitled';
-      const conflictCopy: T = { ...deepClone(older), id: generateId(), title: `${baseTitle} (conflict)`, deletedAt: null };
-      conflictCopies.push(conflictCopy);
+
+      // Check if non-source fields also conflicted
+      const stripSourcesAndMeta = (item: T) => {
+        const { updatedAt: _u, sources: _s, ...rest } = item as T & { sources?: unknown };
+        return canonicalize(rest);
+      };
+      if (JSON.stringify(stripSourcesAndMeta(localItem)) !== JSON.stringify(stripSourcesAndMeta(remoteItem))) {
+        const baseTitle =
+          typeof older.title === 'string' && older.title.length > 0
+            ? older.title
+            : typeof older.name === 'string' && older.name.length > 0
+            ? older.name
+            : 'Untitled';
+        const conflictCopy: T = { ...deepClone(older), id: generateId(), title: `${baseTitle} (conflict)`, deletedAt: null };
+        conflictCopies.push(conflictCopy);
+      }
       continue;
     }
 
     if (Math.abs(localItem.updatedAt - remoteItem.updatedAt) < CLOCK_NOISE_MS) {
+      if (mergedSources !== undefined) {
+        const mergedItem = withMergedSources(
+          remoteItem.updatedAt > localItem.updatedAt ? remoteItem : localItem
+        );
+        const localSourcesNorm = JSON.stringify(canonicalize((localItem as { sources?: unknown }).sources ?? []));
+        const remoteSourcesNorm = JSON.stringify(canonicalize((remoteItem as { sources?: unknown }).sources ?? []));
+        const mergedSourcesNorm = JSON.stringify(canonicalize(mergedSources));
+        if (mergedSourcesNorm !== localSourcesNorm) toSaveLocal.push(deepClone(mergedItem));
+        if (mergedSourcesNorm !== remoteSourcesNorm) toUploadRemote.push(deepClone(mergedItem));
+      }
       continue;
     }
 
     if (remoteItem.updatedAt > localItem.updatedAt) {
-      toSaveLocal.push(deepClone(remoteItem));
+      const mergedItem = withMergedSources(remoteItem);
+      toSaveLocal.push(mergedItem);
+      if (mergedSources !== undefined) {
+        const remoteSourcesNorm = JSON.stringify(canonicalize((remoteItem as { sources?: unknown }).sources ?? []));
+        const mergedSourcesNorm = JSON.stringify(canonicalize(mergedSources));
+        if (mergedSourcesNorm !== remoteSourcesNorm) {
+          toUploadRemote.push(deepClone(mergedItem));
+        }
+      }
     } else {
-      toUploadRemote.push(deepClone(localItem));
+      const mergedItem = withMergedSources(localItem);
+      toUploadRemote.push(mergedItem);
+      if (mergedSources !== undefined) {
+        const localSourcesNorm = JSON.stringify(canonicalize((localItem as { sources?: unknown }).sources ?? []));
+        const mergedSourcesNorm = JSON.stringify(canonicalize(mergedSources));
+        if (mergedSourcesNorm !== localSourcesNorm) {
+          toSaveLocal.push(deepClone(mergedItem));
+        }
+      }
     }
   }
 

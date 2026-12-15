@@ -1,5 +1,6 @@
 import { Book, BookHighlight, BookNote, Quote, ReadingGoal, Shelf, VocabWord } from '../types/book';
 import { PustakSyncPayload, SyncConflictRecord } from '../types/sync';
+import { mergeBookSources, normalizeBookSource } from './bookSources';
 import { generateUuidV4, runLockedLibraryReplace } from './storage';
 
 const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
@@ -110,6 +111,9 @@ export function ensureBookTimestamp(book: Book, fallbackMs?: number | string): B
     noteItems: Array.isArray(book.noteItems)
       ? book.noteItems.map((n) => ensureNoteIdentity(n, updatedAt))
       : book.noteItems,
+    sources: Array.isArray(book.sources)
+      ? book.sources.map((s) => normalizeBookSource(s, updatedAt))
+      : book.sources,
   };
 }
 
@@ -245,15 +249,22 @@ export function mergeBooksSilent(
           copyBookId: copyId,
         });
       }
-      map.set(winner.id, winner);
+      const mergedSources = mergeBookSources(localBook.sources, remoteBook.sources);
+      map.set(winner.id, mergedSources !== undefined ? { ...winner, sources: mergedSources } : winner);
       continue;
     }
 
-    if (remoteMs > localMs) {
-      map.set(remoteBook.id, remoteBook);
-    } else if (remoteMs === localMs && remoteBook.deletedAt && !localBook.deletedAt) {
-      map.set(remoteBook.id, remoteBook);
-    }
+    const mergedSources = mergeBookSources(localBook.sources, remoteBook.sources);
+    const winningBook =
+      remoteMs > localMs
+        ? remoteBook
+        : remoteMs === localMs && remoteBook.deletedAt && !localBook.deletedAt
+          ? remoteBook
+          : localBook;
+    map.set(
+      winningBook.id,
+      mergedSources !== undefined ? { ...winningBook, sources: mergedSources } : winningBook
+    );
   }
 
   for (const copy of conflictCopies) {

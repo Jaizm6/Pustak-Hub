@@ -277,8 +277,10 @@ blockquote.font-serif-title {
   pointer-events: none;
   border-radius: inherit;
 }
-.group:hover .ehsaan-poster {
-  transform: translateY(-3px) scale(1.015);
+@media (hover: hover) {
+  .group:hover .ehsaan-poster {
+    transform: translateY(-3px) scale(1.015);
+  }
 }
 
 /* Hide scrollbars on horizontal shelves cleanly */
@@ -334,17 +336,22 @@ blockquote.font-serif-title {
   border-bottom-left-radius: 20px;
   border-bottom-right-radius: 20px;
 }
-.m3-seg-item:hover,
-.m3-seg-item:active {
-  border-radius: 16px;
+@media (hover: hover) {
+  .m3-seg-item:hover {
+    border-radius: 16px;
+  }
 }
 .m3-seg-item:active {
+  border-radius: 16px;
   transform: scale(0.985);
 }
 
 /* Layout containment without content-visibility scrollbar height jitter */
 .m3-card-grid-perf,
-.m3-card-list-perf,
+.m3-card-list-perf {
+  contain: layout style;
+  touch-action: manipulation;
+}
 .m3-shelf-row-perf {
   contain: layout style;
 }

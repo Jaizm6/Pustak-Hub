@@ -1,7 +1,9 @@
-import React, { memo, useState, useEffect } from 'react';
+import React, { memo, useState, useEffect, useRef } from 'react';
 import { Check, Heart } from 'lucide-react';
 import { Book, BookStatus } from '../types/book';
 import { useBookCover } from '../utils/fileStore';
+import { createBookCardTapHandlers, BookCardTapState } from '../utils/bookCardTap';
+import { preloadBookDetailPage } from '../utils/preloadChunks';
 
 interface BookCardGridProps {
   book: Book;
@@ -88,14 +90,31 @@ export const BookCardGrid: React.FC<BookCardGridProps> = memo(
     const displayRating =
       book.rating > 0 ? book.rating : book.globalRating ? book.globalRating : null;
 
+    const tapStateRef = useRef<BookCardTapState>({
+      pointerStart: null,
+      suppressClickUntil: 0,
+    });
+
     const handleActivate = () => {
       if (onSelect) onSelect(book);
       else if (onClick) onClick();
     };
 
+    const tapHandlers = createBookCardTapHandlers({
+      state: tapStateRef.current,
+      onOpen: handleActivate,
+      onPreload: () => {
+        void preloadBookDetailPage();
+      },
+    });
+
     return (
       <article
-        onClick={handleActivate}
+        onPointerDown={tapHandlers.onPointerDown}
+        onPointerUp={tapHandlers.onPointerUp}
+        onPointerCancel={tapHandlers.onPointerCancel}
+        onTouchStart={tapHandlers.onTouchStart}
+        onClick={tapHandlers.onClick}
         role="button"
         tabIndex={0}
         onKeyDown={(e) => {
@@ -104,7 +123,7 @@ export const BookCardGrid: React.FC<BookCardGridProps> = memo(
             handleActivate();
           }
         }}
-        className="m3-card-grid-perf group cursor-pointer flex flex-col select-none outline-none focus-visible:ring-2 focus-visible:ring-[var(--amber)] rounded-[12px]"
+        className="m3-card-grid-perf touch-manipulation group cursor-pointer flex flex-col select-none outline-none focus-visible:ring-2 focus-visible:ring-[var(--amber)] rounded-[12px]"
       >
         {/* Compact Full-Bleed 5:7 Poster Cover */}
         <div className="ehsaan-poster relative w-full aspect-[5/7] rounded-[10px] sm:rounded-[11px] overflow-hidden bg-[var(--surface2)]">

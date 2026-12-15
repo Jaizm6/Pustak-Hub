@@ -1,4 +1,5 @@
 import { Book, ReadingGoal, ThemeMode, Shelf, BookStatus, VocabWord } from '../types/book';
+import { mergeBookSources } from './bookSources';
 import {
   fetchVerifiedBookMetadata,
   isGenericSynopsis,
@@ -1394,6 +1395,9 @@ export function deduplicateBooks(books: Book[]): Book[] {
       if (!winner.coverUrl) winner.coverUrl = existing.coverUrl || book.coverUrl;
       if (!winner.tgLink) winner.tgLink = existing.tgLink || book.tgLink;
       if (!winner.gdriveUrl) winner.gdriveUrl = existing.gdriveUrl || book.gdriveUrl;
+      if (!winner.pdfDriveUrl) winner.pdfDriveUrl = existing.pdfDriveUrl || book.pdfDriveUrl;
+      const mergedSources = mergeBookSources(existing.sources, book.sources);
+      if (mergedSources !== undefined) winner.sources = mergedSources;
       if (!winner.fileUrl) winner.fileUrl = existing.fileUrl || book.fileUrl;
       if (!winner.fileContent) winner.fileContent = existing.fileContent || book.fileContent;
       if ((book.totalPages || 0) > (winner.totalPages || 0)) winner.totalPages = book.totalPages;

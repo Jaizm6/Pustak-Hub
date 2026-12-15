@@ -56,7 +56,19 @@ import {
   updateBookProgress,
 } from '../utils/bookProgress';
 import { openProgressSheet } from '../utils/progressSheetStore';
+import {
+  MAX_SOURCES_PER_BOOK,
+  migrateBookLegacyLinks,
+  normalizeAndValidateSourceUrl,
+  sanitizeSourceTitle,
+} from '../utils/bookSources';
+import { preloadAddBookModal } from '../utils/preloadChunks';
 import { BookCardGrid, coverGradientClasses } from './BookCardGrid';
+import {
+  BookSourcesEditor,
+  buildEditableSourceRows,
+  EditableBookSourceRow,
+} from './BookSourcesEditor';
 import { M3ExpressiveLoader } from './M3Shapes';
 import { OpenBookMenu } from './OpenBookMenu';
 import type { ShowToastFn } from './UpdateProgressSheet';
@@ -71,7 +83,7 @@ interface BookDetailPageProps {
   onBack: () => void;
   onUpdateBook: (updated: Book) => void;
   onDeleteBook: (id: string) => void;
-  onEditBook?: (book: Book) => void;
+  onEditBook?: (book: Book, options?: { focusSection?: 'links' }) => void;
   onSelectRelatedBook?: (book: Book) => void;
   onFilterByAuthor?: (author: string) => void;
   onFilterBySeries?: (series: string) => void;
@@ -112,6 +124,15 @@ export const BookDetailPage: React.FC<BookDetailPageProps> = ({
   const [isEditingSynopsis, setIsEditingSynopsis] = useState(false);
   const [synopsisDraft, setSynopsisDraft] = useState(book.synopsis || '');
   const [isFetchingSynopsis, setIsFetchingSynopsis] = useState(false);
+  const [inlineSourceRows, setInlineSourceRows] = useState<EditableBookSourceRow[]>(() =>
+    buildEditableSourceRows(migrateBookLegacyLinks(book).book.sources)
+  );
+  const [inlineSourcesDirty, setInlineSourcesDirty] = useState(false);
+
+  useEffect(() => {
+    setInlineSourceRows(buildEditableSourceRows(migrateBookLegacyLinks(book).book.sources));
+    setInlineSourcesDirty(false);
+  }, [book.id, book.sources]);
 
   // Cover visual state & picker modal
   const { src: coverSrc, isMissingLocalCover } = useBookCover(book);
@@ -767,11 +788,56 @@ export const BookDetailPage: React.FC<BookDetailPageProps> = ({
   };
 
   const handleAddLinkAction = () => {
+    void preloadAddBookModal();
     if (onEditBook) {
-      onEditBook(book);
+      onEditBook(book, { focusSection: 'links' });
     } else {
       setIsDetailsExpanded(true);
     }
+  };
+
+  const handleSaveInlineSources = () => {
+    const now = Date.now();
+    const liveDraft = inlineSourceRows.filter((r) => !r.deletedAt && (r.url.trim() || r.title.trim()));
+    if (liveDraft.length > MAX_SOURCES_PER_BOOK) {
+      showToast(`Maximum ${MAX_SOURCES_PER_BOOK} links per book allowed`);
+      return;
+    }
+    const nextSources = [];
+    for (const row of inlineSourceRows) {
+      if (row.deletedAt) {
+        if (!row.isNew) {
+          nextSources.push({
+            id: row.id,
+            title: sanitizeSourceTitle(row.title, row.url),
+            url: row.url.trim(),
+            createdAt: row.createdAt,
+            updatedAt: row.updatedAt || now,
+            deletedAt: row.deletedAt,
+          });
+        }
+        continue;
+      }
+      const trimmedUrl = row.url.trim();
+      const trimmedTitle = row.title.trim();
+      if (!trimmedUrl && !trimmedTitle) continue;
+      const checked = normalizeAndValidateSourceUrl(trimmedUrl);
+      if (!checked.ok) {
+        showToast(checked.error || 'Please enter a valid http:// or https:// link');
+        return;
+      }
+      nextSources.push({
+        id: row.id,
+        title: sanitizeSourceTitle(trimmedTitle, checked.url),
+        url: checked.url,
+        createdAt: row.createdAt || now,
+        updatedAt: row.updatedAt || now,
+        deletedAt: null,
+      });
+    }
+    onUpdateBook({ ...book, sources: nextSources, updatedAt: now });
+    setInlineSourcesDirty(false);
+    showToast('Links saved');
   };
 
   const handleDownloadBookFile = () => {
@@ -2387,38 +2453,26 @@ export const BookDetailPage: React.FC<BookDetailPageProps> = ({
                       </div>
                     </div>
 
-                    {/* External Book Links (http/https) */}
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                      <div className="space-y-1.5">
-                        <label className="text-[11px] font-medium text-[var(--text3)]">Telegram Link</label>
-                        <input
-                          type="url"
-                          value={book.tgLink || ''}
-                          onChange={(e) => handleFieldChange('tgLink', e.target.value.trim() || undefined)}
-                          placeholder="https://t.me/..."
-                          className="w-full bg-[var(--bg)]/60 border border-[var(--border)] rounded-xl px-3 py-2 text-xs text-[var(--text)] outline-none focus:border-[var(--amber)]"
-                        />
-                      </div>
-                      <div className="space-y-1.5">
-                        <label className="text-[11px] font-medium text-[var(--text3)]">Google Drive URL</label>
-                        <input
-                          type="url"
-                          value={book.gdriveUrl || ''}
-                          onChange={(e) => handleFieldChange('gdriveUrl', e.target.value.trim() || undefined)}
-                          placeholder="https://drive.google.com/..."
-                          className="w-full bg-[var(--bg)]/60 border border-[var(--border)] rounded-xl px-3 py-2 text-xs text-[var(--text)] outline-none focus:border-[var(--amber)]"
-                        />
-                      </div>
-                      <div className="space-y-1.5">
-                        <label className="text-[11px] font-medium text-[var(--text3)]">PDF Drive / Web URL</label>
-                        <input
-                          type="url"
-                          value={book.pdfDriveUrl || ''}
-                          onChange={(e) => handleFieldChange('pdfDriveUrl', e.target.value.trim() || undefined)}
-                          placeholder="https://..."
-                          className="w-full bg-[var(--bg)]/60 border border-[var(--border)] rounded-xl px-3 py-2 text-xs text-[var(--text)] outline-none focus:border-[var(--amber)]"
-                        />
-                      </div>
+                    {/* Links list (book.sources) */}
+                    <div className="space-y-2.5">
+                      <BookSourcesEditor
+                        rows={inlineSourceRows}
+                        onChange={(next) => {
+                          setInlineSourceRows(next);
+                          setInlineSourcesDirty(true);
+                        }}
+                      />
+                      {inlineSourcesDirty && (
+                        <div className="flex justify-end">
+                          <button
+                            type="button"
+                            onClick={handleSaveInlineSources}
+                            className="m3-press px-4 py-1.5 rounded-full bg-[var(--amber)] hover:bg-[var(--amber-light)] text-[var(--amber-contrast)] text-xs font-extrabold cursor-pointer"
+                          >
+                            Save links
+                          </button>
+                        </div>
+                      )}
                     </div>
 
                     {/* External Catalog Links */}

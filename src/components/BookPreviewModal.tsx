@@ -37,7 +37,7 @@ interface BookPreviewModalProps {
   onClose: () => void;
   onUpdateBook: (updated: Book) => void;
   onOpenFullDetail: (book: Book) => void;
-  onEditBook: (book: Book) => void;
+  onEditBook: (book: Book, options?: { focusSection?: 'links' }) => void;
   shelves: Shelf[];
   onToggleBookInShelf: (bookId: string, shelfId: string) => void;
   showToast: ShowToastFn;
@@ -331,7 +331,7 @@ export const BookPreviewModal: React.FC<BookPreviewModalProps> = ({
               book={book}
               onAddLink={() => {
                 onClose();
-                onEditBook(book);
+                onEditBook(book, { focusSection: 'links' });
               }}
               showToast={showToast}
               className="flex-1"
