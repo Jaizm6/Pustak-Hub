@@ -462,3 +462,128 @@ blockquote.font-serif-title {
   }
 }
 
+/* Stitched-Craft Interactive Surfaces (CSS-only: 1.5px dashed border + soft inset shadow, zero backdrop-filter or box-shadow animation) */
+:root {
+  --stitch-spring: cubic-bezier(0.34, 1.35, 0.64, 1);
+  --stitch-inset: inset 0 1px 0 color-mix(in srgb, var(--text) 7%, transparent),
+    inset 0 -1px 2px color-mix(in srgb, var(--bg) 35%, transparent);
+}
+
+.stitch-card {
+  background-color: var(--surface);
+  border: 1.5px dashed color-mix(in srgb, var(--border2) 88%, var(--amber) 12%);
+  border-radius: 18px;
+  box-shadow: var(--stitch-inset);
+}
+
+.stitch-tabs {
+  background-color: var(--surface);
+  border: 1.5px dashed var(--border2);
+  border-radius: 16px;
+  box-shadow: var(--stitch-inset);
+}
+
+.stitch-tab {
+  border-radius: 12px;
+  border: 1.5px dashed transparent;
+  transition: transform 220ms var(--stitch-spring), opacity 180ms ease;
+}
+
+.stitch-tab:active {
+  transform: scale(0.97);
+}
+
+.stitch-tab-active {
+  background-color: var(--surface2);
+  border-color: color-mix(in srgb, var(--amber) 72%, var(--border2));
+  color: var(--amber);
+  box-shadow: var(--stitch-inset);
+}
+
+.stitch-chip {
+  background-color: var(--surface);
+  border: 1.5px dashed var(--border2);
+  border-radius: 14px;
+  box-shadow: var(--stitch-inset);
+  transition: transform 220ms var(--stitch-spring), opacity 180ms ease;
+}
+
+.stitch-chip:active {
+  transform: scale(0.96);
+}
+
+.stitch-chip-active {
+  background-color: color-mix(in srgb, var(--amber) 14%, var(--surface));
+  border-color: color-mix(in srgb, var(--amber) 78%, var(--border2));
+  color: var(--amber);
+}
+
+.stitch-row {
+  background-color: var(--surface);
+  border: 1.5px dashed var(--border2);
+  border-radius: 14px;
+  box-shadow: var(--stitch-inset);
+  transition: transform 220ms var(--stitch-spring), opacity 180ms ease;
+}
+
+.stitch-row:active {
+  transform: scale(0.985);
+}
+
+.stitch-btn-primary {
+  background-color: var(--amber);
+  color: var(--amber-contrast);
+  border: 1.5px dashed color-mix(in srgb, var(--amber-contrast) 38%, transparent);
+  border-radius: 14px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), inset 0 -1px 2px rgba(0, 0, 0, 0.16);
+  transition: transform 220ms var(--stitch-spring), opacity 180ms ease;
+}
+
+.stitch-btn-primary:hover {
+  opacity: 0.94;
+}
+
+.stitch-btn-primary:active {
+  transform: scale(0.96);
+}
+
+.stitch-progress-fill {
+  transform-origin: left center;
+  transition: transform 260ms var(--stitch-spring);
+}
+
+/* Book detail persistent tab panels: keep mounted, hide off-screen with content-visibility */
+.book-tab-panel[hidden] {
+  display: none;
+  content-visibility: hidden;
+}
+
+@keyframes stitchPanelEnter {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 6px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.book-tab-panel:not([hidden]) {
+  animation: stitchPanelEnter 220ms var(--stitch-spring) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .stitch-tab,
+  .stitch-chip,
+  .stitch-row,
+  .stitch-btn-primary,
+  .stitch-progress-fill,
+  .book-tab-panel:not([hidden]) {
+    transition: none !important;
+    animation: none !important;
+    transform: none !important;
+  }
+}
+
+

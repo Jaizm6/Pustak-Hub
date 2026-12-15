@@ -31,6 +31,7 @@ import { GLOBAL_GENRES, normalizeGenre } from '../utils/genres';
 import { PushtakLogo, PushtakBrandWordmark } from './PushtakLogo';
 import { M3ShapeBadge } from './M3Shapes';
 import type { LibraryViewMode } from './Topbar';
+import { preloadWorkspaceTab } from '../utils/preloadChunks';
 
 interface SidebarProps {
   currentFilter: string;
@@ -441,6 +442,8 @@ export const Sidebar: React.FC<SidebarProps> = memo(({
                     {onOpenQuotesHub && (
                       <button
                         type="button"
+                        onPointerDown={() => preloadWorkspaceTab('quotes')}
+                        onTouchStart={() => preloadWorkspaceTab('quotes')}
                         onClick={() => navigateAndClose(() => onOpenQuotesHub())}
                         className={`m3-press flex items-center justify-between px-2.5 py-2 rounded-2xl text-[11.5px] font-semibold transition-colors cursor-pointer ${
                           activePage === 'quotes'
@@ -459,6 +462,8 @@ export const Sidebar: React.FC<SidebarProps> = memo(({
                     {onOpenVocab && (
                       <button
                         type="button"
+                        onPointerDown={() => preloadWorkspaceTab('vocab')}
+                        onTouchStart={() => preloadWorkspaceTab('vocab')}
                         onClick={() => navigateAndClose(() => onOpenVocab())}
                         className={`m3-press flex items-center justify-between px-2.5 py-2 rounded-2xl text-[11.5px] font-semibold transition-colors cursor-pointer ${
                           activePage === 'vocab'
@@ -678,6 +683,8 @@ export const Sidebar: React.FC<SidebarProps> = memo(({
               <div className="flex items-center justify-between gap-2 mb-2.5 px-0.5">
                 <button
                   type="button"
+                  onPointerDown={() => preloadWorkspaceTab('curated')}
+                  onTouchStart={() => preloadWorkspaceTab('curated')}
                   onClick={() => navigateAndClose(() => onOpenCurated?.())}
                   className="flex items-center gap-2 text-[12.5px] font-bold text-[var(--text2)] hover:text-[var(--text)] transition-colors cursor-pointer"
                 >
@@ -872,6 +879,8 @@ export const Sidebar: React.FC<SidebarProps> = memo(({
             {/* 30-Day Bin / Trash */}
             <button
               type="button"
+              onPointerDown={() => preloadWorkspaceTab('bin')}
+              onTouchStart={() => preloadWorkspaceTab('bin')}
               onClick={() => navigateAndClose(() => onOpenBin?.())}
               title={binCount > 0 ? `Trash Bin (${binCount} items)` : 'Trash Bin'}
               aria-label="Trash Bin"
@@ -907,7 +916,7 @@ export const Sidebar: React.FC<SidebarProps> = memo(({
             <button
               type="button"
               onClick={() => onFilterChange('all')}
-              className={`m3-press flex-1 flex flex-col items-center justify-center gap-0.5 py-1.5 px-1.5 rounded-full transition-all duration-200 cursor-pointer ${
+              className={`m3-press flex-1 flex flex-col items-center justify-center gap-0.5 py-1.5 px-1.5 rounded-full transition-[transform,opacity] duration-200 cursor-pointer ${
                 activePage === 'library' && currentFilter === 'all'
                   ? 'bg-[var(--amber)] text-[var(--amber-contrast)] font-bold shadow-sm'
                   : 'text-[var(--text2)] hover:text-[var(--text)] font-medium'
@@ -921,7 +930,7 @@ export const Sidebar: React.FC<SidebarProps> = memo(({
             <button
               type="button"
               onClick={() => onFilterChange('reading')}
-              className={`m3-press flex-1 flex flex-col items-center justify-center gap-0.5 py-1.5 px-1.5 rounded-full transition-all duration-200 cursor-pointer ${
+              className={`m3-press flex-1 flex flex-col items-center justify-center gap-0.5 py-1.5 px-1.5 rounded-full transition-[transform,opacity] duration-200 cursor-pointer ${
                 activePage === 'library' && currentFilter === 'reading'
                   ? 'bg-[var(--amber)] text-[var(--amber-contrast)] font-bold shadow-sm'
                   : 'text-[var(--text2)] hover:text-[var(--text)] font-medium'
@@ -935,8 +944,10 @@ export const Sidebar: React.FC<SidebarProps> = memo(({
             {onOpenVocab ? (
               <button
                 type="button"
+                onPointerDown={() => preloadWorkspaceTab('vocab')}
+                onTouchStart={() => preloadWorkspaceTab('vocab')}
                 onClick={() => onOpenVocab()}
-                className={`m3-press flex-1 flex flex-col items-center justify-center gap-0.5 py-1.5 px-1.5 rounded-full transition-all duration-200 cursor-pointer ${
+                className={`m3-press flex-1 flex flex-col items-center justify-center gap-0.5 py-1.5 px-1.5 rounded-full transition-[transform,opacity] duration-200 cursor-pointer ${
                   activePage === 'vocab'
                     ? 'bg-[var(--amber)] text-[var(--amber-contrast)] font-bold shadow-sm'
                     : 'text-[var(--text2)] hover:text-[var(--text)] font-medium'
@@ -950,7 +961,7 @@ export const Sidebar: React.FC<SidebarProps> = memo(({
               <button
                 type="button"
                 onClick={() => onFilterChange('planned')}
-                className={`m3-press flex-1 flex flex-col items-center justify-center gap-0.5 py-1.5 px-1.5 rounded-full transition-all duration-200 cursor-pointer ${
+                className={`m3-press flex-1 flex flex-col items-center justify-center gap-0.5 py-1.5 px-1.5 rounded-full transition-[transform,opacity] duration-200 cursor-pointer ${
                   activePage === 'library' && currentFilter === 'planned'
                     ? 'bg-[var(--amber)] text-[var(--amber-contrast)] font-bold shadow-sm'
                     : 'text-[var(--text2)] hover:text-[var(--text)] font-medium'
@@ -964,8 +975,10 @@ export const Sidebar: React.FC<SidebarProps> = memo(({
             {/* Slot 4: Curated Lists */}
             <button
               type="button"
+              onPointerDown={() => preloadWorkspaceTab('curated')}
+              onTouchStart={() => preloadWorkspaceTab('curated')}
               onClick={() => onOpenCurated?.()}
-              className={`m3-press flex-1 flex flex-col items-center justify-center gap-0.5 py-1.5 px-1.5 rounded-full transition-all duration-200 cursor-pointer ${
+              className={`m3-press flex-1 flex flex-col items-center justify-center gap-0.5 py-1.5 px-1.5 rounded-full transition-[transform,opacity] duration-200 cursor-pointer ${
                 activePage === 'curated' ||
                 (activePage === 'library' && currentFilter.startsWith('shelf:'))
                   ? 'bg-[var(--amber)] text-[var(--amber-contrast)] font-bold shadow-sm'
@@ -979,8 +992,10 @@ export const Sidebar: React.FC<SidebarProps> = memo(({
             {/* Slot 5: Genres */}
             <button
               type="button"
+              onPointerDown={() => preloadWorkspaceTab('genres')}
+              onTouchStart={() => preloadWorkspaceTab('genres')}
               onClick={() => onOpenGenres?.()}
-              className={`m3-press flex-1 flex flex-col items-center justify-center gap-0.5 py-1.5 px-1.5 rounded-full transition-all duration-200 cursor-pointer ${
+              className={`m3-press flex-1 flex flex-col items-center justify-center gap-0.5 py-1.5 px-1.5 rounded-full transition-[transform,opacity] duration-200 cursor-pointer ${
                 activePage === 'genres' ||
                 (activePage === 'library' && currentFilter.startsWith('genre:'))
                   ? 'bg-[var(--amber)] text-[var(--amber-contrast)] font-bold shadow-sm'
@@ -998,7 +1013,7 @@ export const Sidebar: React.FC<SidebarProps> = memo(({
             onClick={onOpenAddModal}
             aria-label="Add Book"
             title="Add Book"
-            className="pointer-events-auto m3-press shrink-0 w-12 h-12 rounded-full bg-[var(--amber)] text-[var(--amber-contrast)] border border-white/25 flex items-center justify-center shadow-[0_10px_28px_rgba(232,166,62,0.45),inset_0_1px_0_rgba(255,255,255,0.4)] hover:brightness-105 active:scale-95 transition-all cursor-pointer"
+            className="pointer-events-auto m3-press shrink-0 w-12 h-12 rounded-full bg-[var(--amber)] text-[var(--amber-contrast)] border border-white/25 flex items-center justify-center shadow-[0_10px_28px_rgba(232,166,62,0.45),inset_0_1px_0_rgba(255,255,255,0.4)] hover:brightness-105 active:scale-95 transition-[transform,opacity] duration-200 cursor-pointer"
           >
             <Plus className="w-5 h-5 stroke-[2.75]" />
           </button>

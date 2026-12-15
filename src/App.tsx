@@ -81,7 +81,17 @@ import {
 import { AppLogoProvider } from './components/PushtakLogo';
 
 import { migrateBooksSourcesOnce } from './utils/bookSources';
-import { preloadAddBookModal, preloadBookDetailPage } from './utils/preloadChunks';
+import {
+  preloadAddBookModal,
+  preloadAllBottomTabChunks,
+  preloadBinPage,
+  preloadBookDetailPage,
+  preloadCuratedPage,
+  preloadGenresPage,
+  preloadQuotesHubPage,
+  preloadVocabPage,
+} from './utils/preloadChunks';
+import { WorkspacePage, WorkspaceViewport } from './utils/bottomTabNav';
 
 // Lazy-loaded heavy modals & dedicated pages (excluded from initial JS bundle)
 const AddBookModal = lazy(() => preloadAddBookModal().then((m) => ({ default: m.AddBookModal })));
@@ -89,11 +99,11 @@ const BookDetailPage = lazy(() => preloadBookDetailPage().then((m) => ({ default
 const ReadingGoalsModal = lazy(() => import('./components/ReadingGoalsModal').then((m) => ({ default: m.ReadingGoalsModal })));
 const SettingsModal = lazy(() => import('./components/SettingsModal').then((m) => ({ default: m.SettingsModal })));
 const ReadingInsightsModal = lazy(() => import('./components/ReadingInsightsModal').then((m) => ({ default: m.ReadingInsightsModal })));
-const VocabPage = lazy(() => import('./components/VocabPage').then((m) => ({ default: m.VocabPage })));
-const QuotesHubPage = lazy(() => import('./components/QuotesHubPage').then((m) => ({ default: m.QuotesHubPage })));
-const CuratedPage = lazy(() => import('./components/CuratedPage').then((m) => ({ default: m.CuratedPage })));
-const GenresPage = lazy(() => import('./components/GenresPage').then((m) => ({ default: m.GenresPage })));
-const BinPage = lazy(() => import('./components/BinPage').then((m) => ({ default: m.BinPage })));
+const VocabPage = lazy(() => preloadVocabPage().then((m) => ({ default: m.VocabPage })));
+const QuotesHubPage = lazy(() => preloadQuotesHubPage().then((m) => ({ default: m.QuotesHubPage })));
+const CuratedPage = lazy(() => preloadCuratedPage().then((m) => ({ default: m.CuratedPage })));
+const GenresPage = lazy(() => preloadGenresPage().then((m) => ({ default: m.GenresPage })));
+const BinPage = lazy(() => preloadBinPage().then((m) => ({ default: m.BinPage })));
 const AuthModal = lazy(() => import('./components/AuthModal').then((m) => ({ default: m.AuthModal })));
 const IsbnScannerModal = lazy(() => import('./components/IsbnScannerModal').then((m) => ({ default: m.IsbnScannerModal })));
 
@@ -672,46 +682,75 @@ function PustakHubAppContent() {
     setVisibleCount(24);
   }, [currentFilter, deferredSearchQuery, sortBy, personalRatingFilter, goodreadsRatingFilter, yearFilter, genreFilter]);
 
+  // Preload all bottom-tab chunks on browser idle so tab switches are instant
+  useEffect(() => {
+    const win = window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout?: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+    if (typeof win.requestIdleCallback === 'function') {
+      const idleId = win.requestIdleCallback(() => preloadAllBottomTabChunks(), { timeout: 1500 });
+      return () => win.cancelIdleCallback?.(idleId);
+    }
+    const timer = window.setTimeout(() => preloadAllBottomTabChunks(), 600);
+    return () => window.clearTimeout(timer);
+  }, []);
+
   const handleOpenVocab = useCallback(() => {
-    setIsQuotesHubOpen(false);
-    setIsCuratedPageOpen(false);
-    setIsGenresPageOpen(false);
-    setIsBinOpen(false);
-    setIsVocabOpen(true);
+    void preloadVocabPage();
+    startTransition(() => {
+      setIsQuotesHubOpen(false);
+      setIsCuratedPageOpen(false);
+      setIsGenresPageOpen(false);
+      setIsBinOpen(false);
+      setIsVocabOpen(true);
+    });
   }, []);
 
   const handleOpenQuotesHub = useCallback(() => {
-    setIsVocabOpen(false);
-    setIsCuratedPageOpen(false);
-    setIsGenresPageOpen(false);
-    setIsBinOpen(false);
-    setIsQuotesHubOpen(true);
+    void preloadQuotesHubPage();
+    startTransition(() => {
+      setIsVocabOpen(false);
+      setIsCuratedPageOpen(false);
+      setIsGenresPageOpen(false);
+      setIsBinOpen(false);
+      setIsQuotesHubOpen(true);
+    });
   }, []);
 
   const handleOpenCurated = useCallback((shelfId?: string) => {
-    setIsVocabOpen(false);
-    setIsQuotesHubOpen(false);
-    setIsGenresPageOpen(false);
-    setIsBinOpen(false);
-    setCuratedInitialShelfId(shelfId ?? null);
-    setIsCuratedPageOpen(true);
+    void preloadCuratedPage();
+    startTransition(() => {
+      setIsVocabOpen(false);
+      setIsQuotesHubOpen(false);
+      setIsGenresPageOpen(false);
+      setIsBinOpen(false);
+      setCuratedInitialShelfId(shelfId ?? null);
+      setIsCuratedPageOpen(true);
+    });
   }, []);
 
   const handleOpenGenres = useCallback((genre?: string) => {
-    setIsVocabOpen(false);
-    setIsQuotesHubOpen(false);
-    setIsCuratedPageOpen(false);
-    setIsBinOpen(false);
-    setGenresInitialGenre(genre ?? null);
-    setIsGenresPageOpen(true);
+    void preloadGenresPage();
+    startTransition(() => {
+      setIsVocabOpen(false);
+      setIsQuotesHubOpen(false);
+      setIsCuratedPageOpen(false);
+      setIsBinOpen(false);
+      setGenresInitialGenre(genre ?? null);
+      setIsGenresPageOpen(true);
+    });
   }, []);
 
   const handleOpenBin = useCallback(() => {
-    setIsVocabOpen(false);
-    setIsQuotesHubOpen(false);
-    setIsCuratedPageOpen(false);
-    setIsGenresPageOpen(false);
-    setIsBinOpen(true);
+    void preloadBinPage();
+    startTransition(() => {
+      setIsVocabOpen(false);
+      setIsQuotesHubOpen(false);
+      setIsCuratedPageOpen(false);
+      setIsGenresPageOpen(false);
+      setIsBinOpen(true);
+    });
   }, []);
 
   const handleUpdateShelf = (updated: Shelf) => {
@@ -1400,6 +1439,18 @@ function PustakHubAppContent() {
     disabled: !swipeDrawerEnabled || anyModalOpen,
   });
 
+  const activePage: WorkspacePage = isVocabOpen
+    ? 'vocab'
+    : isQuotesHubOpen
+      ? 'quotes'
+      : isCuratedPageOpen
+        ? 'curated'
+        : isGenresPageOpen
+          ? 'genres'
+          : isBinOpen
+            ? 'bin'
+            : 'library';
+
   return (
     <AppLogoProvider logoId={appLogoId}>
       <div className="flex h-screen w-screen overflow-hidden bg-[var(--bg)] text-[var(--text)] select-none">
@@ -1460,19 +1511,7 @@ function PustakHubAppContent() {
         onToggleTheme={handleToggleQuickTheme}
         syncStatusLabel={sidebarSyncLabel}
         isSyncing={syncBanner.status === 'syncing'}
-        activePage={
-          isVocabOpen
-            ? 'vocab'
-            : isQuotesHubOpen
-              ? 'quotes'
-              : isCuratedPageOpen
-                ? 'curated'
-                : isGenresPageOpen
-                  ? 'genres'
-                  : isBinOpen
-                    ? 'bin'
-                    : 'library'
-        }
+        activePage={activePage}
         isOpen={isSidebarOpen}
         onToggleSidebar={handleToggleSidebar}
         onSetOpen={setIsSidebarOpen}
@@ -1482,6 +1521,10 @@ function PustakHubAppContent() {
 
       {/* Main Area */}
       <div className="flex-1 flex flex-col h-full min-w-0 overflow-hidden relative">
+        <WorkspaceViewport
+          activePage={activePage}
+          renderHome={() => (
+            <>
         {/* Topbar */}
         <Topbar
           title={pageTitle}
@@ -1874,99 +1917,104 @@ function PustakHubAppContent() {
             </>
           )}
         </main>
-
-        {/* Dedicated Workspace Pages (Keep bottom menu bar & left sidebar accessible) */}
-        <Suspense fallback={null}>
-          {isCuratedPageOpen && (
-            <CuratedPage
-              onBack={() => setIsCuratedPageOpen(false)}
-              books={activeBooks}
-              shelves={activeShelves}
-              initialShelfId={curatedInitialShelfId}
-              onAddShelf={handleAddShelf}
-              onUpdateShelf={handleUpdateShelf}
-              onDeleteShelf={handleDeleteShelf}
-              onToggleBookInShelf={handleToggleBookInShelf}
-              onSelectBook={handleSelectBook}
-              onApplyFilterInLibrary={handleSelectFilter}
-              showToast={showToast}
-            />
+            </>
           )}
+          renderWorkspace={(page) => (
+            <>
+              {page === 'curated' && (
+                <CuratedPage
+                  onBack={() => startTransition(() => setIsCuratedPageOpen(false))}
+                  books={activeBooks}
+                  shelves={activeShelves}
+                  initialShelfId={curatedInitialShelfId}
+                  onAddShelf={handleAddShelf}
+                  onUpdateShelf={handleUpdateShelf}
+                  onDeleteShelf={handleDeleteShelf}
+                  onToggleBookInShelf={handleToggleBookInShelf}
+                  onSelectBook={handleSelectBook}
+                  onApplyFilterInLibrary={handleSelectFilter}
+                  showToast={showToast}
+                />
+              )}
 
-          {isGenresPageOpen && (
-            <GenresPage
-              onBack={() => setIsGenresPageOpen(false)}
-              books={activeBooks}
-              genres={genres}
-              initialGenre={genresInitialGenre}
-              onRenameGenre={handleRenameGenre}
-              onDeleteGenre={handleDeleteGenre}
-              onSelectBook={handleSelectBook}
-              onApplyFilterInLibrary={handleSelectFilter}
-            />
-          )}
+              {page === 'genres' && (
+                <GenresPage
+                  onBack={() => startTransition(() => setIsGenresPageOpen(false))}
+                  books={activeBooks}
+                  genres={genres}
+                  initialGenre={genresInitialGenre}
+                  onRenameGenre={handleRenameGenre}
+                  onDeleteGenre={handleDeleteGenre}
+                  onSelectBook={handleSelectBook}
+                  onApplyFilterInLibrary={handleSelectFilter}
+                />
+              )}
 
-          {isVocabOpen && (
-            <VocabPage
-              onBack={() => setIsVocabOpen(false)}
-              vocabWords={combinedVocabWords}
-              onUpdateVocab={(words) => {
-                const nowMs = Date.now();
-                const stamped = words.map((w) => ensureVocabTimestamp(w, nowMs));
-                const incomingMap = new Map(stamped.map((w) => [w.id, w]));
-                setCustomVocabWords((prev) => {
-                  const merged = new Map(prev.map((w) => [w.id, w]));
-                  for (const w of stamped) {
-                    merged.set(w.id, w);
-                  }
-                  return Array.from(merged.values());
-                });
-                setBooks((prevBooks) =>
-                  prevBooks.map((b) => {
-                    if (!b.vocabWords?.length) return b;
-                    let changed = false;
-                    const nextVocab = b.vocabWords.map((v) => {
-                      const updated = incomingMap.get(v.id);
-                      if (updated && updated.deletedAt && !v.deletedAt) {
-                        changed = true;
-                        return { ...v, deletedAt: updated.deletedAt, updatedAt: nowMs };
+              {page === 'vocab' && (
+                <VocabPage
+                  onBack={() => startTransition(() => setIsVocabOpen(false))}
+                  vocabWords={combinedVocabWords}
+                  onUpdateVocab={(words) => {
+                    const nowMs = Date.now();
+                    const stamped = words.map((w) => ensureVocabTimestamp(w, nowMs));
+                    const incomingMap = new Map(stamped.map((w) => [w.id, w]));
+                    setCustomVocabWords((prev) => {
+                      const merged = new Map(prev.map((w) => [w.id, w]));
+                      for (const w of stamped) {
+                        merged.set(w.id, w);
                       }
-                      return v;
+                      return Array.from(merged.values());
                     });
-                    return changed ? { ...b, vocabWords: nextVocab, updatedAt: nowMs } : b;
-                  })
-                );
-              }}
-              showToast={showToast}
-            />
-          )}
+                    setBooks((prevBooks) =>
+                      prevBooks.map((b) => {
+                        if (!b.vocabWords?.length) return b;
+                        let changed = false;
+                        const nextVocab = b.vocabWords.map((v) => {
+                          const updated = incomingMap.get(v.id);
+                          if (updated && updated.deletedAt && !v.deletedAt) {
+                            changed = true;
+                            return { ...v, deletedAt: updated.deletedAt, updatedAt: nowMs };
+                          }
+                          return v;
+                        });
+                        return changed ? { ...b, vocabWords: nextVocab, updatedAt: nowMs } : b;
+                      })
+                    );
+                  }}
+                  showToast={showToast}
+                />
+              )}
 
-          {isQuotesHubOpen && (
-            <QuotesHubPage
-              onBack={() => setIsQuotesHubOpen(false)}
-              books={activeBooks}
-              onUpdateBook={handleSaveBook}
-              onSelectBook={(b) => {
-                setIsQuotesHubOpen(false);
-                setSelectedBook(b);
-              }}
-              showToast={showToast}
-            />
-          )}
+              {page === 'quotes' && (
+                <QuotesHubPage
+                  onBack={() => startTransition(() => setIsQuotesHubOpen(false))}
+                  books={activeBooks}
+                  onUpdateBook={handleSaveBook}
+                  onSelectBook={(b) => {
+                    startTransition(() => {
+                      setIsQuotesHubOpen(false);
+                      setSelectedBook(b);
+                    });
+                  }}
+                  showToast={showToast}
+                />
+              )}
 
-          {isBinOpen && (
-            <BinPage
-              onBack={() => setIsBinOpen(false)}
-              trashedBooks={trashedBooks}
-              trashedShelves={trashedShelves}
-              onRestoreBook={handleRestoreBook}
-              onDeleteBookForever={handleDeleteBookForever}
-              onRestoreShelf={handleRestoreShelf}
-              onDeleteShelfForever={handleDeleteShelfForever}
-              onEmptyBin={handleEmptyBin}
-            />
+              {page === 'bin' && (
+                <BinPage
+                  onBack={() => startTransition(() => setIsBinOpen(false))}
+                  trashedBooks={trashedBooks}
+                  trashedShelves={trashedShelves}
+                  onRestoreBook={handleRestoreBook}
+                  onDeleteBookForever={handleDeleteBookForever}
+                  onRestoreShelf={handleRestoreShelf}
+                  onDeleteShelfForever={handleDeleteShelfForever}
+                  onEmptyBin={handleEmptyBin}
+                />
+              )}
+            </>
           )}
-        </Suspense>
+        />
       </div>
 
       {/* EhsaanPlay Blurred-Backdrop Book Preview Sheet */}
