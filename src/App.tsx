@@ -36,6 +36,8 @@ import { BookCardList } from './components/BookCardList';
 import { AuthorSeriesHubsView } from './components/AuthorSeriesHubsView';
 import { BookshelvesView } from './components/BookshelvesView';
 import { BookPreviewModal } from './components/BookPreviewModal';
+import { UpdateProgressSheet, ShowToastFn } from './components/UpdateProgressSheet';
+import { getBookProgressPercent } from './utils/bookProgress';
 import { M3ShapeBadge } from './components/M3Shapes';
 import type { ScreenView } from './components/SettingsModal';
 import { AuthProvider } from './context/AuthContext';
@@ -148,6 +150,7 @@ function PustakHubAppContent() {
   const [editingBook, setEditingBook] = useState<Book | null>(null);
   const [previewBook, setPreviewBook] = useState<Book | null>(null);
   const [selectedBook, setSelectedBook] = useState<Book | null>(null);
+  const [progressSheetBook, setProgressSheetBook] = useState<Book | null>(null);
   const [isGoalModalOpen, setIsGoalModalOpen] = useState(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [settingsInitialScreen, setSettingsInitialScreen] = useState<ScreenView>('main');
@@ -186,7 +189,12 @@ function PustakHubAppContent() {
   }, [customVocabWords]);
 
   // Toast
-  const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [toastState, setToastState] = useState<{
+    message: string;
+    actionLabel?: string;
+    onAction?: () => void;
+  } | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
   const isFirstBooksRender = useRef(true);
   const isFirstShelvesRender = useRef(true);
   const latestBooksRef = useRef(books);
@@ -370,11 +378,31 @@ function PustakHubAppContent() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const showToast = useCallback((msg: string) => {
-    setToastMessage(msg);
-    setTimeout(() => {
-      setToastMessage((current) => (current === msg ? null : current));
-    }, 2800);
+  const showToast: ShowToastFn = useCallback((msg, options) => {
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+      toastTimerRef.current = null;
+    }
+    const duration = options?.durationMs ?? 2800;
+    const wrappedAction = options?.onAction
+      ? () => {
+          if (toastTimerRef.current !== null) {
+            window.clearTimeout(toastTimerRef.current);
+            toastTimerRef.current = null;
+          }
+          setToastState(null);
+          options.onAction?.();
+        }
+      : undefined;
+    setToastState({
+      message: msg,
+      actionLabel: options?.actionLabel,
+      onAction: wrappedAction,
+    });
+    toastTimerRef.current = window.setTimeout(() => {
+      setToastState((current) => (current?.message === msg ? null : current));
+      toastTimerRef.current = null;
+    }, duration);
   }, []);
 
   useEffect(() => {
@@ -951,9 +979,7 @@ function PustakHubAppContent() {
       if (sortBy === 'author') return (a.author || '').localeCompare(b.author || '');
       if (sortBy === 'author_desc') return (b.author || '').localeCompare(a.author || '');
       if (sortBy === 'progress') {
-        const pctA = a.totalPages > 0 ? a.pagesRead / a.totalPages : 0;
-        const pctB = b.totalPages > 0 ? b.pagesRead / b.totalPages : 0;
-        return pctB - pctA;
+        return getBookProgressPercent(b) - getBookProgressPercent(a);
       }
       if (sortBy === 'rating') return (b.rating || 0) - (a.rating || 0);
       if (sortBy === 'start') return (b.startDate || '').localeCompare(a.startDate || '');
@@ -1006,11 +1032,11 @@ function PustakHubAppContent() {
     return currentFilter;
   }, [currentFilter, activeShelf]);
 
-  // Handlers (All stamp updatedAt ISO timestamps for silent LWW sync)
+  // Handlers (All stamp updatedAt timestamps for silent LWW sync)
   const handleSaveBook = (rawBook: Book) => {
     const book: Book = {
       ...rawBook,
-      updatedAt: new Date().toISOString(),
+      updatedAt: typeof rawBook.updatedAt === 'number' ? rawBook.updatedAt : Date.now(),
       deletedAt: rawBook.deletedAt ?? null,
     };
     setBooks((prev) => {
@@ -1029,6 +1055,9 @@ function PustakHubAppContent() {
     if (previewBook && previewBook.id === book.id) {
       setPreviewBook(book);
     }
+    if (progressSheetBook && progressSheetBook.id === book.id) {
+      setProgressSheetBook(book);
+    }
   };
 
   const handleImportBooks = (newBooks: Book[]) => {
@@ -1036,36 +1065,6 @@ function PustakHubAppContent() {
     const stamped = newBooks.map((b) => ensureBookTimestamp(b, nowIso));
     setBooks((prev) => dedupeBooksById([...stamped, ...prev]));
   };
-
-  const handleQuickAddPages = useCallback((bookId: string, delta: number) => {
-    const nowIso = new Date().toISOString();
-    setBooks((prev) =>
-      prev.map((b) => {
-        if (b.id !== bookId) return b;
-        const total = b.totalPages || 0;
-        const nextPages = Math.max(
-          0,
-          total > 0 ? Math.min(total, (b.pagesRead || 0) + delta) : (b.pagesRead || 0) + delta
-        );
-        const newStatus =
-          total > 0 && nextPages >= total
-            ? 'completed'
-            : nextPages > 0 && b.status === 'planned'
-              ? 'reading'
-              : b.status;
-        return {
-          ...b,
-          pagesRead: nextPages,
-          status: newStatus,
-          finishDate:
-            newStatus === 'completed' && !b.finishDate
-              ? new Date().toISOString().split('T')[0]
-              : b.finishDate,
-          updatedAt: nowIso,
-        };
-      })
-    );
-  }, []);
 
   const handleSelectBook = useCallback((book: Book) => {
     setSelectedBook(book);
@@ -1342,6 +1341,7 @@ function PustakHubAppContent() {
   const anyModalOpen = Boolean(
     previewBook ||
       selectedBook ||
+      progressSheetBook ||
       isAddModalOpen ||
       isSettingsOpen ||
       isGoalModalOpen ||
@@ -1808,7 +1808,7 @@ function PustakHubAppContent() {
                       book={book}
                       index={idx}
                       onSelect={handleSelectBook}
-                      onQuickAddPages={handleQuickAddPages}
+                      onOpenProgressSheet={setProgressSheetBook}
                     />
                   ))}
                 </div>
@@ -2076,8 +2076,20 @@ function PustakHubAppContent() {
         )}
       </Suspense>
 
+      {/* Safe Update Progress Sheet */}
+      <UpdateProgressSheet
+        book={progressSheetBook}
+        onClose={() => setProgressSheetBook(null)}
+        onUpdateBook={handleSaveBook}
+        showToast={showToast}
+      />
+
       {/* Toast */}
-      <Toast message={toastMessage} />
+      <Toast
+        message={toastState?.message ?? null}
+        actionLabel={toastState?.actionLabel}
+        onAction={toastState?.onAction}
+      />
     </div>
     </AppLogoProvider>
   );

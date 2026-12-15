@@ -1,7 +1,8 @@
 import React, { memo } from 'react';
-import { Plus, Star } from 'lucide-react';
+import { SlidersHorizontal, Star } from 'lucide-react';
 import { Book } from '../types/book';
 import { useBookCover } from '../utils/fileStore';
+import { getBookProgressPercent } from '../utils/bookProgress';
 import { statusBadge, coverGradientClasses } from './BookCardGrid';
 
 interface BookCardListProps {
@@ -9,21 +10,18 @@ interface BookCardListProps {
   index: number;
   onSelect?: (book: Book) => void;
   onClick?: () => void;
-  onQuickAddPages?: (bookId: string, delta: number) => void;
+  onOpenProgressSheet?: (book: Book) => void;
 }
 
 /**
  * Minimal Unified List Card (Merges Brief & Full):
  * Compact shortened 5:7 cover, essential metadata, crisp progress strip,
- * and direct +10p quick action without noisy clutter.
+ * and safe Update progress sheet trigger.
  */
 export const BookCardList: React.FC<BookCardListProps> = memo(
-  ({ book, index, onSelect, onClick, onQuickAddPages }) => {
+  ({ book, index, onSelect, onClick, onOpenProgressSheet }) => {
     const { src: coverSrc } = useBookCover(book);
-    const percent =
-      book.totalPages > 0
-        ? Math.min(100, Math.round(((book.pagesRead || 0) / book.totalPages) * 100))
-        : 0;
+    const percent = getBookProgressPercent(book);
     const isDone = book.status === 'completed';
     const colorClass = coverGradientClasses[index % coverGradientClasses.length];
     const displayRating =
@@ -106,7 +104,7 @@ export const BookCardList: React.FC<BookCardListProps> = memo(
             )}
           </div>
 
-          {/* Row 3: Slim Progress Strip + Quick Actions */}
+          {/* Row 3: Slim Progress Strip + Update Progress Trigger */}
           <div className="flex items-center justify-between gap-2 pt-0.5">
             <div className="flex items-center gap-2 flex-1 min-w-0">
               <div className="relative flex-1 h-1.5 bg-[var(--surface3)] rounded-full overflow-hidden max-w-[180px]">
@@ -118,24 +116,30 @@ export const BookCardList: React.FC<BookCardListProps> = memo(
                 />
               </div>
               <span className="text-[9.5px] sm:text-[10px] text-[var(--text3)] font-mono tabular-nums shrink-0">
-                {book.pagesRead || 0}/{book.totalPages || '?'}p
-                <span className="ml-1 font-semibold text-[var(--text2)]">{percent}%</span>
+                {book.totalPages > 0 ? (
+                  <>
+                    {book.pagesRead || 0}/{book.totalPages}p
+                    <span className="ml-1 font-semibold text-[var(--text2)]">{percent}%</span>
+                  </>
+                ) : (
+                  <span className="font-semibold text-[var(--text2)]">{percent}%</span>
+                )}
               </span>
             </div>
 
-            {onQuickAddPages && !isDone && (
+            {onOpenProgressSheet && (
               <div
                 className="flex items-center gap-1 shrink-0"
                 onClick={(e) => e.stopPropagation()}
               >
                 <button
                   type="button"
-                  onClick={() => onQuickAddPages(book.id, 10)}
-                  title="Add 10 pages"
-                  className="m3-press px-2 py-0.5 rounded-full bg-[var(--surface2)] hover:bg-[var(--surface3)] border border-[var(--border)] text-[10px] font-mono font-semibold text-[var(--amber)] flex items-center gap-0.5 cursor-pointer"
+                  onClick={() => onOpenProgressSheet(book)}
+                  title="Update progress"
+                  className="m3-press px-2 py-0.5 rounded-full bg-[var(--surface2)] hover:bg-[var(--surface3)] border border-[var(--border)] text-[10px] font-semibold text-[var(--amber)] flex items-center gap-1 cursor-pointer"
                 >
-                  <Plus className="w-2.5 h-2.5" />
-                  <span>10p</span>
+                  <SlidersHorizontal className="w-2.5 h-2.5" />
+                  <span>Update</span>
                 </button>
               </div>
             )}

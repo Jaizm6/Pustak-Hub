@@ -8,8 +8,7 @@ import {
   Clock,
   Bookmark,
   PauseCircle,
-  Plus,
-  Minus,
+  SlidersHorizontal,
   ArrowUpRight,
   Heart,
   BookMarked,
@@ -19,8 +18,14 @@ import { Book, BookStatus, Shelf } from '../types/book';
 import { useBookCover, setBookCover, isBookAssetsAvailable } from '../utils/fileStore';
 import { compressCoverUrl, isHttpsCoverUrl } from '../utils/storage';
 import { fetchVerifiedBookMetadata } from '../utils/googleBooks';
+import {
+  applyProgressUndo,
+  getBookProgressPercent,
+  updateBookProgress,
+} from '../utils/bookProgress';
 import { coverGradientClasses } from './BookCardGrid';
 import { OpenBookMenu } from './OpenBookMenu';
+import { ShowToastFn, UpdateProgressSheet } from './UpdateProgressSheet';
 
 interface BookPreviewModalProps {
   book: Book | null;
@@ -30,7 +35,7 @@ interface BookPreviewModalProps {
   onEditBook: (book: Book) => void;
   shelves: Shelf[];
   onToggleBookInShelf: (bookId: string, shelfId: string) => void;
-  showToast: (msg: string) => void;
+  showToast: ShowToastFn;
 }
 
 const STATUS_OPTIONS: Array<{
@@ -62,10 +67,12 @@ export const BookPreviewModal: React.FC<BookPreviewModalProps> = ({
 }) => {
   const [showShelfPicker, setShowShelfPicker] = useState(false);
   const [isFetchingCover, setIsFetchingCover] = useState(false);
+  const [isProgressSheetOpen, setIsProgressSheetOpen] = useState(false);
   const { src: coverSrc, isMissingLocalCover } = useBookCover(book);
 
   useEffect(() => {
     setShowShelfPicker(false);
+    setIsProgressSheetOpen(false);
   }, [book?.id]);
 
   if (!book) return null;
@@ -101,10 +108,7 @@ export const BookPreviewModal: React.FC<BookPreviewModalProps> = ({
     }
   };
 
-  const percent =
-    book.totalPages > 0
-      ? Math.min(100, Math.round(((book.pagesRead || 0) / book.totalPages) * 100))
-      : 0;
+  const percent = getBookProgressPercent(book);
   const customShelves = shelves.filter((s) => !s.isSmart && !s.rule);
 
   const metaParts: string[] = [];
@@ -116,56 +120,38 @@ export const BookPreviewModal: React.FC<BookPreviewModalProps> = ({
   }
 
   const handleStatusChange = (status: BookStatus) => {
-    const pagesRead =
-      status === 'completed' && book.totalPages > 0 ? book.totalPages : book.pagesRead;
-    const finishDate =
-      status === 'completed' && !book.finishDate
-        ? new Date().toISOString().split('T')[0]
-        : book.finishDate;
-    onUpdateBook({
-      ...book,
-      status,
-      pagesRead,
-      finishDate,
+    const res = updateBookProgress(book, { status });
+    if (!res.changed) return;
+    onUpdateBook(res.book);
+    const label = STATUS_OPTIONS.find((o) => o.id === res.book.status)?.label || res.book.status;
+    showToast(`Moved to ${label}`, {
+      durationMs: 8000,
+      actionLabel: 'Undo',
+      onAction: () => {
+        onUpdateBook(applyProgressUndo(res.book, res.undoSnapshot));
+        showToast('Status change undone');
+      },
     });
-    const label = STATUS_OPTIONS.find((o) => o.id === status)?.label || status;
-    showToast(`Moved to ${label}`);
   };
 
   const handleRatingChange = (rating: number) => {
-    const nextRating = Math.max(0, Math.min(5, Math.round(rating * 2) / 2));
-    onUpdateBook({ ...book, rating: nextRating });
-    showToast(nextRating > 0 ? `Rated ${nextRating.toFixed(1)} ★` : 'Rating cleared');
+    const res = updateBookProgress(book, { rating });
+    if (!res.changed) return;
+    onUpdateBook(res.book);
+    showToast(res.book.rating > 0 ? `Rated ${res.book.rating.toFixed(1)} ★` : 'Rating cleared', {
+      durationMs: 8000,
+      actionLabel: 'Undo',
+      onAction: () => {
+        onUpdateBook(applyProgressUndo(res.book, res.undoSnapshot));
+        showToast('Rating change undone');
+      },
+    });
   };
 
   const handleToggleFavorite = () => {
     const nextFav = !book.isFavorite;
     onUpdateBook({ ...book, isFavorite: nextFav });
     showToast(nextFav ? 'Added to Favorites' : 'Removed from Favorites');
-  };
-
-  const handleAdjustPages = (delta: number) => {
-    const total = book.totalPages || 0;
-    const nextPages = Math.max(
-      0,
-      total > 0 ? Math.min(total, (book.pagesRead || 0) + delta) : (book.pagesRead || 0) + delta
-    );
-    const nextStatus: BookStatus =
-      total > 0 && nextPages >= total
-        ? 'completed'
-        : nextPages > 0 && book.status === 'planned'
-          ? 'reading'
-          : book.status;
-
-    onUpdateBook({
-      ...book,
-      pagesRead: nextPages,
-      status: nextStatus,
-      finishDate:
-        nextStatus === 'completed' && !book.finishDate
-          ? new Date().toISOString().split('T')[0]
-          : book.finishDate,
-    });
   };
 
   return (
@@ -445,52 +431,36 @@ export const BookPreviewModal: React.FC<BookPreviewModalProps> = ({
             )}
           </div>
 
-          {/* Quiet Reading Progress Adjuster */}
+          {/* Read-Only Reading Progress Summary + Update Progress Sheet Trigger */}
           <div className="pt-4 space-y-2.5">
             <div className="flex items-center justify-between text-xs">
               <span className="font-semibold text-[var(--text3)]">Progress</span>
               <span className="font-mono font-semibold text-[var(--text2)] tabular-nums">
-                {book.pagesRead || 0} / {book.totalPages || '?'} pages ({percent}%)
+                {book.totalPages > 0
+                  ? `${book.pagesRead || 0} / ${book.totalPages} pages (${percent}%)`
+                  : `${percent}%`}
               </span>
             </div>
 
-            <input
-              type="range"
-              min={0}
-              max={Math.max(1, book.totalPages || 300)}
-              value={book.pagesRead || 0}
-              onChange={(e) => {
-                const val = parseInt(e.target.value, 10) || 0;
-                handleAdjustPages(val - (book.pagesRead || 0));
-              }}
-              className="w-full accent-[var(--amber)] cursor-pointer h-1.5"
-            />
+            <div className="w-full h-2 rounded-full bg-[var(--surface2)] overflow-hidden">
+              <div
+                className={`h-full rounded-full transition-all duration-200 ${
+                  book.status === 'completed' ? 'bg-[var(--amber)]' : 'bg-emerald-400'
+                }`}
+                style={{ width: `${percent}%` }}
+              />
+            </div>
 
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => handleAdjustPages(-10)}
-                  className="m3-press px-2.5 py-1 rounded-lg bg-[var(--surface2)] hover:bg-[var(--surface3)] text-[11px] font-mono text-[var(--text2)] inline-flex items-center gap-1 cursor-pointer"
-                >
-                  <Minus className="w-3 h-3" /> 10p
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleAdjustPages(10)}
-                  className="m3-press px-2.5 py-1 rounded-lg bg-[var(--surface2)] hover:bg-[var(--surface3)] text-[11px] font-mono text-[var(--amber)] inline-flex items-center gap-1 cursor-pointer"
-                >
-                  <Plus className="w-3 h-3" /> 10p
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleAdjustPages(25)}
-                  className="m3-press px-2.5 py-1 rounded-lg bg-[var(--surface2)] hover:bg-[var(--surface3)] text-[11px] font-mono text-[var(--amber)] inline-flex items-center gap-1 cursor-pointer"
-                >
-                  <Plus className="w-3 h-3" /> 25p
-                </button>
-              </div>
-              {book.status !== 'completed' && book.totalPages > 0 && (
+            <div className="flex items-center justify-between gap-2 pt-0.5">
+              <button
+                type="button"
+                onClick={() => setIsProgressSheetOpen(true)}
+                className="m3-press px-3.5 py-2 rounded-full bg-[var(--surface2)] hover:bg-[var(--surface3)] border border-[var(--border)] text-xs font-bold text-[var(--amber)] inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <SlidersHorizontal className="w-3.5 h-3.5" />
+                <span>Update progress</span>
+              </button>
+              {book.status !== 'completed' && (
                 <button
                   type="button"
                   onClick={() => handleStatusChange('completed')}
@@ -503,6 +473,13 @@ export const BookPreviewModal: React.FC<BookPreviewModalProps> = ({
           </div>
         </div>
       </div>
+
+      <UpdateProgressSheet
+        book={isProgressSheetOpen ? book : null}
+        onClose={() => setIsProgressSheetOpen(false)}
+        onUpdateBook={onUpdateBook}
+        showToast={showToast}
+      />
     </div>
   );
 };

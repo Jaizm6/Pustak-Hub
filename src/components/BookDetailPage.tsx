@@ -19,7 +19,7 @@ import {
   CheckCircle2,
   PauseCircle,
   Plus,
-  Minus,
+  SlidersHorizontal,
   Edit3,
   Sparkles,
   Check,
@@ -50,9 +50,15 @@ import {
   isBookAssetsAvailable,
 } from '../utils/fileStore';
 import { GLOBAL_GENRES } from '../utils/genres';
+import {
+  applyProgressUndo,
+  getBookProgressPercent,
+  updateBookProgress,
+} from '../utils/bookProgress';
 import { BookCardGrid, coverGradientClasses } from './BookCardGrid';
 import { M3ExpressiveLoader } from './M3Shapes';
 import { OpenBookMenu } from './OpenBookMenu';
+import { ShowToastFn, UpdateProgressSheet } from './UpdateProgressSheet';
 
 interface BookDetailPageProps {
   book: Book;
@@ -64,7 +70,7 @@ interface BookDetailPageProps {
   onSelectRelatedBook?: (book: Book) => void;
   onFilterByAuthor?: (author: string) => void;
   onFilterBySeries?: (series: string) => void;
-  showToast: (msg: string) => void;
+  showToast: ShowToastFn;
   shelves?: Shelf[];
 }
 
@@ -84,8 +90,6 @@ const STATUS_LABELS: Record<BookStatus, string> = {
   abandoned: 'Dropped',
 };
 
-const QUICK_PAGE_STEPS = [1, 5, 10, 25];
-
 export const BookDetailPage: React.FC<BookDetailPageProps> = ({
   book,
   allBooks = [],
@@ -104,14 +108,8 @@ export const BookDetailPage: React.FC<BookDetailPageProps> = ({
   const [synopsisDraft, setSynopsisDraft] = useState(book.synopsis || '');
   const [isFetchingSynopsis, setIsFetchingSynopsis] = useState(false);
 
-  // Precision progress controls
-  const [pagesRead, setPagesRead] = useState(book.pagesRead || 0);
-  const [totalPages, setTotalPages] = useState(book.totalPages || 0);
-  const [progressMode, setProgressMode] = useState<'pages' | 'percent'>('pages');
-  const [pageInputDraft, setPageInputDraft] = useState(String(book.pagesRead || 0));
-  const [customDeltaDraft, setCustomDeltaDraft] = useState('');
-  const [isEditingTotalPages, setIsEditingTotalPages] = useState(false);
-  const [totalPagesDraft, setTotalPagesDraft] = useState(String(book.totalPages || 0));
+  // Safe Update Progress sheet visibility
+  const [isProgressSheetOpen, setIsProgressSheetOpen] = useState(false);
 
   // Cover visual state & picker modal
   const { src: coverSrc, isMissingLocalCover } = useBookCover(book);
@@ -160,10 +158,6 @@ export const BookDetailPage: React.FC<BookDetailPageProps> = ({
   const autoFetchedBookIdsRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
-    setPagesRead(book.pagesRead || 0);
-    setTotalPages(book.totalPages || 0);
-    setPageInputDraft(String(book.pagesRead || 0));
-    setTotalPagesDraft(String(book.totalPages || 0));
     setNotes(book.notes || '');
     setSynopsisDraft(book.synopsis || '');
     setIsSynopsisExpanded(false);
@@ -175,26 +169,15 @@ export const BookDetailPage: React.FC<BookDetailPageProps> = ({
     setCoverSearchQuery(book.title);
     setCoverCandidates([]);
     setBrokenCandidateIds(new Set());
-    setIsEditingTotalPages(false);
+    setIsProgressSheetOpen(false);
     if (scrollRef.current) {
       scrollRef.current.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
     }
   }, [book.id]);
 
   useEffect(() => {
-    setPagesRead(book.pagesRead || 0);
-    setTotalPages(book.totalPages || 0);
     setNotes(book.notes || '');
-    if (progressMode === 'pages') {
-      setPageInputDraft(String(book.pagesRead || 0));
-    } else {
-      const pct =
-        book.totalPages > 0
-          ? Math.min(100, Math.round(((book.pagesRead || 0) / book.totalPages) * 100))
-          : 0;
-      setPageInputDraft(String(pct));
-    }
-  }, [book.pagesRead, book.totalPages, book.notes, progressMode]);
+  }, [book.notes]);
 
   useEffect(() => {
     setCoverBroken(false);
@@ -269,9 +252,9 @@ export const BookDetailPage: React.FC<BookDetailPageProps> = ({
     setShowStickyTitle(scrollRef.current.scrollTop > 180);
   };
 
-  const percent =
-    totalPages > 0 ? Math.min(100, Math.round((pagesRead / totalPages) * 100)) : 0;
-  const pagesRemaining = totalPages > 0 ? Math.max(0, totalPages - pagesRead) : null;
+  const percent = getBookProgressPercent(book);
+  const pagesRemaining =
+    book.totalPages > 0 ? Math.max(0, book.totalPages - (book.pagesRead || 0)) : null;
   const isDone = book.status === 'completed';
   const assignedShelves = shelves.filter((s) => !s.deletedAt && !s.rule && (book.shelves || []).includes(s.id));
   const customShelves = shelves.filter((s) => !s.deletedAt && !s.rule && !s.isSmart);
@@ -417,98 +400,23 @@ export const BookDetailPage: React.FC<BookDetailPageProps> = ({
     onUpdateBook({ ...book, [field]: value });
   };
 
-  const commitPagesProgress = (nextPagesRaw: number, nextTotalRaw?: number) => {
-    const resolvedTotal = nextTotalRaw !== undefined ? Math.max(0, nextTotalRaw) : totalPages;
-    const clampedPages = Math.max(
-      0,
-      resolvedTotal > 0 ? Math.min(resolvedTotal, Math.round(nextPagesRaw)) : Math.round(nextPagesRaw)
-    );
-    setPagesRead(clampedPages);
-    if (nextTotalRaw !== undefined) {
-      setTotalPages(resolvedTotal);
-    }
-
-    let nextStatus = book.status;
-    if (resolvedTotal > 0 && clampedPages >= resolvedTotal) {
-      nextStatus = 'completed';
-    } else if (clampedPages > 0 && (book.status === 'planned' || book.status === 'completed')) {
-      nextStatus = 'reading';
-    }
-
-    onUpdateBook({
-      ...book,
-      pagesRead: clampedPages,
-      totalPages: resolvedTotal,
-      status: nextStatus,
-      finishDate:
-        nextStatus === 'completed' && !book.finishDate
-          ? new Date().toISOString().split('T')[0]
-          : book.finishDate,
-    });
-  };
-
-  const handleQuickPagesDelta = (delta: number) => {
-    if (delta === 0) return;
-    commitPagesProgress(pagesRead + delta);
-  };
-
-  const handleCommitExactDraft = () => {
-    const parsed = parseFloat(pageInputDraft);
-    if (isNaN(parsed)) {
-      setPageInputDraft(
-        progressMode === 'pages' ? String(pagesRead) : String(percent)
-      );
-      return;
-    }
-    if (progressMode === 'pages') {
-      commitPagesProgress(parsed);
-    } else {
-      const clampedPct = Math.max(0, Math.min(100, parsed));
-      const baseTotal = totalPages > 0 ? totalPages : 100;
-      const computedPages = Math.round((clampedPct / 100) * baseTotal);
-      commitPagesProgress(computedPages, totalPages > 0 ? totalPages : baseTotal);
-    }
-  };
-
-  const handleApplyCustomDelta = (e: React.FormEvent) => {
-    e.preventDefault();
-    const val = parseInt(customDeltaDraft.trim(), 10);
-    if (isNaN(val) || val === 0) return;
-    commitPagesProgress(pagesRead + val);
-    setCustomDeltaDraft('');
-    showToast(val > 0 ? `Added ${val} ${val === 1 ? 'page' : 'pages'}` : `Subtracted ${Math.abs(val)} pages`);
-  };
-
-  const handleSaveTotalPages = (e: React.FormEvent) => {
-    e.preventDefault();
-    const parsed = parseInt(totalPagesDraft, 10);
-    if (!isNaN(parsed) && parsed > 0) {
-      commitPagesProgress(Math.min(pagesRead, parsed), parsed);
-      showToast(`Total pages set to ${parsed}`);
-    }
-    setIsEditingTotalPages(false);
-  };
-
   const handleStatusChange = (nextStatus: BookStatus) => {
-    const resolvedStatus =
+    const resolvedStatus: BookStatus =
       book.status === nextStatus && (nextStatus === 'planned' || nextStatus === 'completed')
         ? 'reading'
         : nextStatus;
 
-    const nextPages =
-      resolvedStatus === 'completed' && book.totalPages > 0 ? book.totalPages : book.pagesRead;
-    const finishDate =
-      resolvedStatus === 'completed' && !book.finishDate
-        ? new Date().toISOString().split('T')[0]
-        : book.finishDate;
-
-    onUpdateBook({
-      ...book,
-      status: resolvedStatus,
-      pagesRead: nextPages,
-      finishDate,
+    const res = updateBookProgress(book, { status: resolvedStatus });
+    if (!res.changed) return;
+    onUpdateBook(res.book);
+    showToast(`Marked as ${STATUS_LABELS[res.book.status]}`, {
+      durationMs: 8000,
+      actionLabel: 'Undo',
+      onAction: () => {
+        onUpdateBook(applyProgressUndo(res.book, res.undoSnapshot));
+        showToast('Status change undone');
+      },
     });
-    showToast(`Marked as ${STATUS_LABELS[resolvedStatus]}`);
   };
 
   const handleToggleFavorite = () => {
@@ -518,9 +426,17 @@ export const BookDetailPage: React.FC<BookDetailPageProps> = ({
   };
 
   const handleSetRating = (r: number) => {
-    const clamped = Math.max(0, Math.min(5, Math.round(r * 2) / 2));
-    onUpdateBook({ ...book, rating: clamped });
-    showToast(clamped === 0 ? 'Rating cleared' : `Rated ${clamped.toFixed(1)} ★`);
+    const res = updateBookProgress(book, { rating: r });
+    if (!res.changed) return;
+    onUpdateBook(res.book);
+    showToast(res.book.rating === 0 ? 'Rating cleared' : `Rated ${res.book.rating.toFixed(1)} ★`, {
+      durationMs: 8000,
+      actionLabel: 'Undo',
+      onAction: () => {
+        onUpdateBook(applyProgressUndo(res.book, res.undoSnapshot));
+        showToast('Rating change undone');
+      },
+    });
   };
 
   const handleSaveSynopsis = () => {
@@ -1497,8 +1413,8 @@ export const BookDetailPage: React.FC<BookDetailPageProps> = ({
                 )}
               </header>
 
-              {/* 2. Customizable Reading Progress Studio */}
-              <section className="rounded-[24px] bg-[var(--surface)]/80 border border-[var(--border)] p-5 sm:p-6 space-y-5">
+              {/* 2. Reading Progress Card (Updates only via UpdateProgressSheet) */}
+              <section className="rounded-[24px] bg-[var(--surface)]/80 border border-[var(--border)] p-5 sm:p-6 space-y-4">
                 <div className="flex items-center justify-between gap-3 flex-wrap">
                   <div className="space-y-0.5">
                     <div className="flex items-center gap-2">
@@ -1506,10 +1422,14 @@ export const BookDetailPage: React.FC<BookDetailPageProps> = ({
                       <span className="text-xs text-[var(--text3)]">· {STATUS_LABELS[book.status]}</span>
                     </div>
                     <div className="text-xs text-[var(--text3)] font-mono tabular-nums flex items-center gap-2 flex-wrap">
-                      <span>
-                        Page <strong className="text-[var(--text)]">{pagesRead}</strong> of{' '}
-                        {totalPages > 0 ? totalPages : '—'}
-                      </span>
+                      {book.totalPages > 0 ? (
+                        <span>
+                          Page <strong className="text-[var(--text)]">{book.pagesRead || 0}</strong> of{' '}
+                          {book.totalPages}
+                        </span>
+                      ) : (
+                        <span>Total pages unknown</span>
+                      )}
                       <span aria-hidden="true" className="opacity-45">·</span>
                       <span className="text-[var(--amber)] font-semibold">{percent}%</span>
                       {pagesRemaining !== null && pagesRemaining > 0 && (
@@ -1521,186 +1441,24 @@ export const BookDetailPage: React.FC<BookDetailPageProps> = ({
                     </div>
                   </div>
 
-                  {/* Pages / % Entry Mode Switcher + Total Pages Editor Trigger */}
-                  <div className="flex items-center gap-2">
-                    <div className="inline-flex rounded-full bg-[var(--surface2)]/90 border border-[var(--border)] p-0.5 text-[11px] font-semibold">
-                      <button
-                        type="button"
-                        onClick={() => setProgressMode('pages')}
-                        className={`px-3 py-1 rounded-full cursor-pointer transition-colors ${
-                          progressMode === 'pages'
-                            ? 'bg-[var(--amber)] text-[var(--amber-contrast)] font-bold'
-                            : 'text-[var(--text3)] hover:text-[var(--text)]'
-                        }`}
-                      >
-                        Pages
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setProgressMode('percent')}
-                        className={`px-3 py-1 rounded-full cursor-pointer transition-colors ${
-                          progressMode === 'percent'
-                            ? 'bg-[var(--amber)] text-[var(--amber-contrast)] font-bold'
-                            : 'text-[var(--text3)] hover:text-[var(--text)]'
-                        }`}
-                      >
-                        %
-                      </button>
-                    </div>
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setTotalPagesDraft(String(totalPages || ''));
-                        setIsEditingTotalPages((v) => !v);
-                      }}
-                      className="text-[11px] font-medium text-[var(--text3)] hover:text-[var(--amber)] cursor-pointer transition-colors"
-                    >
-                      {isEditingTotalPages ? 'Close' : 'Total pages'}
-                    </button>
-                  </div>
-                </div>
-
-                {/* Interactive Smooth Scrubber */}
-                <div className="space-y-1.5">
-                  <div className="relative h-2.5 w-full rounded-full bg-[var(--surface2)] overflow-hidden">
-                    <div
-                      className={`h-full rounded-full transition-all duration-200 ${
-                        isDone ? 'bg-[var(--amber)]' : 'bg-emerald-400'
-                      }`}
-                      style={{ width: `${percent}%` }}
-                    />
-                    <input
-                      type="range"
-                      aria-label="Reading progress scrubber"
-                      min={0}
-                      max={Math.max(1, totalPages || 100)}
-                      value={pagesRead}
-                      onChange={(e) => {
-                        const val = parseInt(e.target.value, 10) || 0;
-                        setPagesRead(val);
-                        setPageInputDraft(
-                          progressMode === 'pages'
-                            ? String(val)
-                            : String(Math.round((val / Math.max(1, totalPages || 100)) * 100))
-                        );
-                      }}
-                      onMouseUp={(e) =>
-                        commitPagesProgress(parseInt((e.target as HTMLInputElement).value, 10) || 0)
-                      }
-                      onTouchEnd={(e) =>
-                        commitPagesProgress(parseInt((e.target as HTMLInputElement).value, 10) || 0)
-                      }
-                      onKeyUp={(e) =>
-                        commitPagesProgress(parseInt((e.target as HTMLInputElement).value, 10) || 0)
-                      }
-                      className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
-                    />
-                  </div>
-                </div>
-
-                {/* Inline Total Pages Editor (Only when clicked) */}
-                {isEditingTotalPages && (
-                  <form
-                    onSubmit={handleSaveTotalPages}
-                    className="m3-animate-in flex items-center gap-2 p-3 rounded-2xl bg-[var(--surface2)]/70"
+                  <button
+                    type="button"
+                    onClick={() => setIsProgressSheetOpen(true)}
+                    className="m3-press px-4 h-9 rounded-full bg-[var(--amber)] hover:bg-[var(--amber-light)] text-[var(--amber-contrast)] text-xs font-extrabold inline-flex items-center gap-1.5 shadow-xs cursor-pointer"
                   >
-                    <span className="text-xs text-[var(--text2)] font-medium">Total book pages:</span>
-                    <input
-                      type="number"
-                      min={1}
-                      autoFocus
-                      value={totalPagesDraft}
-                      onChange={(e) => setTotalPagesDraft(e.target.value)}
-                      className="w-24 bg-[var(--surface)] border border-[var(--border)] focus:border-[var(--amber)] rounded-xl px-3 py-1.5 text-xs font-mono text-[var(--text)] outline-none"
-                    />
-                    <button
-                      type="submit"
-                      className="m3-press px-3.5 py-1.5 rounded-xl bg-[var(--amber)] text-[var(--amber-contrast)] text-xs font-extrabold cursor-pointer ml-auto"
-                    >
-                      Save
-                    </button>
-                  </form>
-                )}
+                    <SlidersHorizontal className="w-3.5 h-3.5" />
+                    <span>Update progress</span>
+                  </button>
+                </div>
 
-                {/* Precision Control Row: Direct -1 / Editable Exact Page / +1 + Custom Session Log */}
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-1">
-                  {/* Direct Precision Stepper */}
-                  <div className="flex items-center gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => handleQuickPagesDelta(-1)}
-                      aria-label="Decrease by 1 page"
-                      className="m3-press w-9 h-9 rounded-xl bg-[var(--surface2)]/85 hover:bg-[var(--surface2)] border border-[var(--border)] text-[var(--text2)] hover:text-[var(--text)] flex items-center justify-center cursor-pointer"
-                    >
-                      <Minus className="w-3.5 h-3.5" />
-                    </button>
-
-                    <div className="flex items-center bg-[var(--bg)]/70 border border-[var(--border)] focus-within:border-[var(--amber)] rounded-xl px-2.5 h-9">
-                      <span className="text-[11px] text-[var(--text3)] mr-1.5 select-none">
-                        {progressMode === 'pages' ? 'Pg' : '%'}
-                      </span>
-                      <input
-                        type="number"
-                        min={0}
-                        max={progressMode === 'percent' ? 100 : undefined}
-                        value={pageInputDraft}
-                        onChange={(e) => setPageInputDraft(e.target.value)}
-                        onBlur={handleCommitExactDraft}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter') {
-                            e.preventDefault();
-                            handleCommitExactDraft();
-                            (e.target as HTMLInputElement).blur();
-                          }
-                        }}
-                        aria-label={progressMode === 'pages' ? 'Current page' : 'Progress percentage'}
-                        className="w-14 bg-transparent text-xs font-mono font-bold text-[var(--text)] text-center outline-none tabular-nums"
-                      />
-                    </div>
-
-                    <button
-                      type="button"
-                      onClick={() => handleQuickPagesDelta(1)}
-                      aria-label="Increase by 1 page"
-                      className="m3-press w-9 h-9 rounded-xl bg-[var(--surface2)]/85 hover:bg-[var(--surface2)] border border-[var(--border)] text-[var(--amber)] flex items-center justify-center cursor-pointer"
-                    >
-                      <Plus className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-
-                  {/* Quick Steps + Custom Delta Input */}
-                  <div className="flex items-center gap-1.5 flex-wrap">
-                    {QUICK_PAGE_STEPS.map((step) => (
-                      <button
-                        key={step}
-                        type="button"
-                        onClick={() => handleQuickPagesDelta(step)}
-                        className="m3-press px-2.5 h-9 rounded-xl bg-[var(--surface2)]/75 hover:bg-[var(--surface2)] border border-[var(--border)] text-xs font-mono font-semibold text-[var(--text2)] hover:text-[var(--amber)] cursor-pointer tabular-nums"
-                      >
-                        +{step}
-                      </button>
-                    ))}
-
-                    <form onSubmit={handleApplyCustomDelta} className="flex items-center gap-1">
-                      <input
-                        type="number"
-                        value={customDeltaDraft}
-                        onChange={(e) => setCustomDeltaDraft(e.target.value)}
-                        placeholder="+ custom"
-                        aria-label="Add custom number of pages"
-                        className="w-[82px] h-9 bg-[var(--bg)]/70 border border-[var(--border)] focus:border-[var(--amber)] rounded-xl px-2.5 text-xs font-mono text-[var(--text)] placeholder:text-[var(--text3)] outline-none tabular-nums"
-                      />
-                      {customDeltaDraft.trim() !== '' && (
-                        <button
-                          type="submit"
-                          className="m3-press h-9 px-3 rounded-xl bg-[var(--amber)] text-[var(--amber-contrast)] text-xs font-extrabold cursor-pointer"
-                        >
-                          Add
-                        </button>
-                      )}
-                    </form>
-                  </div>
+                {/* Read-only Progress Bar */}
+                <div className="relative h-2.5 w-full rounded-full bg-[var(--surface2)] overflow-hidden">
+                  <div
+                    className={`h-full rounded-full transition-all duration-200 ${
+                      isDone ? 'bg-[var(--amber)]' : 'bg-emerald-400'
+                    }`}
+                    style={{ width: `${percent}%` }}
+                  />
                 </div>
               </section>
 
@@ -2840,6 +2598,13 @@ export const BookDetailPage: React.FC<BookDetailPageProps> = ({
           </div>
         </div>
       )}
+
+      <UpdateProgressSheet
+        book={isProgressSheetOpen ? book : null}
+        onClose={() => setIsProgressSheetOpen(false)}
+        onUpdateBook={onUpdateBook}
+        showToast={showToast}
+      />
     </div>
   );
 };

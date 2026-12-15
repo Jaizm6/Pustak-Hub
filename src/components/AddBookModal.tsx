@@ -11,6 +11,7 @@ import {
   Plus,
   PenTool,
   Globe,
+  AlertTriangle,
 } from 'lucide-react';
 import { Book, BookStatus, Shelf } from '../types/book';
 import { compressImage, compressCoverUrl, isDataCoverUrl, isHttpsCoverUrl, uid } from '../utils/storage';
@@ -22,7 +23,14 @@ import {
 } from '../utils/fileStore';
 import { GLOBAL_GENRES } from '../utils/genres';
 import { searchGoogleBooks, GoogleBookResult } from '../utils/googleBooks';
+import {
+  applyProgressUndo,
+  BookProgressChange,
+  updateBookProgress,
+  UpdateBookProgressResult,
+} from '../utils/bookProgress';
 import { M3ShapeBadge, M3ExpressiveLoader } from './M3Shapes';
+import { ShowToastFn } from './UpdateProgressSheet';
 
 interface DroppedItem {
   id: string;
@@ -45,7 +53,7 @@ interface AddBookModalProps {
   onClose: () => void;
   onSaveBook: (book: Book) => void;
   onImportBooks?: (books: Book[]) => void;
-  showToast: (msg: string) => void;
+  showToast: ShowToastFn;
   editingBook?: Book | null;
   initialTab?: 'manual' | 'ingest';
   initialFiles?: File[];
@@ -95,6 +103,7 @@ export const AddBookModal: React.FC<AddBookModalProps> = ({
   const [isOnlineSearching, setIsOnlineSearching] = useState(false);
   const [onlineResults, setOnlineResults] = useState<GoogleBookResult[]>([]);
   const [isCompressingCover, setIsCompressingCover] = useState(false);
+  const [pendingConfirm, setPendingConfirm] = useState<UpdateBookProgressResult | null>(null);
 
   // BookDrop Batch State
   const [dragActive, setDragActive] = useState(false);
@@ -103,6 +112,7 @@ export const AddBookModal: React.FC<AddBookModalProps> = ({
   const dropFileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
+    setPendingConfirm(null);
     if (editingBook) {
       setActiveTab('manual');
       setTitle(editingBook.title || '');
@@ -261,9 +271,8 @@ export const AddBookModal: React.FC<AddBookModalProps> = ({
     showToast(`Applied metadata for "${res.title}" 📚`);
   };
 
-  // Manual Submit
-  const handleManualSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  // Manual Submit (routes all progress/status/date changes through updateBookProgress)
+  const submitManualBook = async (confirmed: boolean = false) => {
     if (!title.trim() || !author.trim()) {
       showToast('Title and Author are required');
       return;
@@ -288,7 +297,10 @@ export const AddBookModal: React.FC<AddBookModalProps> = ({
       storedCoverUrl = undefined;
     }
 
-    const newBook: Book = {
+    const parsedTotalPages = totalPages !== '' ? Math.max(0, Number(totalPages) || 0) : 0;
+    const parsedPagesRead = pagesRead !== '' ? Math.max(0, Number(pagesRead) || 0) : 0;
+
+    const baseBook: Book = {
       ...(editingBook || {}),
       id: bookId,
       title: title.trim(),
@@ -300,11 +312,11 @@ export const AddBookModal: React.FC<AddBookModalProps> = ({
       publisher: publisher.trim() || undefined,
       publishedYear: publishedYear !== '' ? Number(publishedYear) : undefined,
       isbn: isbn.trim() || undefined,
-      totalPages: totalPages !== '' ? Number(totalPages) : 0,
-      pagesRead: pagesRead !== '' ? Number(pagesRead) : 0,
-      status,
-      startDate: startDate || undefined,
-      finishDate: finishDate || undefined,
+      totalPages: editingBook ? editingBook.totalPages : 0,
+      pagesRead: editingBook ? editingBook.pagesRead : 0,
+      status: editingBook ? editingBook.status : 'planned',
+      startDate: editingBook ? editingBook.startDate : undefined,
+      finishDate: editingBook ? editingBook.finishDate : undefined,
       rating: editingBook?.rating || 0,
       notes: notes.trim(),
       synopsis: synopsis.trim() || undefined,
@@ -324,9 +336,49 @@ export const AddBookModal: React.FC<AddBookModalProps> = ({
       addedAt: editingBook ? editingBook.addedAt : Date.now(),
     };
 
-    onSaveBook(newBook);
-    showToast(editingBook ? 'Book updated successfully!' : 'Book added to library! 🎉');
+    const progressChange: BookProgressChange = editingBook
+      ? {
+          ...(parsedTotalPages !== (editingBook.totalPages || 0) ? { totalPages: parsedTotalPages } : {}),
+          ...(status !== editingBook.status ? { status } : {}),
+          ...((startDate || undefined) !== editingBook.startDate ? { startDate } : {}),
+          ...((finishDate || undefined) !== editingBook.finishDate ? { finishDate } : {}),
+          confirmed,
+        }
+      : {
+          totalPages: parsedTotalPages,
+          pagesRead: parsedPagesRead,
+          status,
+          ...(startDate ? { startDate } : {}),
+          ...(finishDate ? { finishDate } : {}),
+          confirmed: true,
+        };
+
+    const res = updateBookProgress(baseBook, progressChange);
+    if (res.needsConfirm) {
+      setPendingConfirm(res);
+      return;
+    }
+
+    setPendingConfirm(null);
+    onSaveBook(res.book);
+    if (editingBook && res.changed) {
+      showToast('Book updated successfully!', {
+        durationMs: 8000,
+        actionLabel: 'Undo',
+        onAction: () => {
+          onSaveBook(applyProgressUndo(res.book, res.undoSnapshot));
+          showToast('Progress/status change undone');
+        },
+      });
+    } else {
+      showToast(editingBook ? 'Book updated successfully!' : 'Book added to library! 🎉');
+    }
     onClose();
+  };
+
+  const handleManualSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await submitManualBook(false);
   };
 
   // --- BookDrop Batch File Parsing & Ingestion ---
@@ -769,14 +821,17 @@ export const AddBookModal: React.FC<AddBookModalProps> = ({
               </div>
 
               <div>
-                <label className="font-semibold text-[var(--text2)] block mb-1">Pages Read</label>
+                <label className="font-semibold text-[var(--text2)] block mb-1">
+                  Pages Read {editingBook && <span className="text-[9px] text-[var(--text3)]">(via Update progress)</span>}
+                </label>
                 <input
                   type="number"
                   min="0"
                   placeholder="0"
                   value={pagesRead}
+                  disabled={Boolean(editingBook)}
                   onChange={(e) => setPagesRead(e.target.value ? Number(e.target.value) : '')}
-                  className="w-full bg-[var(--surface2)] border border-[var(--border)] focus:border-[var(--amber)] rounded-lg p-2.5 text-xs text-[var(--text)] outline-none"
+                  className="w-full bg-[var(--surface2)] border border-[var(--border)] focus:border-[var(--amber)] rounded-lg p-2.5 text-xs text-[var(--text)] outline-none disabled:opacity-60 disabled:cursor-not-allowed"
                 />
               </div>
 
@@ -943,6 +998,42 @@ export const AddBookModal: React.FC<AddBookModalProps> = ({
                     );
                   })}
                 </select>
+              </div>
+            )}
+
+            {/* Drop Confirmation Dialog */}
+            {pendingConfirm && (
+              <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/40 space-y-2">
+                <div className="flex items-start gap-2">
+                  <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                  <p className="text-xs text-[var(--text)] leading-relaxed">
+                    Confirm progress drop from{' '}
+                    <strong className="font-mono">
+                      {pendingConfirm.oldPages} pages ({pendingConfirm.oldPercent}%)
+                    </strong>{' '}
+                    to{' '}
+                    <strong className="font-mono text-amber-300">
+                      {pendingConfirm.newPages} pages ({pendingConfirm.newPercent}%)
+                    </strong>
+                    ?
+                  </p>
+                </div>
+                <div className="flex items-center justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setPendingConfirm(null)}
+                    className="m3-press px-3 py-1.5 rounded-full bg-[var(--surface2)] text-[var(--text2)] text-xs font-semibold cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void submitManualBook(true)}
+                    className="m3-press px-4 py-1.5 rounded-full bg-[var(--amber)] text-[var(--amber-contrast)] text-xs font-extrabold cursor-pointer"
+                  >
+                    Confirm Save
+                  </button>
+                </div>
               </div>
             )}
 

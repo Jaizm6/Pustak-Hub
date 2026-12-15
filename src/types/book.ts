@@ -57,6 +57,13 @@ export interface ReadingLogEntry {
   minutesSpent?: number;
 }
 
+export interface ProgressLogEntry {
+  at: number;
+  from: number;
+  to: number;
+  status: BookStatus;
+}
+
 export interface Book {
   id: string;
   title: string;
@@ -64,6 +71,11 @@ export interface Book {
   genre: string;
   totalPages: number;
   pagesRead: number;
+  progressPercent?: number;
+  previousPagesRead?: number;
+  previousProgressPercent?: number;
+  previousStatus?: BookStatus;
+  progressLog?: ProgressLogEntry[];
   status: BookStatus;
   startDate?: string;
   finishDate?: string;

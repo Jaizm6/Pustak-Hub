@@ -21,6 +21,7 @@ import {
   Cloud,
   Globe,
   ExternalLink,
+  SlidersHorizontal,
 } from 'lucide-react';
 import { Book, BookStatus, Quote, Shelf } from '../types/book';
 import { AI_SERVER_REQUIRED_MESSAGE, apiUrl, isAiServerUnavailable } from '../utils/apiBase';
@@ -32,9 +33,15 @@ import {
 } from '../utils/fileStore';
 import { fetchVerifiedBookMetadata } from '../utils/googleBooks';
 import { GLOBAL_GENRES } from '../utils/genres';
+import {
+  applyProgressUndo,
+  getBookProgressPercent,
+  updateBookProgress,
+} from '../utils/bookProgress';
 import { statusBadge, formatBadge } from './BookCardGrid';
 import { QuoteCardModal } from './QuoteCardModal';
 import { OpenBookMenu } from './OpenBookMenu';
+import { ShowToastFn, UpdateProgressSheet } from './UpdateProgressSheet';
 
 interface BookDetailModalProps {
   book: Book;
@@ -43,7 +50,7 @@ interface BookDetailModalProps {
   onUpdateBook: (updated: Book) => void;
   onDeleteBook: (id: string) => void;
   onEditBook?: () => void;
-  showToast: (msg: string) => void;
+  showToast: ShowToastFn;
   shelves?: Shelf[];
 }
 
@@ -60,11 +67,8 @@ export const BookDetailModal: React.FC<BookDetailModalProps> = ({
   const [activeTab, setActiveTab] = useState<'info' | 'progress' | 'notes' | 'quotes' | 'highlights' | 'ai'>('info');
 
   // Local state for fields
-  const [pagesRead, setPagesRead] = useState(book.pagesRead || 0);
-  const [totalPages, setTotalPages] = useState(book.totalPages || 0);
   const [notes, setNotes] = useState(book.notes || '');
-  const [status, setStatus] = useState<BookStatus>(book.status);
-  const [rating, setRating] = useState(book.rating || 0);
+  const [isProgressSheetOpen, setIsProgressSheetOpen] = useState(false);
   const [series, setSeries] = useState(book.series || '');
   const [seriesIndex, setSeriesIndex] = useState<number | ''>(book.seriesIndex ?? '');
   const [tgLink, setTgLink] = useState(book.tgLink || '');
@@ -81,7 +85,7 @@ export const BookDetailModal: React.FC<BookDetailModalProps> = ({
 
   // Quote form
   const [newQuoteText, setNewQuoteText] = useState('');
-  const [newQuotePage, setNewQuotePage] = useState<number | ''>(pagesRead || '');
+  const [newQuotePage, setNewQuotePage] = useState<number | ''>(book.pagesRead || '');
 
   // AI chat state
   const [aiQuestion, setAiQuestion] = useState('');
@@ -93,29 +97,26 @@ export const BookDetailModal: React.FC<BookDetailModalProps> = ({
 
   if (!isOpen) return null;
 
-  const percent = totalPages > 0 ? Math.min(100, Math.round((pagesRead / totalPages) * 100)) : 0;
-  const isDone = status === 'completed';
+  const percent = getBookProgressPercent(book);
+  const isDone = book.status === 'completed';
 
   const handleFieldChange = (field: keyof Book, value: any) => {
+    if (field === 'status' || field === 'startDate' || field === 'finishDate') {
+      const res = updateBookProgress(book, { [field]: value });
+      if (!res.changed) return;
+      onUpdateBook(res.book);
+      showToast(field === 'status' ? 'Status updated' : 'Date updated', {
+        durationMs: 8000,
+        actionLabel: 'Undo',
+        onAction: () => {
+          onUpdateBook(applyProgressUndo(res.book, res.undoSnapshot));
+          showToast('Change undone');
+        },
+      });
+      return;
+    }
     const updated = { ...book, [field]: value };
     onUpdateBook(updated);
-  };
-
-  const handleSaveProgress = () => {
-    let newStatus = status;
-    if (pagesRead >= totalPages && totalPages > 0) {
-      newStatus = 'completed';
-    }
-    const updated = {
-      ...book,
-      pagesRead,
-      totalPages,
-      status: newStatus,
-      finishDate: newStatus === 'completed' && !book.finishDate ? new Date().toISOString().split('T')[0] : book.finishDate,
-    };
-    onUpdateBook(updated);
-    setStatus(newStatus);
-    showToast('Progress updated');
   };
 
   const handleSaveNotes = () => {
@@ -124,10 +125,18 @@ export const BookDetailModal: React.FC<BookDetailModalProps> = ({
   };
 
   const handleSetRating = (r: number) => {
-    const newRating = rating === r ? 0 : r;
-    setRating(newRating);
-    onUpdateBook({ ...book, rating: newRating });
-    showToast(newRating === 0 ? 'Rating cleared' : `Rated ${newRating} stars`);
+    const newRating = (book.rating || 0) === r ? 0 : r;
+    const res = updateBookProgress(book, { rating: newRating });
+    if (!res.changed) return;
+    onUpdateBook(res.book);
+    showToast(res.book.rating === 0 ? 'Rating cleared' : `Rated ${res.book.rating} stars`, {
+      durationMs: 8000,
+      actionLabel: 'Undo',
+      onAction: () => {
+        onUpdateBook(applyProgressUndo(res.book, res.undoSnapshot));
+        showToast('Rating change undone');
+      },
+    });
   };
 
   const handleToggleShelf = (shelfId: string) => {
@@ -360,12 +369,12 @@ export const BookDetailModal: React.FC<BookDetailModalProps> = ({
                     <button
                       key={star}
                       onClick={() => handleSetRating(star)}
-                      title={star === rating ? 'Click to clear rating' : `Rate ${star} star${star > 1 ? 's' : ''}`}
+                      title={star === (book.rating || 0) ? 'Click to clear rating' : `Rate ${star} star${star > 1 ? 's' : ''}`}
                       className="text-base cursor-pointer hover:scale-110 transition-transform"
                     >
                       <Star
                         className={`w-4 h-4 ${
-                          star <= rating
+                          star <= (book.rating || 0)
                             ? 'fill-[var(--amber)] text-[var(--amber)]'
                             : 'text-[var(--text3)] hover:text-[var(--amber-dim)]'
                         }`}
@@ -373,7 +382,7 @@ export const BookDetailModal: React.FC<BookDetailModalProps> = ({
                     </button>
                   ))}
                 </div>
-                {rating > 0 && (
+                {(book.rating || 0) > 0 && (
                   <button
                     onClick={() => handleSetRating(0)}
                     className="text-[10px] text-[var(--text3)] hover:text-red-400 font-medium cursor-pointer ml-1"
@@ -740,10 +749,9 @@ export const BookDetailModal: React.FC<BookDetailModalProps> = ({
                   <div>
                     <label className="text-[10px] text-[var(--text3)] font-semibold uppercase block mb-1">Status</label>
                     <select
-                      value={status}
+                      value={book.status}
                       onChange={(e) => {
                         const val = e.target.value as BookStatus;
-                        setStatus(val);
                         handleFieldChange('status', val);
                       }}
                       className="w-full bg-[var(--surface2)] border border-[var(--border)] rounded-lg p-2 text-xs text-[var(--text)] outline-none cursor-pointer"
@@ -872,7 +880,11 @@ export const BookDetailModal: React.FC<BookDetailModalProps> = ({
                 <div className="p-4 bg-[var(--surface2)] border border-[var(--border)] rounded-xl space-y-3">
                   <div className="flex justify-between items-center text-xs">
                     <span className="font-semibold text-[var(--text)]">Reading Progress</span>
-                    <span className="font-mono font-bold text-[var(--amber)]">{percent}%</span>
+                    <span className="font-mono font-bold text-[var(--amber)]">
+                      {book.totalPages > 0
+                        ? `${book.pagesRead || 0} / ${book.totalPages} pages (${percent}%)`
+                        : `${percent}%`}
+                    </span>
                   </div>
 
                   <div className="w-full h-3 bg-[var(--surface3)] rounded-full overflow-hidden">
@@ -884,53 +896,19 @@ export const BookDetailModal: React.FC<BookDetailModalProps> = ({
                     />
                   </div>
 
-                  {/* Range Slider for Quick Updating */}
-                  <div className="pt-2">
-                    <label className="text-[10px] text-[var(--text3)] block mb-1">Quick Slider Update</label>
-                    <input
-                      type="range"
-                      min="0"
-                      max={totalPages || 100}
-                      value={pagesRead}
-                      onChange={(e) => setPagesRead(parseInt(e.target.value))}
-                      className="w-full accent-[var(--amber)] cursor-pointer"
-                    />
-                  </div>
-
-                  <div className="grid grid-cols-2 gap-3 pt-2">
-                    <div>
-                      <label className="text-[10px] text-[var(--text3)] font-semibold uppercase block mb-1">Pages Read</label>
-                      <input
-                        type="number"
-                        min="0"
-                        value={pagesRead}
-                        onChange={(e) => setPagesRead(parseInt(e.target.value) || 0)}
-                        className="w-full bg-[var(--surface3)] border border-[var(--border2)] rounded-lg p-2 text-xs text-[var(--text)] font-mono outline-none"
-                      />
-                    </div>
-                    <div>
-                      <label className="text-[10px] text-[var(--text3)] font-semibold uppercase block mb-1">Total Pages</label>
-                      <input
-                        type="number"
-                        min="1"
-                        value={totalPages}
-                        onChange={(e) => setTotalPages(parseInt(e.target.value) || 0)}
-                        className="w-full bg-[var(--surface3)] border border-[var(--border2)] rounded-lg p-2 text-xs text-[var(--text)] font-mono outline-none"
-                      />
-                    </div>
-                  </div>
-
                   <button
-                    onClick={handleSaveProgress}
-                    className="w-full py-2 bg-[var(--amber)] text-[var(--bg)] font-bold rounded-lg hover:bg-[var(--amber-light)] transition-colors cursor-pointer"
+                    type="button"
+                    onClick={() => setIsProgressSheetOpen(true)}
+                    className="w-full py-2.5 bg-[var(--amber)] text-[var(--bg)] font-bold rounded-lg hover:bg-[var(--amber-light)] transition-colors cursor-pointer flex items-center justify-center gap-1.5"
                   >
-                    Save Progress
+                    <SlidersHorizontal className="w-3.5 h-3.5" />
+                    <span>Update progress</span>
                   </button>
                 </div>
 
-                {totalPages > pagesRead && (
+                {book.totalPages > (book.pagesRead || 0) && (
                   <div className="text-center text-xs text-[var(--text2)] font-medium">
-                    📖 {totalPages - pagesRead} pages remaining to complete this book!
+                    📖 {book.totalPages - (book.pagesRead || 0)} pages remaining to complete this book!
                   </div>
                 )}
               </div>
@@ -1179,6 +1157,13 @@ export const BookDetailModal: React.FC<BookDetailModalProps> = ({
         quoteText={quoteCardText}
         book={book}
         page={quoteCardPage}
+        showToast={showToast}
+      />
+
+      <UpdateProgressSheet
+        book={isProgressSheetOpen ? book : null}
+        onClose={() => setIsProgressSheetOpen(false)}
+        onUpdateBook={onUpdateBook}
         showToast={showToast}
       />
     </div>
