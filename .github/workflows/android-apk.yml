@@ -81,8 +81,8 @@ jobs:
         id: version
         run: |
           PKG_VERSION=$(node -p "require('./package.json').version")
-          APP_NAME=$(node -e "const c=require('fs').readFileSync('./capacitor.config.ts','utf8'); console.log(c.match(/appName:\s*'([^']+)'/)[1]);")
-          APP_ID=$(node -e "const c=require('fs').readFileSync('./capacitor.config.ts','utf8'); console.log(c.match(/appId:\s*'([^']+)'/)[1]);")
+          APP_NAME=$(node -p "require('./capacitor.config.json').appName")
+          APP_ID=$(node -p "require('./capacitor.config.json').appId")
           VERSION_CODE="${GITHUB_RUN_NUMBER}"
           VERSION_NAME="${PKG_VERSION}.${GITHUB_RUN_NUMBER}"
           APK_NAME="Pustak-Hub-v${VERSION_NAME}.apk"
