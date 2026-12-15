@@ -1,5 +1,5 @@
 import React, { memo } from 'react';
-import { BookOpen, Plus, Star } from 'lucide-react';
+import { Plus, Star } from 'lucide-react';
 import { Book } from '../types/book';
 import { useBookCover } from '../utils/fileStore';
 import { statusBadge, coverGradientClasses } from './BookCardGrid';
@@ -9,17 +9,16 @@ interface BookCardListProps {
   index: number;
   onSelect?: (book: Book) => void;
   onClick?: () => void;
-  onOpenReader?: (book: Book) => void;
   onQuickAddPages?: (bookId: string, delta: number) => void;
 }
 
 /**
  * Minimal Unified List Card (Merges Brief & Full):
  * Compact shortened 5:7 cover, essential metadata, crisp progress strip,
- * and direct +10p / Read quick actions without noisy clutter.
+ * and direct +10p quick action without noisy clutter.
  */
 export const BookCardList: React.FC<BookCardListProps> = memo(
-  ({ book, index, onSelect, onClick, onOpenReader, onQuickAddPages }) => {
+  ({ book, index, onSelect, onClick, onQuickAddPages }) => {
     const { src: coverSrc } = useBookCover(book);
     const percent =
       book.totalPages > 0
@@ -124,33 +123,20 @@ export const BookCardList: React.FC<BookCardListProps> = memo(
               </span>
             </div>
 
-            {(onQuickAddPages || onOpenReader) && (
+            {onQuickAddPages && !isDone && (
               <div
                 className="flex items-center gap-1 shrink-0"
                 onClick={(e) => e.stopPropagation()}
               >
-                {onQuickAddPages && !isDone && (
-                  <button
-                    type="button"
-                    onClick={() => onQuickAddPages(book.id, 10)}
-                    title="Add 10 pages"
-                    className="m3-press px-2 py-0.5 rounded-full bg-[var(--surface2)] hover:bg-[var(--surface3)] border border-[var(--border)] text-[10px] font-mono font-semibold text-[var(--amber)] flex items-center gap-0.5 cursor-pointer"
-                  >
-                    <Plus className="w-2.5 h-2.5" />
-                    <span>10p</span>
-                  </button>
-                )}
-                {onOpenReader && (
-                  <button
-                    type="button"
-                    onClick={() => onOpenReader(book)}
-                    title="Open Reader"
-                    className="m3-press px-2.5 py-0.5 rounded-full bg-[var(--amber)]/15 hover:bg-[var(--amber)]/25 border border-[var(--amber)]/30 text-[10px] font-bold text-[var(--amber)] flex items-center gap-1 cursor-pointer"
-                  >
-                    <BookOpen className="w-2.5 h-2.5" />
-                    <span className="hidden sm:inline">Read</span>
-                  </button>
-                )}
+                <button
+                  type="button"
+                  onClick={() => onQuickAddPages(book.id, 10)}
+                  title="Add 10 pages"
+                  className="m3-press px-2 py-0.5 rounded-full bg-[var(--surface2)] hover:bg-[var(--surface3)] border border-[var(--border)] text-[10px] font-mono font-semibold text-[var(--amber)] flex items-center gap-0.5 cursor-pointer"
+                >
+                  <Plus className="w-2.5 h-2.5" />
+                  <span>10p</span>
+                </button>
               </div>
             )}
           </div>

@@ -22,6 +22,7 @@ import {
   Zap,
   PanelLeftOpen,
   RefreshCw,
+  Trash2,
 } from 'lucide-react';
 import { Book, BookStatus, ThemeMode } from '../types/book';
 import { PustakSyncPayload, SyncStatusBannerState } from '../types/sync';
@@ -36,6 +37,7 @@ import {
   prepareBooksForJsonExport,
   uid,
 } from '../utils/storage';
+import { clearStoredBookFiles, getStoredBookFilesMetrics } from '../utils/fileStore';
 import type { LibraryStorageMetrics } from '../utils/libraryDb';
 import { runLibraryHealthCheck, type HealthCheckReport } from '../utils/libraryHealthCheck';
 import { M3ExpressiveLoader } from './M3Shapes';
@@ -529,9 +531,35 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [libraryMetrics, setLibraryMetrics] = useState<LibraryStorageMetrics>(() =>
     getLibraryStorageMetricsSync()
   );
+  const [storedFilesMetrics, setStoredFilesMetrics] = useState<{ count: number; totalBytes: number }>({
+    count: 0,
+    totalBytes: 0,
+  });
+  const [isConfirmingClearStoredFiles, setIsConfirmingClearStoredFiles] = useState(false);
+  const [isClearingStoredFiles, setIsClearingStoredFiles] = useState(false);
   const [storagePersisted, setStoragePersisted] = useState<boolean | null>(null);
   const [healthReport, setHealthReport] = useState<HealthCheckReport | null>(null);
   const [isRunningHealthCheck, setIsRunningHealthCheck] = useState(false);
+
+  const handleClearStoredBookFiles = async () => {
+    setIsClearingStoredFiles(true);
+    try {
+      await clearStoredBookFiles();
+      const updated = await getStoredBookFilesMetrics();
+      setStoredFilesMetrics(updated);
+      setIsConfirmingClearStoredFiles(false);
+      showToast('Removed stored book files.');
+    } catch {
+      showToast('Failed to remove stored book files.');
+    } finally {
+      setIsClearingStoredFiles(false);
+    }
+  };
+
+  const formatByteSize = (bytes: number): string => {
+    if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+    return `${(bytes / 1024).toFixed(1)} KB`;
+  };
 
   const handleRunHealthCheck = async () => {
     setIsRunningHealthCheck(true);
@@ -557,12 +585,18 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   useEffect(() => {
     if (!isOpen) return;
+    setIsConfirmingClearStoredFiles(false);
     let active = true;
-    void Promise.all([getLibraryStorageMetrics(), getStoragePersistenceStatus()])
-      .then(([metrics, persisted]) => {
+    void Promise.all([
+      getLibraryStorageMetrics(),
+      getStoragePersistenceStatus(),
+      getStoredBookFilesMetrics(),
+    ])
+      .then(([metrics, persisted, storedFiles]) => {
         if (active) {
           setLibraryMetrics(metrics);
           setStoragePersisted(persisted);
+          setStoredFilesMetrics(storedFiles);
         }
       })
       .catch(() => {});
@@ -1804,6 +1838,56 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         <span className="font-semibold text-[var(--text2)]">
                           Persistent: {storagePersisted === true ? 'yes' : 'no'}
                         </span>
+                      </div>
+
+                      <div className="pt-2 border-t border-[var(--border)]/60 space-y-2.5">
+                        <div className="flex items-center justify-between text-[11px] px-1">
+                          <span className="text-[var(--text3)]">
+                            Stored book files (folio_books_storage_v1)
+                          </span>
+                          <span className="font-mono font-semibold text-[var(--text2)] tabular-nums">
+                            {formatByteSize(storedFilesMetrics.totalBytes)} ({storedFilesMetrics.count}{' '}
+                            {storedFilesMetrics.count === 1 ? 'file' : 'files'})
+                          </span>
+                        </div>
+
+                        {isConfirmingClearStoredFiles ? (
+                          <div className="p-3 rounded-2xl bg-rose-500/10 border border-rose-500/30 space-y-2.5">
+                            <p className="text-xs text-[var(--text)] leading-relaxed">
+                              Remove all stored book files ({formatByteSize(storedFilesMetrics.totalBytes)})?{' '}
+                              <strong className="text-rose-400">This cannot be undone.</strong> Your
+                              library entries, highlights, quotes, notes, and covers will not be affected.
+                            </p>
+                            <div className="flex items-center gap-2">
+                              <button
+                                type="button"
+                                onClick={handleClearStoredBookFiles}
+                                disabled={isClearingStoredFiles}
+                                className="m3-press flex-1 h-9 px-3 rounded-full bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold cursor-pointer disabled:opacity-50"
+                              >
+                                {isClearingStoredFiles ? 'Removing…' : 'Confirm Remove'}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setIsConfirmingClearStoredFiles(false)}
+                                disabled={isClearingStoredFiles}
+                                className="m3-press h-9 px-4 rounded-full bg-[var(--surface2)] hover:bg-[var(--surface3)] text-[var(--text2)] text-xs font-semibold cursor-pointer"
+                              >
+                                Cancel
+                              </button>
+                            </div>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setIsConfirmingClearStoredFiles(true)}
+                            disabled={storedFilesMetrics.count === 0 && storedFilesMetrics.totalBytes === 0}
+                            className="m3-press w-full h-9 px-3.5 rounded-full bg-[var(--surface2)] hover:bg-rose-500/15 hover:text-rose-400 text-[var(--text2)] border border-[var(--border)] text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed transition-colors"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            <span>Remove stored book files</span>
+                          </button>
+                        )}
                       </div>
                     </div>
                   </SettingsCard>

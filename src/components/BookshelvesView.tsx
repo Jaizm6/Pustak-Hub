@@ -43,7 +43,6 @@ interface BookshelvesViewProps {
   books: Book[];
   shelves: Shelf[];
   onSelectBook: (book: Book) => void;
-  onOpenReader: (book: Book) => void;
   onFilterChange: (filter: string) => void;
   onAddShelf: (name: string, icon?: string, description?: string) => void;
   onToggleBookInShelf: (bookId: string, shelfId: string) => void;
@@ -74,7 +73,6 @@ export const BookshelvesView: React.FC<BookshelvesViewProps> = memo(({
   books,
   shelves,
   onSelectBook,
-  onOpenReader,
   onFilterChange,
   onAddShelf,
   onToggleBookInShelf,
@@ -380,7 +378,6 @@ export const BookshelvesView: React.FC<BookshelvesViewProps> = memo(({
                           <div
                             key={book.id}
                             onClick={() => onSelectBook(book)}
-                            onDoubleClick={() => onOpenReader(book)}
                             role="button"
                             tabIndex={0}
                             onKeyDown={(e) => {

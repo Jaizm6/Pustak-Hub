@@ -26,18 +26,15 @@ import { Book, BookStatus, Quote, Shelf } from '../types/book';
 import { AI_SERVER_REQUIRED_MESSAGE, apiUrl, isAiServerUnavailable } from '../utils/apiBase';
 import { compressImage, compressCoverUrl, isHttpsCoverUrl, uid } from '../utils/storage';
 import {
-  saveBookFile,
-  extractTextFromPdf,
   useBookCover,
-  getBookText,
   setBookCover,
-  setBookText,
   isBookAssetsAvailable,
 } from '../utils/fileStore';
 import { fetchVerifiedBookMetadata } from '../utils/googleBooks';
 import { GLOBAL_GENRES } from '../utils/genres';
 import { statusBadge, formatBadge } from './BookCardGrid';
 import { QuoteCardModal } from './QuoteCardModal';
+import { OpenBookMenu } from './OpenBookMenu';
 
 interface BookDetailModalProps {
   book: Book;
@@ -45,7 +42,7 @@ interface BookDetailModalProps {
   onClose: () => void;
   onUpdateBook: (updated: Book) => void;
   onDeleteBook: (id: string) => void;
-  onOpenReader: () => void;
+  onEditBook?: () => void;
   showToast: (msg: string) => void;
   shelves?: Shelf[];
 }
@@ -56,7 +53,7 @@ export const BookDetailModal: React.FC<BookDetailModalProps> = ({
   onClose,
   onUpdateBook,
   onDeleteBook,
-  onOpenReader,
+  onEditBook,
   showToast,
   shelves = [],
 }) => {
@@ -225,85 +222,18 @@ export const BookDetailModal: React.FC<BookDetailModalProps> = ({
     showToast('Cover removed');
   };
 
-  const handleBookFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    try {
-      showToast(`Attaching ${file.name}...`);
-      const url = await saveBookFile(book.id, file, file.name);
-      let content = book.fileContent;
-      let totalP = book.totalPages;
-
-      if (file.name.toLowerCase().endsWith('.pdf') || file.type.includes('pdf')) {
-        const res = await extractTextFromPdf(file, 30);
-        if (res.text) content = res.text;
-        if (res.totalPages > 0 && !totalP) totalP = res.totalPages;
-      } else if (file.name.toLowerCase().endsWith('.txt')) {
-        content = await file.text();
-      }
-
-      let storedFileContent = content;
-      let hasLocalText = Boolean(book.hasLocalText);
-      if (content && isBookAssetsAvailable()) {
-        await setBookText(book.id, content);
-        storedFileContent = undefined;
-        hasLocalText = true;
-      }
-
-      onUpdateBook({
-        ...book,
-        fileName: file.name,
-        fileUrl: url,
-        fileContent: storedFileContent,
-        hasLocalText: hasLocalText || undefined,
-        totalPages: totalP || book.totalPages,
-        format: file.name.toLowerCase().endsWith('.pdf') ? 'pdf' : book.format,
-        hasFile: true,
-      });
-      showToast(`Attached ${file.name} 📄`);
-    } catch {
-      showToast('Failed to attach book file');
-    }
-  };
-
   const handleDownloadBookFile = async () => {
-    if (book.fileUrl) {
-      const a = document.createElement('a');
-      a.href = book.fileUrl;
-      a.download = book.fileName || `${book.title}.pdf`;
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      showToast('Downloaded book file to local storage');
-    } else if (book.hasLocalText || book.fileContent) {
-      const text = (await getBookText(book.id)) || book.fileContent || '';
-      if (!text) {
-        showToast('Book text not available locally');
-        return;
-      }
-      const blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `${book.title}_notes.txt`;
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      URL.revokeObjectURL(url);
-      showToast('Downloaded book text content');
-    } else {
-      const meta = JSON.stringify(book, null, 2);
-      const blob = new Blob([meta], { type: 'application/json;charset=utf-8' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `${book.title}_metadata.json`;
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      URL.revokeObjectURL(url);
-      showToast('Downloaded book data to local drive');
-    }
+    const meta = JSON.stringify(book, null, 2);
+    const blob = new Blob([meta], { type: 'application/json;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${book.title}_metadata.json`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+    showToast('Downloaded book data to local drive');
   };
 
   const handleLookupRating = async () => {
@@ -533,26 +463,18 @@ export const BookDetailModal: React.FC<BookDetailModalProps> = ({
 
               {/* Actions List */}
               <div className="flex-1 w-full space-y-1 text-xs min-w-0">
-                {/* Read Book Button */}
-                <button
-                  onClick={onOpenReader}
-                  className="w-full py-1.5 px-3 bg-[var(--amber)] hover:bg-[var(--amber-light)] text-[var(--bg)] font-bold text-xs rounded-lg transition-all flex items-center justify-center gap-1.5 shadow-2xs cursor-pointer"
-                >
-                  <BookOpen className="w-3.5 h-3.5 stroke-[2.5]" />
-                  <span>Read in E-Reader</span>
-                </button>
+                {/* Open Book External Menu */}
+                <OpenBookMenu
+                  book={book}
+                  onAddLink={onEditBook}
+                  showToast={showToast}
+                />
 
-                <div className="grid grid-cols-2 gap-1 pt-0.5">
-                  <label className="py-1 px-2 bg-[var(--surface2)] hover:bg-[var(--surface3)] text-[var(--text)] border border-[var(--border)] rounded-md transition-colors flex items-center justify-center gap-1 cursor-pointer text-[11px] truncate">
+                <div className="pt-0.5">
+                  <label className="w-full py-1 px-2 bg-[var(--surface2)] hover:bg-[var(--surface3)] text-[var(--text)] border border-[var(--border)] rounded-md transition-colors flex items-center justify-center gap-1 cursor-pointer text-[11px] truncate">
                     <Image className="w-3 h-3 text-[var(--amber)] shrink-0" />
-                    <span className="truncate">Cover</span>
+                    <span className="truncate">Upload Cover</span>
                     <input type="file" accept="image/*" onChange={handleCoverUpload} className="hidden" />
-                  </label>
-
-                  <label className="py-1 px-2 bg-[var(--surface2)] hover:bg-[var(--surface3)] text-[var(--text)] border border-[var(--border)] rounded-md transition-colors flex items-center justify-center gap-1 cursor-pointer text-[11px] truncate">
-                    <FileText className="w-3 h-3 text-sky-400 shrink-0" />
-                    <span className="truncate">{book.fileName ? 'File' : 'Attach'}</span>
-                    <input type="file" accept=".pdf,.epub,.txt" onChange={handleBookFileUpload} className="hidden" />
                   </label>
                 </div>
 
@@ -941,12 +863,6 @@ export const BookDetailModal: React.FC<BookDetailModalProps> = ({
                   </div>
                 )}
 
-                {book.fileName && (
-                  <div className="flex items-center gap-2 p-2.5 bg-[var(--surface2)] border border-[var(--border)] rounded-lg text-xs text-[var(--sage-light)] font-medium">
-                    <FileText className="w-4 h-4 flex-shrink-0" />
-                    <span className="truncate">Attached File: {book.fileName}</span>
-                  </div>
-                )}
               </div>
             )}
 

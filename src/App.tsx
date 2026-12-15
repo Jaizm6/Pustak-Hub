@@ -24,6 +24,7 @@ import {
 } from './utils/storage';
 import { fetchVerifiedBookMetadata } from './utils/googleBooks';
 import { deleteBookFile } from './utils/fileStore';
+import { cleanupCachedReaderFiles } from './utils/externalOpener';
 import { Book, ReadingGoal, ThemeMode, VocabWord, Shelf } from './types/book';
 import { normalizeGenre } from './utils/genres';
 import { Sidebar } from './components/Sidebar';
@@ -34,7 +35,6 @@ import { BookCardGrid } from './components/BookCardGrid';
 import { BookCardList } from './components/BookCardList';
 import { AuthorSeriesHubsView } from './components/AuthorSeriesHubsView';
 import { BookshelvesView } from './components/BookshelvesView';
-import { ContinueReadingHero } from './components/ContinueReadingHero';
 import { BookPreviewModal } from './components/BookPreviewModal';
 import { M3ShapeBadge } from './components/M3Shapes';
 import type { ScreenView } from './components/SettingsModal';
@@ -76,7 +76,6 @@ import { AppLogoProvider } from './components/PushtakLogo';
 // Lazy-loaded heavy modals & dedicated pages (excluded from initial JS bundle)
 const AddBookModal = lazy(() => import('./components/AddBookModal').then((m) => ({ default: m.AddBookModal })));
 const BookDetailPage = lazy(() => import('./components/BookDetailPage').then((m) => ({ default: m.BookDetailPage })));
-const ReaderModal = lazy(() => import('./components/ReaderModal').then((m) => ({ default: m.ReaderModal })));
 const ReadingGoalsModal = lazy(() => import('./components/ReadingGoalsModal').then((m) => ({ default: m.ReadingGoalsModal })));
 const SettingsModal = lazy(() => import('./components/SettingsModal').then((m) => ({ default: m.SettingsModal })));
 const ReadingInsightsModal = lazy(() => import('./components/ReadingInsightsModal').then((m) => ({ default: m.ReadingInsightsModal })));
@@ -149,7 +148,6 @@ function PustakHubAppContent() {
   const [editingBook, setEditingBook] = useState<Book | null>(null);
   const [previewBook, setPreviewBook] = useState<Book | null>(null);
   const [selectedBook, setSelectedBook] = useState<Book | null>(null);
-  const [readingBook, setReadingBook] = useState<Book | null>(null);
   const [isGoalModalOpen, setIsGoalModalOpen] = useState(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [settingsInitialScreen, setSettingsInitialScreen] = useState<ScreenView>('main');
@@ -289,6 +287,11 @@ function PustakHubAppContent() {
     return () => {
       active = false;
     };
+  }, []);
+
+  // Clean up any leftover temporary external-reader cache copies on startup
+  useEffect(() => {
+    void cleanupCachedReaderFiles();
   }, []);
 
   // Load curated starter library asynchronously only when localStorage is empty
@@ -1034,24 +1037,6 @@ function PustakHubAppContent() {
     setBooks((prev) => dedupeBooksById([...stamped, ...prev]));
   };
 
-  const handleUpdateBookProgress = (bookId: string, pagesRead: number) => {
-    const nowIso = new Date().toISOString();
-    setBooks((prev) =>
-      prev.map((b) => {
-        if (b.id !== bookId) return b;
-        const total = b.totalPages || 0;
-        const newStatus = pagesRead >= total && total > 0 ? 'completed' : b.status === 'planned' ? 'reading' : b.status;
-        return {
-          ...b,
-          pagesRead,
-          status: newStatus,
-          finishDate: newStatus === 'completed' && !b.finishDate ? new Date().toISOString().split('T')[0] : b.finishDate,
-          updatedAt: nowIso,
-        };
-      })
-    );
-  };
-
   const handleQuickAddPages = useCallback((bookId: string, delta: number) => {
     const nowIso = new Date().toISOString();
     setBooks((prev) =>
@@ -1082,13 +1067,15 @@ function PustakHubAppContent() {
     );
   }, []);
 
-  // Clicking a book opens ReadEra Premium's serene "About Book" screen directly
   const handleSelectBook = useCallback((book: Book) => {
     setSelectedBook(book);
   }, []);
 
-  const handleOpenReader = useCallback((book: Book) => {
-    setReadingBook(book);
+  const handleEditBook = useCallback((book: Book) => {
+    setEditingBook(book);
+    setAddModalInitialTab('manual');
+    setAddModalInitialFiles([]);
+    setIsAddModalOpen(true);
   }, []);
 
   const totalQuotesCount = useMemo(() => {
@@ -1278,7 +1265,6 @@ function PustakHubAppContent() {
       )
     );
     if (selectedBook?.id === id) setSelectedBook(null);
-    if (readingBook?.id === id) setReadingBook(null);
     showToast('Moved book to 30-day Bin');
   };
 
@@ -1356,7 +1342,6 @@ function PustakHubAppContent() {
   const anyModalOpen = Boolean(
     previewBook ||
       selectedBook ||
-      readingBook ||
       isAddModalOpen ||
       isSettingsOpen ||
       isGoalModalOpen ||
@@ -1568,26 +1553,17 @@ function PustakHubAppContent() {
             </div>
           )}
 
-          {/* Featured Carousel + Editorial Summary (shared height across all 5 views so switching never jumps) */}
+          {/* Editorial Summary */}
           {currentFilter === 'all' && !searchQuery.trim() && (
-            <>
-              <ContinueReadingHero
-                readingBooks={activeReadingBooks}
-                allBooks={activeBooks}
-                onOpenReader={handleOpenReader}
-                onSelectBook={handleSelectBook}
-                onToggleFavorite={handleToggleFavorite}
-              />
-              <StatsBar
-                totalBooks={counts.all || 0}
-                readingCount={counts.reading || 0}
-                completedCount={counts.completed || 0}
-                totalPagesRead={completedPagesCount}
-                onFilterChange={handleStatsFilterChange}
-                onSortChange={setSortBy}
-                showToast={showToast}
-              />
-            </>
+            <StatsBar
+              totalBooks={counts.all || 0}
+              readingCount={counts.reading || 0}
+              completedCount={counts.completed || 0}
+              totalPagesRead={completedPagesCount}
+              onFilterChange={handleStatsFilterChange}
+              onSortChange={setSortBy}
+              showToast={showToast}
+            />
           )}
 
           {/* Clean Horizontal Status Filter Bar & 4-Mode Library Layout Switcher (Shelves 1st, Poster 2nd, List, Hubs) */}
@@ -1675,7 +1651,6 @@ function PustakHubAppContent() {
               books={activeBooks}
               shelves={activeShelves}
               onSelectBook={handleSelectBook}
-              onOpenReader={handleOpenReader}
               onFilterChange={handleShelfFilterChange}
               onAddShelf={handleAddShelf}
               onToggleBookInShelf={handleToggleBookInShelf}
@@ -1833,7 +1808,6 @@ function PustakHubAppContent() {
                       book={book}
                       index={idx}
                       onSelect={handleSelectBook}
-                      onOpenReader={handleOpenReader}
                       onQuickAddPages={handleQuickAddPages}
                     />
                   ))}
@@ -1961,10 +1935,7 @@ function PustakHubAppContent() {
           setPreviewBook(null);
           setSelectedBook(b);
         }}
-        onOpenReader={(b) => {
-          setPreviewBook(null);
-          setReadingBook(b);
-        }}
+        onEditBook={handleEditBook}
         shelves={activeShelves}
         onToggleBookInShelf={handleToggleBookInShelf}
         showToast={showToast}
@@ -1990,7 +1961,7 @@ function PustakHubAppContent() {
           />
         )}
 
-        {/* ReadEra Premium Book Detail Dedicated Page */}
+        {/* Book Detail Dedicated Page */}
         {selectedBook && (
           <BookDetailPage
             book={selectedBook}
@@ -1999,10 +1970,7 @@ function PustakHubAppContent() {
             onUpdateBook={handleSaveBook}
             onDeleteBook={handleDeleteBook}
             shelves={activeShelves}
-            onOpenReader={() => {
-              setReadingBook(selectedBook);
-              setSelectedBook(null);
-            }}
+            onEditBook={handleEditBook}
             onSelectRelatedBook={(rel) => setSelectedBook(rel)}
             onFilterByAuthor={(authorName) => {
               pushNavSnapshot();
@@ -2018,25 +1986,6 @@ function PustakHubAppContent() {
               setCurrentFilter(`series:${seriesName}`);
               setViewMode('grid');
             }}
-            showToast={showToast}
-          />
-        )}
-
-        {/* E-Reader Modal (Koodo Reader + Storyteller + rreading-glasses) */}
-        {readingBook && (
-          <ReaderModal
-            book={readingBook}
-            isOpen={!!readingBook}
-            onClose={() => setReadingBook(null)}
-            onAddQuote={(q) => {
-              const updatedQuotes = [q, ...(readingBook.quotes || [])];
-              handleSaveBook({ ...readingBook, quotes: updatedQuotes });
-            }}
-            onUpdateBook={(updated) => {
-              handleSaveBook(updated);
-              setReadingBook(updated);
-            }}
-            onUpdateProgress={handleUpdateBookProgress}
             showToast={showToast}
           />
         )}

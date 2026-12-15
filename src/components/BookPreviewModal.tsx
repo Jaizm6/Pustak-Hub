@@ -20,13 +20,14 @@ import { useBookCover, setBookCover, isBookAssetsAvailable } from '../utils/file
 import { compressCoverUrl, isHttpsCoverUrl } from '../utils/storage';
 import { fetchVerifiedBookMetadata } from '../utils/googleBooks';
 import { coverGradientClasses } from './BookCardGrid';
+import { OpenBookMenu } from './OpenBookMenu';
 
 interface BookPreviewModalProps {
   book: Book | null;
   onClose: () => void;
   onUpdateBook: (updated: Book) => void;
   onOpenFullDetail: (book: Book) => void;
-  onOpenReader: (book: Book) => void;
+  onEditBook: (book: Book) => void;
   shelves: Shelf[];
   onToggleBookInShelf: (bookId: string, shelfId: string) => void;
   showToast: (msg: string) => void;
@@ -54,7 +55,7 @@ export const BookPreviewModal: React.FC<BookPreviewModalProps> = ({
   onClose,
   onUpdateBook,
   onOpenFullDetail,
-  onOpenReader,
+  onEditBook,
   shelves,
   onToggleBookInShelf,
   showToast,
@@ -336,27 +337,23 @@ export const BookPreviewModal: React.FC<BookPreviewModalProps> = ({
         {/* Scrollable Calm Content Body (Hairline-separated, Zero Nested Box Clutter) */}
         <div className="flex-1 overflow-y-auto overscroll-contain px-5 sm:px-6 pb-6 space-y-5 divide-y divide-[var(--border)]/60">
           {/* Primary Actions */}
-          <div className="flex items-center gap-2.5 pt-1">
-            <button
-              type="button"
-              onClick={() => {
+          <div className="flex items-start gap-2.5 pt-1">
+            <OpenBookMenu
+              book={book}
+              onAddLink={() => {
                 onClose();
-                onOpenReader(book);
+                onEditBook(book);
               }}
-              className="m3-press flex-1 py-2.5 px-4 rounded-full bg-[var(--amber)] hover:bg-[var(--amber-light)] text-[var(--amber-contrast)] font-extrabold text-xs flex items-center justify-center gap-2 shadow-sm cursor-pointer whitespace-nowrap"
-            >
-              <BookOpen className="w-4 h-4" />
-              <span>
-                {book.status === 'reading' && percent > 0 ? `Continue (${percent}%)` : 'Read Now'}
-              </span>
-            </button>
+              showToast={showToast}
+              className="flex-1"
+            />
             <button
               type="button"
               onClick={() => {
                 onClose();
                 onOpenFullDetail(book);
               }}
-              className="m3-press py-2.5 px-4 rounded-full bg-[var(--surface2)] hover:bg-[var(--surface3)] border border-[var(--border)] text-[var(--text)] font-semibold text-xs flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
+              className="m3-press py-3 px-4 rounded-full bg-[var(--surface2)] hover:bg-[var(--surface3)] border border-[var(--border)] text-[var(--text)] font-semibold text-xs flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
             >
               <span>About Book</span>
               <ArrowUpRight className="w-3.5 h-3.5 text-[var(--amber)]" />

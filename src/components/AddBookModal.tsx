@@ -4,7 +4,6 @@ import {
   X,
   Sparkles,
   Image,
-  FileText,
   UploadCloud,
   CheckCircle2,
   Trash2,
@@ -17,11 +16,8 @@ import { Book, BookStatus, Shelf } from '../types/book';
 import { compressImage, compressCoverUrl, isDataCoverUrl, isHttpsCoverUrl, uid } from '../utils/storage';
 import { AI_SERVER_REQUIRED_MESSAGE, apiUrl, isAiServerUnavailable } from '../utils/apiBase';
 import {
-  saveBookFile,
-  extractTextFromPdf,
   getBookCover,
   setBookCover,
-  setBookText,
   isBookAssetsAvailable,
 } from '../utils/fileStore';
 import { GLOBAL_GENRES } from '../utils/genres';
@@ -91,10 +87,9 @@ export const AddBookModal: React.FC<AddBookModalProps> = ({
   const [onlineCoverUrl, setOnlineCoverUrl] = useState<string | null>(
     isHttpsCoverUrl(editingBook?.coverUrl) ? editingBook?.coverUrl || null : null
   );
-  const [fileName, setFileName] = useState<string | null>(editingBook?.fileName || null);
-  const [fileContent, setFileContent] = useState<string | null>(editingBook?.fileContent || null);
-  const [attachedBookFile, setAttachedBookFile] = useState<File | null>(null);
-  const [isExtractingText, setIsExtractingText] = useState(false);
+  const [tgLink, setTgLink] = useState(editingBook?.tgLink || '');
+  const [gdriveUrl, setGdriveUrl] = useState(editingBook?.gdriveUrl || '');
+  const [pdfDriveUrl, setPdfDriveUrl] = useState(editingBook?.pdfDriveUrl || '');
 
   const [isAiLoading, setIsAiLoading] = useState(false);
   const [isOnlineSearching, setIsOnlineSearching] = useState(false);
@@ -128,8 +123,9 @@ export const AddBookModal: React.FC<AddBookModalProps> = ({
       setSynopsis(editingBook.synopsis || '');
       setCoverUrl(editingBook.coverUrl || null);
       setOnlineCoverUrl(isHttpsCoverUrl(editingBook.coverUrl) ? editingBook.coverUrl || null : null);
-      setFileName(editingBook.fileName || null);
-      setFileContent(editingBook.fileContent || null);
+      setTgLink(editingBook.tgLink || '');
+      setGdriveUrl(editingBook.gdriveUrl || '');
+      setPdfDriveUrl(editingBook.pdfDriveUrl || '');
       setSelectedShelves(editingBook.shelves || []);
       if (editingBook.hasLocalCover && !editingBook.coverUrl) {
         let cancelled = false;
@@ -143,6 +139,9 @@ export const AddBookModal: React.FC<AddBookModalProps> = ({
     } else {
       setSelectedShelves([]);
       setOnlineCoverUrl(null);
+      setTgLink('');
+      setGdriveUrl('');
+      setPdfDriveUrl('');
       setActiveTab(initialTab);
     }
   }, [editingBook, initialTab]);
@@ -171,46 +170,6 @@ export const AddBookModal: React.FC<AddBookModalProps> = ({
       showToast('Failed to process cover image');
     } finally {
       setIsCompressingCover(false);
-    }
-  };
-
-  // Manual book file attach
-  const handleBookFileSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    setAttachedBookFile(file);
-    setFileName(file.name);
-
-    if (file.name.toLowerCase().endsWith('.pdf') || file.type.includes('pdf')) {
-      setFormat('pdf');
-      setIsExtractingText(true);
-      showToast(`Processing PDF: ${file.name}...`);
-      try {
-        const extracted = await extractTextFromPdf(file, 40);
-        if (extracted.totalPages > 0 && !totalPages) {
-          setTotalPages(extracted.totalPages);
-        }
-        if (extracted.text) {
-          setFileContent(extracted.text);
-          showToast(`PDF loaded (${extracted.totalPages} pages) 📄`);
-        } else {
-          showToast(`PDF attached: ${file.name}`);
-        }
-      } catch {
-        showToast(`Attached ${file.name}`);
-      } finally {
-        setIsExtractingText(false);
-      }
-    } else if (file.type.includes('text') || file.name.endsWith('.txt')) {
-      setFormat('txt');
-      const reader = new FileReader();
-      reader.onload = (ev) => {
-        setFileContent(ev.target?.result as string);
-        showToast(`Loaded text content from ${file.name}`);
-      };
-      reader.readAsText(file);
-    } else {
-      showToast(`Attached ${file.name}`);
     }
   };
 
@@ -311,20 +270,9 @@ export const AddBookModal: React.FC<AddBookModalProps> = ({
     }
 
     const bookId = editingBook ? editingBook.id : uid();
-    let savedFileUrl: string | undefined = editingBook?.fileUrl || undefined;
-
-    if (attachedBookFile) {
-      try {
-        savedFileUrl = await saveBookFile(bookId, attachedBookFile, attachedBookFile.name);
-      } catch (err) {
-        console.warn('Failed to save book file to IndexedDB', err);
-      }
-    }
 
     let storedCoverUrl: string | undefined = coverUrl || undefined;
     let hasLocalCover = Boolean(editingBook?.hasLocalCover);
-    let storedFileContent: string | undefined = fileContent || undefined;
-    let hasLocalText = Boolean(editingBook?.hasLocalText);
     const idbOk = isBookAssetsAvailable();
 
     if (isDataCoverUrl(coverUrl) && idbOk) {
@@ -340,17 +288,8 @@ export const AddBookModal: React.FC<AddBookModalProps> = ({
       storedCoverUrl = undefined;
     }
 
-    if (fileContent && fileContent.length > 0 && idbOk) {
-      try {
-        await setBookText(bookId, fileContent);
-        hasLocalText = true;
-        storedFileContent = undefined;
-      } catch (err) {
-        console.warn('Failed to store text in book_assets', err);
-      }
-    }
-
     const newBook: Book = {
+      ...(editingBook || {}),
       id: bookId,
       title: title.trim(),
       author: author.trim(),
@@ -377,11 +316,9 @@ export const AddBookModal: React.FC<AddBookModalProps> = ({
           : isHttpsCoverUrl(storedCoverUrl)
             ? 'online'
             : editingBook?.coverSource,
-      fileName: fileName || undefined,
-      fileContent: storedFileContent,
-      hasLocalText: hasLocalText || undefined,
-      fileUrl: savedFileUrl,
-      hasFile: !!(attachedBookFile || editingBook?.hasFile || fileName),
+      tgLink: tgLink.trim() || undefined,
+      gdriveUrl: gdriveUrl.trim() || undefined,
+      pdfDriveUrl: pdfDriveUrl.trim() || undefined,
       shelves: selectedShelves,
       quotes: editingBook?.quotes || [],
       addedAt: editingBook ? editingBook.addedAt : Date.now(),
@@ -521,32 +458,11 @@ export const AddBookModal: React.FC<AddBookModalProps> = ({
       const readyBooks: Book[] = [];
       for (const item of ingestItems) {
         const bookId = uid();
-        let extractedText: string | undefined = undefined;
-        let finalPages = item.pageCount || 280;
-        let fileUrl: string | undefined = undefined;
-
-        if (item.file) {
-          try {
-            fileUrl = await saveBookFile(bookId, item.file, item.rawName);
-            if (item.format === 'pdf') {
-              const res = await extractTextFromPdf(item.file, 30);
-              if (res.text) extractedText = res.text;
-              if (res.totalPages > 0) finalPages = res.totalPages;
-            } else if (item.format === 'txt') {
-              try {
-                extractedText = await item.file.text();
-              } catch {}
-            }
-          } catch (e) {
-            console.warn('File save failed:', e);
-          }
-        }
+        const finalPages = item.pageCount || 280;
 
         const idbOk = isBookAssetsAvailable();
         let storedCoverUrl: string | undefined = item.coverUrl || undefined;
         let hasLocalCover = false;
-        let storedFileContent: string | undefined = extractedText;
-        let hasLocalText = false;
 
         if (isDataCoverUrl(item.coverUrl) && idbOk) {
           try {
@@ -555,13 +471,6 @@ export const AddBookModal: React.FC<AddBookModalProps> = ({
             storedCoverUrl = isHttpsCoverUrl(item.sourceCoverUrl)
               ? item.sourceCoverUrl || undefined
               : undefined;
-          } catch {}
-        }
-        if (extractedText && idbOk) {
-          try {
-            await setBookText(bookId, extractedText);
-            hasLocalText = true;
-            storedFileContent = undefined;
           } catch {}
         }
 
@@ -581,11 +490,6 @@ export const AddBookModal: React.FC<AddBookModalProps> = ({
           coverSource: isHttpsCoverUrl(storedCoverUrl) ? 'online' : hasLocalCover ? 'manual' : undefined,
           synopsis: item.synopsis || undefined,
           publisher: item.publisher || undefined,
-          fileName: item.rawName,
-          fileContent: storedFileContent,
-          hasLocalText: hasLocalText || undefined,
-          fileUrl,
-          hasFile: !!item.file,
           addedAt: Date.now(),
           quotes: [],
         });
@@ -899,50 +803,68 @@ export const AddBookModal: React.FC<AddBookModalProps> = ({
               </div>
             </div>
 
-            {/* Cover & Book File Upload */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
-              <div>
-                <label className="font-semibold text-[var(--text2)] block mb-1">Book Cover Image</label>
-                <label className="flex items-center gap-2 p-3 bg-[var(--surface2)] border border-dashed border-[var(--border)] hover:border-[var(--amber)] rounded-lg cursor-pointer transition-colors">
-                  {coverUrl ? (
-                    <div className="w-8 h-11 rounded overflow-hidden flex-shrink-0 bg-black">
-                      <img src={coverUrl} alt="Cover preview" className="w-full h-full object-cover" />
-                    </div>
-                  ) : (
-                    <Image className="w-5 h-5 text-[var(--amber)] flex-shrink-0" />
-                  )}
-                  <div className="min-w-0">
-                    <div className="text-[11px] font-medium text-[var(--text)] truncate">
-                      {coverUrl ? 'Change Cover' : 'Choose Cover Image'}
-                    </div>
-                    <div className="text-[9px] text-[var(--text3)]">Auto-compressed JPG/WebP</div>
+            {/* Cover Image Upload */}
+            <div className="pt-1">
+              <label className="font-semibold text-[var(--text2)] block mb-1">Book Cover Image</label>
+              <label className="flex items-center gap-2 p-3 bg-[var(--surface2)] border border-dashed border-[var(--border)] hover:border-[var(--amber)] rounded-lg cursor-pointer transition-colors">
+                {coverUrl ? (
+                  <div className="w-8 h-11 rounded overflow-hidden flex-shrink-0 bg-black">
+                    <img src={coverUrl} alt="Cover preview" className="w-full h-full object-cover" />
                   </div>
-                  <input
-                    type="file"
-                    accept="image/*"
-                    onChange={handleCoverFileSelect}
-                    className="hidden"
-                  />
-                </label>
-              </div>
+                ) : (
+                  <Image className="w-5 h-5 text-[var(--amber)] flex-shrink-0" />
+                )}
+                <div className="min-w-0">
+                  <div className="text-[11px] font-medium text-[var(--text)] truncate">
+                    {coverUrl ? 'Change Cover' : 'Choose Cover Image'}
+                  </div>
+                  <div className="text-[9px] text-[var(--text3)]">Auto-compressed JPG/WebP</div>
+                </div>
+                <input
+                  type="file"
+                  accept="image/*"
+                  onChange={handleCoverFileSelect}
+                  className="hidden"
+                />
+              </label>
+            </div>
 
-              <div>
-                <label className="font-semibold text-[var(--text2)] block mb-1">Attach Book File / Excerpt</label>
-                <label className="flex items-center gap-2 p-3 bg-[var(--surface2)] border border-dashed border-[var(--border)] hover:border-[var(--amber)] rounded-lg cursor-pointer transition-colors">
-                  <FileText className="w-5 h-5 text-[var(--sage)] flex-shrink-0" />
-                  <div className="min-w-0">
-                    <div className="text-[11px] font-medium text-[var(--text)] truncate">
-                      {fileName ? `✓ ${fileName}` : 'Attach PDF/EPUB/TXT'}
-                    </div>
-                    <div className="text-[9px] text-[var(--text3)]">For built-in reader</div>
-                  </div>
+            {/* External Reading Links (http/https) */}
+            <div className="space-y-2 pt-1">
+              <label className="font-semibold text-[var(--text2)] block">
+                External Links (http:// or https://)
+              </label>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                <div>
+                  <label className="text-[10px] text-[var(--text3)] block mb-1">Telegram Link</label>
                   <input
-                    type="file"
-                    accept=".pdf,.epub,.txt,.mobi"
-                    onChange={handleBookFileSelect}
-                    className="hidden"
+                    type="url"
+                    placeholder="https://t.me/..."
+                    value={tgLink}
+                    onChange={(e) => setTgLink(e.target.value)}
+                    className="w-full bg-[var(--surface2)] border border-[var(--border)] focus:border-[var(--amber)] rounded-lg p-2 text-xs text-[var(--text)] outline-none"
                   />
-                </label>
+                </div>
+                <div>
+                  <label className="text-[10px] text-[var(--text3)] block mb-1">Google Drive</label>
+                  <input
+                    type="url"
+                    placeholder="https://drive.google.com/..."
+                    value={gdriveUrl}
+                    onChange={(e) => setGdriveUrl(e.target.value)}
+                    className="w-full bg-[var(--surface2)] border border-[var(--border)] focus:border-[var(--amber)] rounded-lg p-2 text-xs text-[var(--text)] outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="text-[10px] text-[var(--text3)] block mb-1">PDF Drive / Web</label>
+                  <input
+                    type="url"
+                    placeholder="https://..."
+                    value={pdfDriveUrl}
+                    onChange={(e) => setPdfDriveUrl(e.target.value)}
+                    className="w-full bg-[var(--surface2)] border border-[var(--border)] focus:border-[var(--amber)] rounded-lg p-2 text-xs text-[var(--text)] outline-none"
+                  />
+                </div>
               </div>
             </div>
 

@@ -22,8 +22,10 @@ export default defineConfig(() => {
         'lucide-react',
         'motion/react',
         '@capacitor/core',
+        '@capacitor/browser',
+        '@capacitor/filesystem',
+        '@capacitor-community/file-opener',
         'html5-qrcode',
-        'pdfjs-dist',
       ],
     },
     server: {

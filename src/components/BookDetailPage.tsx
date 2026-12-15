@@ -21,7 +21,6 @@ import {
   Plus,
   Minus,
   Edit3,
-  FileUp,
   Sparkles,
   Check,
   Layers,
@@ -46,16 +45,14 @@ import {
   searchBookCoverCandidates,
 } from '../utils/googleBooks';
 import {
-  saveBookFile,
-  extractTextFromPdf,
   useBookCover,
   setBookCover,
-  setBookText,
   isBookAssetsAvailable,
 } from '../utils/fileStore';
 import { GLOBAL_GENRES } from '../utils/genres';
 import { BookCardGrid, coverGradientClasses } from './BookCardGrid';
 import { M3ExpressiveLoader } from './M3Shapes';
+import { OpenBookMenu } from './OpenBookMenu';
 
 interface BookDetailPageProps {
   book: Book;
@@ -63,7 +60,7 @@ interface BookDetailPageProps {
   onBack: () => void;
   onUpdateBook: (updated: Book) => void;
   onDeleteBook: (id: string) => void;
-  onOpenReader: () => void;
+  onEditBook?: (book: Book) => void;
   onSelectRelatedBook?: (book: Book) => void;
   onFilterByAuthor?: (author: string) => void;
   onFilterBySeries?: (series: string) => void;
@@ -95,7 +92,7 @@ export const BookDetailPage: React.FC<BookDetailPageProps> = ({
   onBack,
   onUpdateBook,
   onDeleteBook,
-  onOpenReader,
+  onEditBook,
   onSelectRelatedBook,
   onFilterByAuthor,
   onFilterBySeries,
@@ -396,9 +393,6 @@ export const BookDetailPage: React.FC<BookDetailPageProps> = ({
         value: assignedShelves.map((s) => s.name).join(', '),
       });
     }
-    if (book.fileName) {
-      rows.push({ label: 'Attached File', value: book.fileName });
-    }
     if (book.isbn) {
       rows.push({ label: 'ISBN', value: book.isbn });
     }
@@ -414,7 +408,6 @@ export const BookDetailPage: React.FC<BookDetailPageProps> = ({
     book.totalPages,
     book.format,
     assignedShelves,
-    book.fileName,
     book.isbn,
     book.finishDate,
     onFilterBySeries,
@@ -856,71 +849,27 @@ export const BookDetailPage: React.FC<BookDetailPageProps> = ({
     showToast(`Applied ${candidate.source} cover`);
   };
 
-  const handleBookFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    setIsMoreMenuOpen(false);
-    try {
-      showToast(`Attaching ${file.name}...`);
-      const url = await saveBookFile(book.id, file, file.name);
-      let content = book.fileContent;
-      let totalP = book.totalPages;
-
-      if (file.name.toLowerCase().endsWith('.pdf') || file.type.includes('pdf')) {
-        const res = await extractTextFromPdf(file, 30);
-        if (res.text) content = res.text;
-        if (res.totalPages > 0 && !totalP) totalP = res.totalPages;
-      } else if (file.name.toLowerCase().endsWith('.txt')) {
-        content = await file.text();
-      }
-
-      let storedFileContent = content;
-      let hasLocalText = Boolean(book.hasLocalText);
-      if (content && isBookAssetsAvailable()) {
-        await setBookText(book.id, content);
-        storedFileContent = undefined;
-        hasLocalText = true;
-      }
-
-      onUpdateBook({
-        ...book,
-        fileName: file.name,
-        fileUrl: url,
-        fileContent: storedFileContent,
-        hasLocalText: hasLocalText || undefined,
-        totalPages: totalP || book.totalPages,
-        format: file.name.toLowerCase().endsWith('.pdf') ? 'pdf' : book.format,
-        hasFile: true,
-      });
-      showToast(`Attached ${file.name}`);
-    } catch {
-      showToast('Failed to attach book file');
+  const handleAddLinkAction = () => {
+    if (onEditBook) {
+      onEditBook(book);
+    } else {
+      setIsDetailsExpanded(true);
     }
   };
 
   const handleDownloadBookFile = () => {
     setIsMoreMenuOpen(false);
-    if (book.fileUrl) {
-      const a = document.createElement('a');
-      a.href = book.fileUrl;
-      a.download = book.fileName || `${book.title}.pdf`;
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      showToast('Downloaded book file');
-    } else {
-      const meta = JSON.stringify(book, null, 2);
-      const blob = new Blob([meta], { type: 'application/json;charset=utf-8' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `${book.title}_metadata.json`;
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      URL.revokeObjectURL(url);
-      showToast('Exported book metadata');
-    }
+    const meta = JSON.stringify(book, null, 2);
+    const blob = new Blob([meta], { type: 'application/json;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${book.title}_metadata.json`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+    showToast('Exported book metadata');
   };
 
   const handleLookupRating = async () => {
@@ -1061,14 +1010,13 @@ export const BookDetailPage: React.FC<BookDetailPageProps> = ({
 
         <div className="flex items-center gap-1.5 relative shrink-0" ref={moreMenuRef}>
           {showStickyTitle && (
-            <button
-              type="button"
-              onClick={onOpenReader}
-              className="m3-press px-3.5 py-1.5 rounded-full bg-[var(--amber)] text-[var(--amber-contrast)] text-xs font-bold flex items-center gap-1.5 mr-1 cursor-pointer whitespace-nowrap shadow-xs"
-            >
-              <BookOpen className="w-3.5 h-3.5" />
-              <span>Read</span>
-            </button>
+            <OpenBookMenu
+              book={book}
+              onAddLink={handleAddLinkAction}
+              showToast={showToast}
+              variant="compact"
+              className="mr-1"
+            />
           )}
 
           <button
@@ -1138,24 +1086,13 @@ export const BookDetailPage: React.FC<BookDetailPageProps> = ({
                 <span>{book.status === 'paused' ? 'Resume Reading' : 'Put On Hold'}</span>
               </button>
 
-              <label className="w-full px-3 py-2.5 rounded-xl hover:bg-[var(--surface2)] text-[var(--text)] flex items-center gap-2.5 cursor-pointer">
-                <FileUp className="w-4 h-4 text-[var(--text3)]" />
-                <span>{book.hasFile ? 'Replace E-Book File' : 'Attach PDF / EPUB / TXT'}</span>
-                <input
-                  type="file"
-                  accept=".pdf,.epub,.txt,.md,.cbz"
-                  onChange={handleBookFileUpload}
-                  className="hidden"
-                />
-              </label>
-
               <button
                 type="button"
                 onClick={handleDownloadBookFile}
                 className="w-full px-3 py-2.5 rounded-xl hover:bg-[var(--surface2)] text-[var(--text)] flex items-center gap-2.5 cursor-pointer text-left"
               >
                 <Download className="w-4 h-4 text-[var(--text3)]" />
-                <span>{book.fileUrl ? 'Download Book File' : 'Export Metadata JSON'}</span>
+                <span>Export Metadata JSON</span>
               </button>
 
               <div className="my-1 border-t border-[var(--border)]" />
@@ -1285,21 +1222,13 @@ export const BookDetailPage: React.FC<BookDetailPageProps> = ({
                   )}
                 </div>
 
-                {/* Primary Focal CTA */}
-                <button
-                  type="button"
-                  onClick={onOpenReader}
-                  className="m3-press w-full max-w-[320px] lg:max-w-none px-6 py-3.5 rounded-full bg-[var(--amber)] hover:bg-[var(--amber-light)] text-[var(--amber-contrast)] font-extrabold text-sm flex items-center justify-center gap-2.5 shadow-[0_10px_28px_rgba(232,166,62,0.28)] cursor-pointer whitespace-nowrap"
-                >
-                  <BookOpen className="w-4 h-4 stroke-[2.5]" />
-                  <span>
-                    {book.status === 'reading' && percent > 0
-                      ? `Continue Reading · ${percent}%`
-                      : book.status === 'completed'
-                        ? 'Read Again'
-                        : 'Start Reading'}
-                  </span>
-                </button>
+                {/* Primary Focal CTA: External Open Menu */}
+                <OpenBookMenu
+                  book={book}
+                  onAddLink={handleAddLinkAction}
+                  showToast={showToast}
+                  className="max-w-[320px] lg:max-w-none"
+                />
               </div>
 
               {/* Compact 4-Tile ReadEra Quick Toggles */}
@@ -2695,6 +2624,40 @@ export const BookDetailPage: React.FC<BookDetailPageProps> = ({
                           onChange={(e) => handleFieldChange('isbn', e.target.value.trim() || undefined)}
                           placeholder="Optional"
                           className="w-full bg-[var(--bg)]/60 border border-[var(--border)] rounded-xl px-3 py-2 text-xs font-mono text-[var(--text)] outline-none focus:border-[var(--amber)]"
+                        />
+                      </div>
+                    </div>
+
+                    {/* External Book Links (http/https) */}
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                      <div className="space-y-1.5">
+                        <label className="text-[11px] font-medium text-[var(--text3)]">Telegram Link</label>
+                        <input
+                          type="url"
+                          value={book.tgLink || ''}
+                          onChange={(e) => handleFieldChange('tgLink', e.target.value.trim() || undefined)}
+                          placeholder="https://t.me/..."
+                          className="w-full bg-[var(--bg)]/60 border border-[var(--border)] rounded-xl px-3 py-2 text-xs text-[var(--text)] outline-none focus:border-[var(--amber)]"
+                        />
+                      </div>
+                      <div className="space-y-1.5">
+                        <label className="text-[11px] font-medium text-[var(--text3)]">Google Drive URL</label>
+                        <input
+                          type="url"
+                          value={book.gdriveUrl || ''}
+                          onChange={(e) => handleFieldChange('gdriveUrl', e.target.value.trim() || undefined)}
+                          placeholder="https://drive.google.com/..."
+                          className="w-full bg-[var(--bg)]/60 border border-[var(--border)] rounded-xl px-3 py-2 text-xs text-[var(--text)] outline-none focus:border-[var(--amber)]"
+                        />
+                      </div>
+                      <div className="space-y-1.5">
+                        <label className="text-[11px] font-medium text-[var(--text3)]">PDF Drive / Web URL</label>
+                        <input
+                          type="url"
+                          value={book.pdfDriveUrl || ''}
+                          onChange={(e) => handleFieldChange('pdfDriveUrl', e.target.value.trim() || undefined)}
+                          placeholder="https://..."
+                          className="w-full bg-[var(--bg)]/60 border border-[var(--border)] rounded-xl px-3 py-2 text-xs text-[var(--text)] outline-none focus:border-[var(--amber)]"
                         />
                       </div>
                     </div>
