@@ -81,11 +81,11 @@ jobs:
         id: version
         run: |
           PKG_VERSION=$(node -p "require('./package.json').version")
-          APP_NAME=$(node -p "require('./capacitor.config.json').appName")
-          APP_ID=$(node -p "require('./capacitor.config.json').appId")
+          APP_NAME=$(node -e "const c=require('fs').readFileSync('./capacitor.config.ts','utf8'); console.log(c.match(/appName:\s*'([^']+)'/)[1]);")
+          APP_ID=$(node -e "const c=require('fs').readFileSync('./capacitor.config.ts','utf8'); console.log(c.match(/appId:\s*'([^']+)'/)[1]);")
           VERSION_CODE="${GITHUB_RUN_NUMBER}"
           VERSION_NAME="${PKG_VERSION}.${GITHUB_RUN_NUMBER}"
-          APK_NAME="Pushtak-Hub-v${VERSION_NAME}.apk"
+          APK_NAME="Pustak-Hub-v${VERSION_NAME}.apk"
           echo "version_code=${VERSION_CODE}" >> "$GITHUB_OUTPUT"
           echo "version_name=${VERSION_NAME}" >> "$GITHUB_OUTPUT"
           echo "apk_name=${APK_NAME}" >> "$GITHUB_OUTPUT"
@@ -107,6 +107,14 @@ jobs:
             npx cap add android
           fi
           npx cap sync android
+
+      - name: Generate Android launcher icons (adaptive + round mipmap-*)
+        run: |
+          npx --yes @capacitor/assets@4.0.0 generate \
+            --android \
+            --assetPath resources \
+            --iconBackgroundColor '#F27F29' \
+            --iconBackgroundColorDark '#F27F29'
 
       - name: Inject app name, versionCode, and versionName into Android config
         env:

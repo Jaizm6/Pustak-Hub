@@ -26,4 +26,9 @@ After saving the secrets, **delete the `keystore-private` artifact and delete th
 ## 4. Optional Backend API URL (`API_BASE_URL`)
 - To enable AI features and server-proxied sync inside the Android APK, **set GitHub repository variable `API_BASE_URL` for APK builds** (not a secret) under **GitHub → Settings → Secrets and variables → Actions → Variables** (e.g. `https://your-server.example.com`). The code defaults `VITE_API_BASE_URL` to an empty string (`''`) when unset.
 - If `API_BASE_URL` is left empty, the APK still works offline for your local library, and AI actions display `"AI features need a server URL"`.
-- `android/` is listed in `.gitignore` and generated automatically in CI via `npx cap add android` whenever missing (`appId: com.jaiz.pustakhub`, HTTPS scheme, mixed/cleartext traffic disabled).
+- `android/` is listed in `.gitignore` and generated automatically in CI via `npx cap add android` whenever missing (`appId: com.jaiz.pustakhub`, `appName: Pustak Hub`, HTTPS scheme, mixed/cleartext traffic disabled).
+
+## 5. Launcher Icon & App Name
+- The Android launcher icon is **fixed at install time** using the default **Orange Cream** logo (`resources/icon.png`, `resources/icon-foreground.png`, `resources/icon-background.png`, generated from `public/assets/logos/pushtak-hub-orange-cream.svg` via `node scripts/generate-icon-assets.mjs`) and **cannot follow the in-app logo setting** (which only changes the logo inside the web UI and browser favicon).
+- In CI, `@capacitor/assets@4.0.0` generates all Android `mipmap-*` square, round, and adaptive icon resources after `npx cap add android` and before `assembleRelease`, and `strings.xml` sets `app_name` to `Pustak Hub`.
+

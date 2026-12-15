@@ -7,6 +7,7 @@ import {
   openExternalUrl,
   openPickedFileInExternalReader,
 } from '../utils/externalOpener';
+import { openAddLinkSheet } from '../utils/linkSheetStore';
 
 interface OpenBookMenuProps {
   book: Book;
@@ -101,7 +102,16 @@ export const OpenBookMenu: React.FC<OpenBookMenuProps> = ({
     />
   );
 
-  // No valid http/https links: show "Add a link" (opens edit screen)
+  const handleTriggerAddLink = () => {
+    setIsOpen(false);
+    if (onAddLink) {
+      onAddLink();
+    } else {
+      openAddLinkSheet(book);
+    }
+  };
+
+  // No valid http/https links: show "Add a link" (opens quick AddLinkSheet)
   if (links.length === 0) {
     if (variant === 'compact') {
       return (
@@ -109,7 +119,7 @@ export const OpenBookMenu: React.FC<OpenBookMenuProps> = ({
           {fileInput}
           <button
             type="button"
-            onClick={() => onAddLink?.()}
+            onClick={handleTriggerAddLink}
             className="m3-press px-3.5 py-1.5 rounded-full bg-[var(--amber)] text-[var(--amber-contrast)] text-xs font-bold flex items-center gap-1.5 cursor-pointer whitespace-nowrap shadow-xs"
           >
             <Plus className="w-3.5 h-3.5" />
@@ -124,7 +134,7 @@ export const OpenBookMenu: React.FC<OpenBookMenuProps> = ({
         {fileInput}
         <button
           type="button"
-          onClick={() => onAddLink?.()}
+          onClick={handleTriggerAddLink}
           className="m3-press w-full px-6 py-3 rounded-full bg-[var(--amber)] hover:bg-[var(--amber-light)] text-[var(--amber-contrast)] font-extrabold text-sm flex items-center justify-center gap-2 shadow-[0_10px_28px_rgba(232,166,62,0.28)] cursor-pointer whitespace-nowrap"
         >
           <Link2 className="w-4 h-4 stroke-[2.5]" />
@@ -197,20 +207,15 @@ export const OpenBookMenu: React.FC<OpenBookMenuProps> = ({
             <span>{isOpeningFile ? 'Opening file…' : 'Open file in reader app'}</span>
           </button>
 
-          {onAddLink && (
-            <button
-              type="button"
-              role="menuitem"
-              onClick={() => {
-                setIsOpen(false);
-                onAddLink();
-              }}
-              className="w-full px-3 py-2 rounded-xl hover:bg-[var(--surface2)] text-[var(--text2)] flex items-center gap-2 cursor-pointer text-left"
-            >
-              <Link2 className="w-3.5 h-3.5 text-[var(--text3)] shrink-0" />
-              <span>Edit links</span>
-            </button>
-          )}
+          <button
+            type="button"
+            role="menuitem"
+            onClick={handleTriggerAddLink}
+            className="w-full px-3 py-2 rounded-xl hover:bg-[var(--surface2)] text-[var(--text2)] flex items-center gap-2 cursor-pointer text-left"
+          >
+            <Plus className="w-3.5 h-3.5 text-[var(--amber)] shrink-0" />
+            <span>Add a link</span>
+          </button>
         </div>
       )}
     </div>

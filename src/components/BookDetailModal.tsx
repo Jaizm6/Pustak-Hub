@@ -43,6 +43,7 @@ import { statusBadge, formatBadge } from './BookCardGrid';
 import { QuoteCardModal } from './QuoteCardModal';
 import { OpenBookMenu } from './OpenBookMenu';
 import type { ShowToastFn } from './UpdateProgressSheet';
+import { openAddLinkSheet } from '../utils/linkSheetStore';
 
 export function handleBookDetailModalProgressClick(book: Book): void {
   openProgressSheet(book);
@@ -479,7 +480,7 @@ export const BookDetailModal: React.FC<BookDetailModalProps> = ({
                 {/* Open Book External Menu */}
                 <OpenBookMenu
                   book={book}
-                  onAddLink={onEditBook}
+                  onAddLink={() => openAddLinkSheet(book)}
                   showToast={showToast}
                 />
 

@@ -270,3 +270,148 @@ export function mergeBookSources(
 
   return Array.from(map.values());
 }
+
+export type UpsertBookSourceResult =
+  | { ok: true; book: Book; source: BookSource; isEdit: boolean }
+  | { ok: false; error: string };
+
+/**
+ * Validate and add or edit a single book.sources entry (UUID, createdAt/updatedAt).
+ * Uses normalizeAndValidateSourceUrl (auto-https for bare domains, http/https only, length limit)
+ * and enforces MAX_SOURCES_PER_BOOK.
+ */
+export function upsertBookSource(
+  book: Book,
+  input: { id?: string; title?: string; url: string; legacyUrl?: string },
+  now: number = Date.now()
+): UpsertBookSourceResult {
+  const checked = normalizeAndValidateSourceUrl(input.url);
+  if (!checked.ok) {
+    return { ok: false, error: checked.error || 'Enter a valid http:// or https:// URL' };
+  }
+
+  const baseBook = migrateBookLegacyLinks(book, now).book;
+  const existingSources = Array.isArray(baseBook.sources) ? [...baseBook.sources] : [];
+  const nextTitle = sanitizeSourceTitle(input.title, checked.url);
+
+  let targetIdx = -1;
+  if (input.id) {
+    targetIdx = existingSources.findIndex((s) => s.id === input.id);
+    if (targetIdx === -1 && input.id.startsWith('legacy:') && input.legacyUrl) {
+      targetIdx = existingSources.findIndex((s) => !s.deletedAt && s.url === input.legacyUrl);
+    }
+  }
+
+  if (targetIdx >= 0) {
+    const prev = existingSources[targetIdx];
+    const updatedSource: BookSource = {
+      ...prev,
+      title: nextTitle,
+      url: checked.url,
+      updatedAt: Math.max(now, (prev.updatedAt || 0) + 1),
+      deletedAt: null,
+    };
+    existingSources[targetIdx] = updatedSource;
+    return {
+      ok: true,
+      book: {
+        ...baseBook,
+        sources: existingSources,
+        updatedAt: updatedSource.updatedAt,
+      },
+      source: updatedSource,
+      isEdit: true,
+    };
+  }
+
+  const liveCount = getLiveBookSources(existingSources).length;
+  if (liveCount >= MAX_SOURCES_PER_BOOK) {
+    return { ok: false, error: `Maximum ${MAX_SOURCES_PER_BOOK} links per book allowed` };
+  }
+
+  const created: BookSource = {
+    id: generateSourceUuid(),
+    title: nextTitle,
+    url: checked.url,
+    createdAt: now,
+    updatedAt: now,
+    deletedAt: null,
+  };
+  existingSources.push(created);
+
+  return {
+    ok: true,
+    book: {
+      ...baseBook,
+      sources: existingSources,
+      updatedAt: now,
+    },
+    source: created,
+    isEdit: false,
+  };
+}
+
+/**
+ * Tombstone an existing link in book.sources (sets deletedAt and updatedAt).
+ */
+export function tombstoneBookSource(
+  book: Book,
+  sourceId: string,
+  sourceUrl?: string,
+  now: number = Date.now()
+): { book: Book; deletedSource: BookSource } | null {
+  const baseBook = migrateBookLegacyLinks(book, now).book;
+  const existingSources = Array.isArray(baseBook.sources) ? [...baseBook.sources] : [];
+
+  let targetIdx = existingSources.findIndex((s) => s.id === sourceId && !s.deletedAt);
+  if (targetIdx === -1 && sourceId.startsWith('legacy:') && sourceUrl) {
+    targetIdx = existingSources.findIndex((s) => !s.deletedAt && s.url === sourceUrl);
+  }
+  if (targetIdx === -1) return null;
+
+  const prev = existingSources[targetIdx];
+  const deletedAt = Math.max(now, (prev.updatedAt || 0) + 1);
+  const tombstoned: BookSource = {
+    ...prev,
+    deletedAt,
+    updatedAt: deletedAt,
+  };
+  existingSources[targetIdx] = tombstoned;
+
+  return {
+    book: {
+      ...baseBook,
+      sources: existingSources,
+      updatedAt: deletedAt,
+    },
+    deletedSource: tombstoned,
+  };
+}
+
+/**
+ * Restore a tombstoned link with a strictly fresher updatedAt so Undo wins LWW sync merges.
+ */
+export function restoreBookSource(
+  book: Book,
+  sourceId: string,
+  now: number = Date.now()
+): Book {
+  const existingSources = Array.isArray(book.sources) ? [...book.sources] : [];
+  const targetIdx = existingSources.findIndex((s) => s.id === sourceId);
+  if (targetIdx === -1) return book;
+
+  const prev = existingSources[targetIdx];
+  const restoredAt = Math.max(now, (prev.updatedAt || 0) + 1, (prev.deletedAt || 0) + 1);
+  existingSources[targetIdx] = {
+    ...prev,
+    deletedAt: null,
+    updatedAt: restoredAt,
+  };
+
+  return {
+    ...book,
+    sources: existingSources,
+    updatedAt: restoredAt,
+  };
+}
+

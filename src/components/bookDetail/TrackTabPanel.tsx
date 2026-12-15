@@ -1,16 +1,19 @@
-import React, { memo, useMemo, useRef, useState } from 'react';
+import React, { memo, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Bookmark,
   BookMarked,
   Check,
   CheckCircle2,
+  Edit3,
   ExternalLink,
   FolderOpen,
   Heart,
   Link2,
+  MoreVertical,
   Plus,
   SlidersHorizontal,
   Star,
+  Trash2,
 } from 'lucide-react';
 import type { Book, BookStatus, Shelf } from '../../types/book';
 import { getBookProgressPercent } from '../../utils/bookProgress';
@@ -46,6 +49,8 @@ export interface TrackTabPanelProps {
   onToggleShelf: (shelfId: string) => void;
   onOpenProgress: (book: Book) => void;
   onAddLink: () => void;
+  onEditLink?: (source: { id: string; title: string; url: string }) => void;
+  onDeleteLink?: (sourceId: string, sourceUrl: string) => void;
   onSetRating: (rating: number) => void;
   onLookupRating: () => void;
   showToast: ShowToastFn;
@@ -59,13 +64,44 @@ export const TrackTabPanel: React.FC<TrackTabPanelProps> = memo(({
   onToggleShelf,
   onOpenProgress,
   onAddLink,
+  onEditLink,
+  onDeleteLink,
   onSetRating,
   onLookupRating,
   showToast,
 }) => {
   const [isShelvesOpen, setIsShelvesOpen] = useState(false);
   const [isOpeningFile, setIsOpeningFile] = useState(false);
+  const [openMenuLinkId, setOpenMenuLinkId] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const longPressTimerRef = useRef<number | null>(null);
+  const longPressTriggeredRef = useRef(false);
+
+  useEffect(() => {
+    if (!openMenuLinkId) return;
+    const handlePointerDown = (e: MouseEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (!target?.closest('[data-link-row-menu="true"]')) {
+        setOpenMenuLinkId(null);
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpenMenuLinkId(null);
+    };
+    document.addEventListener('mousedown', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [openMenuLinkId]);
+
+  const clearLongPress = () => {
+    if (longPressTimerRef.current !== null) {
+      window.clearTimeout(longPressTimerRef.current);
+      longPressTimerRef.current = null;
+    }
+  };
 
   const percent = getBookProgressPercent(book);
   const pagesRemaining =
@@ -282,27 +318,104 @@ export const TrackTabPanel: React.FC<TrackTabPanelProps> = memo(({
         <div className="space-y-2">
           {externalLinks.map((link) => {
             const domain = formatDomain(link.url);
+            const isMenuOpen = openMenuLinkId === link.id;
             return (
-              <button
+              <div
                 key={link.id}
-                type="button"
                 data-testid="book-source-row"
-                onClick={() => void handleOpenSourceLink(link.url)}
-                className="stitch-row w-full px-3.5 py-3 flex items-center justify-between gap-3 text-left cursor-pointer"
+                data-link-row-menu="true"
+                className="stitch-row relative flex items-center gap-1 pr-1.5"
               >
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <Link2 className="w-4 h-4 text-[var(--amber)] shrink-0" />
-                  <div className="min-w-0">
-                    <div className="text-sm font-semibold text-[var(--text)] truncate">
-                      {link.label}
+                <button
+                  type="button"
+                  onPointerDown={() => {
+                    longPressTriggeredRef.current = false;
+                    clearLongPress();
+                    if (onEditLink || onDeleteLink) {
+                      longPressTimerRef.current = window.setTimeout(() => {
+                        longPressTriggeredRef.current = true;
+                        setOpenMenuLinkId(link.id);
+                      }, 500);
+                    }
+                  }}
+                  onPointerUp={clearLongPress}
+                  onPointerCancel={clearLongPress}
+                  onPointerLeave={clearLongPress}
+                  onClick={() => {
+                    if (longPressTriggeredRef.current) {
+                      longPressTriggeredRef.current = false;
+                      return;
+                    }
+                    void handleOpenSourceLink(link.url);
+                  }}
+                  className="flex-1 min-w-0 px-3.5 py-3 flex items-center justify-between gap-3 text-left cursor-pointer"
+                >
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <Link2 className="w-4 h-4 text-[var(--amber)] shrink-0" />
+                    <div className="min-w-0">
+                      <div className="text-sm font-semibold text-[var(--text)] truncate">
+                        {link.label}
+                      </div>
+                      {domain && (
+                        <div className="text-[11px] text-[var(--text3)] truncate">{domain}</div>
+                      )}
                     </div>
-                    {domain && (
-                      <div className="text-[11px] text-[var(--text3)] truncate">{domain}</div>
+                  </div>
+                  <ExternalLink className="w-4 h-4 text-[var(--text3)] shrink-0" />
+                </button>
+
+                {(onEditLink || onDeleteLink) && (
+                  <button
+                    type="button"
+                    aria-label={`Link actions for ${link.label}`}
+                    aria-haspopup="menu"
+                    aria-expanded={isMenuOpen}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setOpenMenuLinkId((curr) => (curr === link.id ? null : link.id));
+                    }}
+                    className="w-8 h-8 rounded-xl hover:bg-[var(--surface2)] text-[var(--text3)] hover:text-[var(--text)] flex items-center justify-center shrink-0 cursor-pointer"
+                  >
+                    <MoreVertical className="w-4 h-4" />
+                  </button>
+                )}
+
+                {isMenuOpen && (
+                  <div
+                    role="menu"
+                    className="m3-animate-in absolute right-1.5 top-full mt-1 w-36 rounded-2xl bg-[var(--surface2)] border border-[var(--border2)] shadow-2xl p-1 z-40 text-xs"
+                  >
+                    {onEditLink && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setOpenMenuLinkId(null);
+                          onEditLink({ id: link.id, title: link.label, url: link.url });
+                        }}
+                        className="w-full px-3 py-2 rounded-xl hover:bg-[var(--surface3)] text-[var(--text)] flex items-center gap-2 cursor-pointer text-left"
+                      >
+                        <Edit3 className="w-3.5 h-3.5 text-[var(--amber)]" />
+                        <span>Edit</span>
+                      </button>
+                    )}
+                    {onDeleteLink && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setOpenMenuLinkId(null);
+                          onDeleteLink(link.id, link.url);
+                        }}
+                        className="w-full px-3 py-2 rounded-xl hover:bg-rose-500/10 text-rose-400 flex items-center gap-2 cursor-pointer text-left"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        <span>Delete</span>
+                      </button>
                     )}
                   </div>
-                </div>
-                <ExternalLink className="w-4 h-4 text-[var(--text3)] shrink-0" />
-              </button>
+                )}
+              </div>
             );
           })}
 

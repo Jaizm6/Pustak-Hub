@@ -27,6 +27,7 @@ import { openProgressSheet } from '../utils/progressSheetStore';
 import { coverGradientClasses } from './BookCardGrid';
 import { OpenBookMenu } from './OpenBookMenu';
 import type { ShowToastFn } from './UpdateProgressSheet';
+import { openAddLinkSheet } from '../utils/linkSheetStore';
 
 export function handleBookPreviewProgressClick(book: Book): void {
   openProgressSheet(book);
@@ -329,10 +330,7 @@ export const BookPreviewModal: React.FC<BookPreviewModalProps> = ({
           <div className="flex items-start gap-2.5 pt-1">
             <OpenBookMenu
               book={book}
-              onAddLink={() => {
-                onClose();
-                onEditBook(book, { focusSection: 'links' });
-              }}
+              onAddLink={() => openAddLinkSheet(book)}
               showToast={showToast}
               className="flex-1"
             />

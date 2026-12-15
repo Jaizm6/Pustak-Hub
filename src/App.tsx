@@ -37,12 +37,18 @@ import { AuthorSeriesHubsView } from './components/AuthorSeriesHubsView';
 import { BookshelvesView } from './components/BookshelvesView';
 import { BookPreviewModal } from './components/BookPreviewModal';
 import { UpdateProgressSheet, ShowToastFn } from './components/UpdateProgressSheet';
+import { AddLinkSheet } from './components/AddLinkSheet';
 import { getBookProgressPercent } from './utils/bookProgress';
 import {
   closeProgressSheet,
   syncProgressSheetBook,
   useProgressSheetState,
 } from './utils/progressSheetStore';
+import {
+  closeLinkSheet,
+  syncLinkSheetBook,
+  useLinkSheetState,
+} from './utils/linkSheetStore';
 import { M3ShapeBadge, M3ExpressiveLoader } from './components/M3Shapes';
 import type { ScreenView } from './components/SettingsModal';
 import { AuthProvider } from './context/AuthContext';
@@ -170,6 +176,7 @@ function PustakHubAppContent() {
   const [previewBook, setPreviewBook] = useState<Book | null>(null);
   const [selectedBook, setSelectedBook] = useState<Book | null>(null);
   const progressSheet = useProgressSheetState();
+  const linkSheet = useLinkSheetState();
   const [isGoalModalOpen, setIsGoalModalOpen] = useState(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [settingsInitialScreen, setSettingsInitialScreen] = useState<ScreenView>('main');
@@ -1131,6 +1138,7 @@ function PustakHubAppContent() {
       setPreviewBook(book);
     }
     syncProgressSheetBook(book);
+    syncLinkSheetBook(book);
   };
 
   const handleImportBooks = (newBooks: Book[]) => {
@@ -1421,10 +1429,16 @@ function PustakHubAppContent() {
     return books.find((b) => b.id === progressSheet.bookId) ?? progressSheet.book;
   }, [progressSheet, books]);
 
+  const linkSheetBook = useMemo(() => {
+    if (!linkSheet.isOpen || !linkSheet.bookId) return null;
+    return books.find((b) => b.id === linkSheet.bookId) ?? linkSheet.book;
+  }, [linkSheet, books]);
+
   const anyModalOpen = Boolean(
     previewBook ||
       selectedBook ||
       progressSheet.isOpen ||
+      linkSheet.isOpen ||
       isAddModalOpen ||
       isSettingsOpen ||
       isGoalModalOpen ||
@@ -2226,6 +2240,15 @@ function PustakHubAppContent() {
       <UpdateProgressSheet
         book={progressSheetBook}
         onClose={closeProgressSheet}
+        onUpdateBook={handleSaveBook}
+        showToast={showToast}
+      />
+
+      {/* Single Portaled Quick Add / Edit Link Sheet */}
+      <AddLinkSheet
+        book={linkSheetBook}
+        editingSource={linkSheet.editingSource}
+        onClose={closeLinkSheet}
         onUpdateBook={handleSaveBook}
         showToast={showToast}
       />

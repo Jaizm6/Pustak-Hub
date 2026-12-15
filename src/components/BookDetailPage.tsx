@@ -31,6 +31,8 @@ import {
   updateBookProgress,
 } from '../utils/bookProgress';
 import { openProgressSheet } from '../utils/progressSheetStore';
+import { openAddLinkSheet, openEditLinkSheet } from '../utils/linkSheetStore';
+import { restoreBookSource, tombstoneBookSource } from '../utils/bookSources';
 import { preloadAddBookModal } from '../utils/preloadChunks';
 import {
   BOOK_DETAIL_TABS,
@@ -419,14 +421,31 @@ export const BookDetailPage: React.FC<BookDetailPageProps> = ({
   }, [onUpdateBook, showToast]);
 
   const handleAddLinkAction = useCallback(() => {
-    void preloadAddBookModal();
-    if (onEditBook) {
-      onEditBook(bookRef.current, { focusSection: 'links' });
-    } else {
-      handleSelectTab('about');
-      setIsDetailsExpanded(true);
-    }
-  }, [onEditBook, handleSelectTab]);
+    openAddLinkSheet(bookRef.current);
+  }, []);
+
+  const handleEditLinkAction = useCallback((source: { id: string; title: string; url: string }) => {
+    openEditLinkSheet(bookRef.current, source);
+  }, []);
+
+  const handleDeleteLinkAction = useCallback(
+    (sourceId: string, sourceUrl: string) => {
+      const res = tombstoneBookSource(bookRef.current, sourceId, sourceUrl);
+      if (!res) return;
+      const deletedId = res.deletedSource.id;
+      onUpdateBook(res.book);
+      showToast('Link removed', {
+        durationMs: 6000,
+        actionLabel: 'Undo',
+        onAction: () => {
+          const restored = restoreBookSource(bookRef.current, deletedId);
+          onUpdateBook(restored);
+          showToast('Link restored');
+        },
+      });
+    },
+    [onUpdateBook, showToast]
+  );
 
   const handleToggleDetailsExpanded = useCallback(() => {
     setIsDetailsExpanded((v) => !v);
@@ -835,6 +854,8 @@ export const BookDetailPage: React.FC<BookDetailPageProps> = ({
                 onToggleShelf={handleToggleShelf}
                 onOpenProgress={handleBookDetailPageProgressClick}
                 onAddLink={handleAddLinkAction}
+                onEditLink={handleEditLinkAction}
+                onDeleteLink={handleDeleteLinkAction}
                 onSetRating={handleSetRating}
                 onLookupRating={handleLookupRating}
                 showToast={showToast}
