@@ -20,8 +20,8 @@ After saving the secrets, **delete the `keystore-private` artifact and delete th
 > Store `keystore.base64` and `secrets.txt` in a password manager or encrypted offline backup. Android requires every future update of an installed APK to be signed with the exact same key—if you lose it, users must uninstall the app (losing local device data unless synced/exported) before installing a newly signed build.
 
 ## 3. Build & Download the APK on Your Phone
-- Every push to `main` (or manual run of **Build Android APK**) runs type-checking, tests, builds the web bundle, signs the release APK, uploads it as a 30-day artifact (`pustak-hub-<versionName>.apk`), and updates the **`latest-apk`** GitHub pre-release.
-- On your Android phone, open **GitHub → Releases → `latest-apk`**, tap the `.apk` file to download it, and tap the downloaded file to install/upgrade (allow installing from your browser if prompted).
+- Every push to `main` (or manual run of **Build Android APK**) runs type-checking, tests, builds the web bundle, signs the release APK, uploads it as a 30-day artifact (`Pustak-Hub-v<versionName>.apk`), and publishes it directly under **GitHub → Releases** as the **Latest** release.
+- On your Android phone, open **GitHub → Releases** (or tap the **Latest** release directly on the repo page), tap the `.apk` file under **Assets** to download it, and tap the downloaded file to install/upgrade (allow installing from your browser if prompted).
 
 ## 4. Optional Backend API URL (`API_BASE_URL`)
 - To enable AI features and server-proxied sync inside the Android APK, **set GitHub repository variable `API_BASE_URL` for APK builds** (not a secret) under **GitHub → Settings → Secrets and variables → Actions → Variables** (e.g. `https://your-server.example.com`). The code defaults `VITE_API_BASE_URL` to an empty string (`''`) when unset.
