@@ -7,7 +7,7 @@ export default defineConfig(() => {
   return {
     plugins: [react(), tailwindcss()],
     resolve: {
-      dedupe: ['react', 'react-dom'],
+      dedupe: ['react', 'react-dom', 'react/jsx-runtime', 'react/jsx-dev-runtime'],
       alias: {
         '@': path.resolve(import.meta.dirname, '.'),
       },
@@ -21,11 +21,14 @@ export default defineConfig(() => {
         'react/jsx-dev-runtime',
         'lucide-react',
         'motion/react',
+        '@tanstack/react-virtual',
         '@capacitor/core',
         '@capacitor/browser',
         '@capacitor/filesystem',
         '@capacitor-community/file-opener',
         'html5-qrcode',
+        'marked',
+        'dompurify',
       ],
     },
     build: {
