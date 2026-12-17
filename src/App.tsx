@@ -16,14 +16,18 @@ import {
   uid,
   dedupeBooksById,
   ingestBookAssets,
-  isManualCover,
   migrateBookAssetsOnce,
+  migrateBookNotesStorageOnce,
   flushPendingLibraryWrites,
   getLibraryBackend,
   onLibraryExternalUpdate,
+  getIdbLibraryLoadFailure,
+  getLatestSafetySnapshot,
+  restoreFromLatestSafetySnapshot,
+  type SafetySnapshotSummary,
 } from './utils/storage';
-import { fetchVerifiedBookMetadata } from './utils/googleBooks';
 import { deleteBookFile } from './utils/fileStore';
+import { isManualCover } from './utils/coverMaintenance';
 import { cleanupCachedReaderFiles } from './utils/externalOpener';
 import { Book, ReadingGoal, ThemeMode, VocabWord, Shelf } from './types/book';
 import { normalizeGenre } from './utils/genres';
@@ -33,11 +37,9 @@ import { FilterPanel } from './components/FilterPanel';
 import { StatsBar } from './components/StatsBar';
 import { BookCardGrid } from './components/BookCardGrid';
 import { BookCardList } from './components/BookCardList';
-import { AuthorSeriesHubsView } from './components/AuthorSeriesHubsView';
 import { BookshelvesView } from './components/BookshelvesView';
-import { BookPreviewModal } from './components/BookPreviewModal';
-import { UpdateProgressSheet, ShowToastFn } from './components/UpdateProgressSheet';
-import { AddLinkSheet } from './components/AddLinkSheet';
+import { VirtualizedCollection, getBookGridLayout, VirtualGridLayout } from './components/VirtualizedCollection';
+import type { ShowToastFn } from './components/UpdateProgressSheet';
 import { getBookProgressPercent } from './utils/bookProgress';
 import {
   closeProgressSheet,
@@ -64,18 +66,29 @@ import {
   Heart,
   Globe,
   Plus,
+  Search,
+  X,
+  AlertTriangle,
 } from 'lucide-react';
+import { ErrorBoundary } from './components/ErrorBoundary';
+import {
+  markBookOpenStart,
+  recordFirstBookOpenIfPending,
+  setActiveScreenName,
+} from './utils/diagnosticsCapture';
+import { registerSensitiveDiagnosticTerms } from './utils/logger';
+import { runLightStartupHealthCheck } from './utils/diagnosticsHealth';
+import { applyPerformanceModeToDom, loadPerformanceMode } from './utils/performanceMode';
+import type { HealthReportLine } from './utils/libraryHealthCheck';
 import { PustakSyncPayload, SyncStatusBannerState } from './types/sync';
-import { bookMatchesQuery, loadStrictOfflineMode } from './utils/presetCollections';
+import { bookMatchesQuery, loadStrictOfflineMode } from './utils/librarySearchUtils';
 import {
   purgeExpiredTrash,
   ensureBookTimestamp,
-  ensureShelfTimestamp,
   ensureVocabTimestamp,
   mergeEntityList,
   applyMergedPayloadSafely,
 } from './utils/syncMerge';
-import { UnifiedSyncBackupCoordinator } from './components/UnifiedSyncBackupCoordinator';
 import { useDrawerSwipe } from './hooks/useDrawerSwipe';
 import {
   AppLogoId,
@@ -87,6 +100,7 @@ import {
 import { AppLogoProvider } from './components/PushtakLogo';
 
 import { migrateBooksSourcesOnce } from './utils/bookSources';
+import type { BookDetailTab } from './utils/bookDetailTabSession';
 import {
   preloadAddBookModal,
   preloadAllBottomTabChunks,
@@ -98,10 +112,19 @@ import {
   preloadVocabPage,
 } from './utils/preloadChunks';
 import { WorkspacePage, WorkspaceViewport } from './utils/bottomTabNav';
+import { resolveSearchViewTransition } from './utils/librarySearch';
 
-// Lazy-loaded heavy modals & dedicated pages (excluded from initial JS bundle)
+const getHomeListLayout = (width: number): VirtualGridLayout =>
+  width >= 1024 ? { columns: 2, gapX: 10, gapY: 10 } : { columns: 1, gapX: 10, gapY: 10 };
+
+// Lazy-loaded heavy modals, sheets & dedicated pages (excluded from initial JS bundle)
 const AddBookModal = lazy(() => preloadAddBookModal().then((m) => ({ default: m.AddBookModal })));
 const BookDetailPage = lazy(() => preloadBookDetailPage().then((m) => ({ default: m.BookDetailPage })));
+const BookPreviewModal = lazy(() => import('./components/BookPreviewModal').then((m) => ({ default: m.BookPreviewModal })));
+const UpdateProgressSheet = lazy(() => import('./components/UpdateProgressSheet').then((m) => ({ default: m.UpdateProgressSheet })));
+const AddLinkSheet = lazy(() => import('./components/AddLinkSheet').then((m) => ({ default: m.AddLinkSheet })));
+const AuthorSeriesHubsView = lazy(() => import('./components/AuthorSeriesHubsView').then((m) => ({ default: m.AuthorSeriesHubsView })));
+const UnifiedSyncBackupCoordinator = lazy(() => import('./components/UnifiedSyncBackupCoordinator').then((m) => ({ default: m.UnifiedSyncBackupCoordinator })));
 const ReadingGoalsModal = lazy(() => import('./components/ReadingGoalsModal').then((m) => ({ default: m.ReadingGoalsModal })));
 const SettingsModal = lazy(() => import('./components/SettingsModal').then((m) => ({ default: m.SettingsModal })));
 const ReadingInsightsModal = lazy(() => import('./components/ReadingInsightsModal').then((m) => ({ default: m.ReadingInsightsModal })));
@@ -175,6 +198,10 @@ function PustakHubAppContent() {
   const [editingBook, setEditingBook] = useState<Book | null>(null);
   const [previewBook, setPreviewBook] = useState<Book | null>(null);
   const [selectedBook, setSelectedBook] = useState<Book | null>(null);
+  const [bookDetailTarget, setBookDetailTarget] = useState<{
+    tab?: BookDetailTab;
+    noteId?: string | null;
+  } | null>(null);
   const progressSheet = useProgressSheetState();
   const linkSheet = useLinkSheetState();
   const [isGoalModalOpen, setIsGoalModalOpen] = useState(false);
@@ -225,6 +252,10 @@ function PustakHubAppContent() {
   const isFirstShelvesRender = useRef(true);
   const latestBooksRef = useRef(books);
   latestBooksRef.current = books;
+  const selectedBookRef = useRef(selectedBook);
+  selectedBookRef.current = selectedBook;
+  const previewBookRef = useRef(previewBook);
+  previewBookRef.current = previewBook;
   const latestLibraryStateRef = useRef({
     books,
     shelves,
@@ -241,6 +272,25 @@ function PustakHubAppContent() {
     theme,
     appLogoId,
   };
+
+  useEffect(() => {
+    applyPerformanceModeToDom(loadPerformanceMode());
+    const syncVisibility = () => {
+      document.documentElement.dataset.tabHidden =
+        document.visibilityState === 'hidden' ? 'true' : 'false';
+    };
+    syncVisibility();
+    document.addEventListener('visibilitychange', syncVisibility);
+    return () => document.removeEventListener('visibilitychange', syncVisibility);
+  }, []);
+
+  useEffect(() => {
+    if (!selectedBook) return;
+    const raf = window.requestAnimationFrame(() => {
+      recordFirstBookOpenIfPending(selectedBook.id);
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [selectedBook]);
 
   useEffect(() => {
     if (isFirstBooksRender.current) {
@@ -303,6 +353,48 @@ function PustakHubAppContent() {
   }, []);
 
   const [isPreparingStorage, setIsPreparingStorage] = useState(false);
+  const [startupFailLines, setStartupFailLines] = useState<HealthReportLine[]>([]);
+  const [isStartupBannerDismissed, setIsStartupBannerDismissed] = useState(false);
+  const [showIdbRecoveryPrompt, setShowIdbRecoveryPrompt] = useState<boolean>(
+    () => getIdbLibraryLoadFailure().failed
+  );
+  const [recoverySnapshot, setRecoverySnapshot] = useState<SafetySnapshotSummary | null>(null);
+  const [isConfirmingSnapshotRestore, setIsConfirmingSnapshotRestore] = useState(false);
+  const [isRestoringSnapshot, setIsRestoringSnapshot] = useState(false);
+
+  // Silent light startup health check + safety snapshot lookup if IDB failed to load
+  useEffect(() => {
+    let active = true;
+    void runLightStartupHealthCheck()
+      .then((res) => {
+        if (active && res.failLines.length > 0) {
+          setStartupFailLines(res.failLines);
+        }
+      })
+      .catch(() => {});
+
+    if (getIdbLibraryLoadFailure().failed) {
+      void getLatestSafetySnapshot()
+        .then((snap) => {
+          if (active) setRecoverySnapshot(snap);
+        })
+        .catch(() => {});
+    }
+
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  // Register book titles & authors so unexpected error messages are redacted before logging
+  useEffect(() => {
+    const terms: Array<string | undefined> = [];
+    for (const b of books) {
+      if (b.title) terms.push(b.title);
+      if (b.author) terms.push(b.author);
+    }
+    registerSensitiveDiagnosticTerms(terms);
+  }, [books]);
 
   // One-time startup migration of inline data: covers and fileContent into IndexedDB book_assets
   useEffect(() => {
@@ -334,6 +426,21 @@ function PustakHubAppContent() {
       const { books: migrated, migratedCount } = migrateBooksSourcesOnce(prev);
       return migratedCount > 0 ? migrated : prev;
     });
+  }, []);
+
+  // One-time safe migration of non-empty legacy Book.notes into BookNote ("Imported notes")
+  useEffect(() => {
+    let active = true;
+    void migrateBookNotesStorageOnce()
+      .then((res) => {
+        if (active && res.status === 'migrated' && res.migratedBooks > 0 && res.books) {
+          setBooks(dedupeBooksById(res.books));
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
   }, []);
 
   // Preload BookDetailPage (and AddBookModal) chunks on browser idle for instant first-tap open
@@ -490,6 +597,7 @@ function PustakHubAppContent() {
     let cancelled = false;
     const timer = window.setTimeout(async () => {
       try {
+        const { fetchVerifiedBookMetadata } = await import('./utils/googleBooks');
         const resolved = await Promise.all(
           missingSpotlight.map(async (b) => ({
             id: b.id,
@@ -527,10 +635,6 @@ function PustakHubAppContent() {
   const activeShelves = useMemo(() => shelves.filter((s) => !s.deletedAt), [shelves]);
   const trashedShelves = useMemo(() => shelves.filter((s) => Boolean(s.deletedAt) && !s.purgedAt), [shelves]);
 
-  const syncBooks = useMemo(() => books.map((b) => ensureBookTimestamp(b)), [books]);
-  const syncShelves = useMemo(() => shelves.map((s) => ensureShelfTimestamp(s)), [shelves]);
-  const syncVocab = useMemo(() => customVocabWords.map((v) => ensureVocabTimestamp(v)), [customVocabWords]);
-
   // Handle on-demand "Fetch cover" action for covers missing locally (e.g. synced from another device)
   useEffect(() => {
     const onFetchCover = async (e: Event) => {
@@ -544,6 +648,7 @@ function PustakHubAppContent() {
       if (!target) return;
       showToast(`Fetching cover for "${target.title}"...`);
       try {
+        const { fetchVerifiedBookMetadata } = await import('./utils/googleBooks');
         const meta = await fetchVerifiedBookMetadata(target.title, target.author || '', target.isbn);
         if (meta?.coverUrl) {
           const nowIso = new Date().toISOString();
@@ -630,6 +735,7 @@ function PustakHubAppContent() {
     );
   }, []);
 
+  const preSearchViewModeRef = useRef<LibraryViewMode | null>(null);
   const navStateRef = useRef({
     currentFilter,
     searchQuery,
@@ -658,6 +764,9 @@ function PustakHubAppContent() {
   );
 
   const handleViewModeChange = useCallback((nextMode: LibraryViewMode) => {
+    if (nextMode === 'shelves' || nextMode === 'hubs') {
+      preSearchViewModeRef.current = null;
+    }
     if (nextMode === navStateRef.current.viewMode) return;
     pushNavSnapshot();
     startTransition(() => {
@@ -982,11 +1091,60 @@ function PustakHubAppContent() {
     return count;
   }, [personalRatingFilter, goodreadsRatingFilter, yearFilter, genreFilter]);
 
+  const activeFilterCountRef = useRef(activeFilterCount);
+  activeFilterCountRef.current = activeFilterCount;
+
+  const handleSearchChange = useCallback((nextQuery: string) => {
+    setSearchQuery(nextQuery);
+    const snap = navStateRef.current;
+    const hasActive = nextQuery.trim().length > 0 || activeFilterCountRef.current > 0;
+    const transition = resolveSearchViewTransition({
+      currentViewMode: snap.viewMode,
+      preSearchViewMode: preSearchViewModeRef.current,
+      hasActiveSearchOrFilter: hasActive,
+      currentFilter: snap.currentFilter,
+    });
+    preSearchViewModeRef.current = transition.preSearchViewMode;
+    if (transition.viewMode !== snap.viewMode) {
+      startTransition(() => {
+        setViewMode(transition.viewMode);
+      });
+    }
+  }, []);
+
+  useEffect(() => {
+    const hasActive = searchQuery.trim().length > 0 || activeFilterCount > 0;
+    const transition = resolveSearchViewTransition({
+      currentViewMode: viewMode,
+      preSearchViewMode: preSearchViewModeRef.current,
+      hasActiveSearchOrFilter: hasActive,
+      currentFilter,
+    });
+    if (transition.preSearchViewMode !== preSearchViewModeRef.current) {
+      preSearchViewModeRef.current = transition.preSearchViewMode;
+    }
+    if (activeFilterCount > 0 && transition.viewMode !== viewMode) {
+      startTransition(() => {
+        setViewMode(transition.viewMode);
+      });
+    }
+  }, [activeFilterCount, currentFilter, searchQuery, viewMode]);
+
   const handleClearAllFilters = () => {
     setPersonalRatingFilter('all');
     setGoodreadsRatingFilter('all');
     setYearFilter('all');
     setGenreFilter('all');
+    const transition = resolveSearchViewTransition({
+      currentViewMode: viewMode,
+      preSearchViewMode: preSearchViewModeRef.current,
+      hasActiveSearchOrFilter: searchQuery.trim().length > 0,
+      currentFilter,
+    });
+    preSearchViewModeRef.current = transition.preSearchViewMode;
+    if (transition.viewMode !== viewMode) {
+      startTransition(() => setViewMode(transition.viewMode));
+    }
     showToast('Reset all filters');
   };
 
@@ -1115,7 +1273,7 @@ function PustakHubAppContent() {
   }, [currentFilter, activeShelf]);
 
   // Handlers (All stamp updatedAt timestamps for silent LWW sync)
-  const handleSaveBook = (rawBook: Book) => {
+  const handleSaveBook = useCallback((rawBook: Book) => {
     const book: Book = {
       ...rawBook,
       updatedAt: typeof rawBook.updatedAt === 'number' ? rawBook.updatedAt : Date.now(),
@@ -1131,15 +1289,15 @@ function PustakHubAppContent() {
       return [book, ...prev];
     });
 
-    if (selectedBook && selectedBook.id === book.id) {
+    if (selectedBookRef.current && selectedBookRef.current.id === book.id) {
       setSelectedBook(book);
     }
-    if (previewBook && previewBook.id === book.id) {
+    if (previewBookRef.current && previewBookRef.current.id === book.id) {
       setPreviewBook(book);
     }
     syncProgressSheetBook(book);
     syncLinkSheetBook(book);
-  };
+  }, []);
 
   const handleImportBooks = (newBooks: Book[]) => {
     const nowIso = new Date().toISOString();
@@ -1147,9 +1305,23 @@ function PustakHubAppContent() {
     setBooks((prev) => dedupeBooksById([...stamped, ...prev]));
   };
 
-  const handleSelectBook = useCallback((book: Book) => {
-    void preloadBookDetailPage();
-    setSelectedBook(book);
+  const handleSelectBook = useCallback(
+    (book: Book, options?: { initialTab?: BookDetailTab; initialNoteId?: string | null }) => {
+      markBookOpenStart();
+      void preloadBookDetailPage();
+      setBookDetailTarget(
+        options?.initialTab || options?.initialNoteId
+          ? { tab: options.initialTab, noteId: options.initialNoteId ?? null }
+          : null
+      );
+      setSelectedBook(book);
+    },
+    []
+  );
+
+  const handleCloseBookDetail = useCallback(() => {
+    setSelectedBook(null);
+    setBookDetailTarget(null);
   }, []);
 
   const handleEditBook = useCallback((book: Book, options?: { focusSection?: 'links' }) => {
@@ -1192,6 +1364,7 @@ function PustakHubAppContent() {
     activeFilterCount > 0;
 
   const handleGoBackTopbar = useCallback(() => {
+    preSearchViewModeRef.current = null;
     const history = navHistoryRef.current;
     if (history.length > 0) {
       const prev = history[history.length - 1];
@@ -1465,21 +1638,71 @@ function PustakHubAppContent() {
             ? 'bin'
             : 'library';
 
+  useEffect(() => {
+    let screen = `${activePage}:${viewMode}`;
+    if (isSettingsOpen) screen = 'modal:settings';
+    else if (isAddModalOpen) screen = 'modal:add-book';
+    else if (selectedBook) screen = 'modal:book-detail';
+    else if (previewBook) screen = 'modal:book-preview';
+    else if (progressSheet.isOpen) screen = 'modal:update-progress';
+    else if (linkSheet.isOpen) screen = 'modal:add-link';
+    else if (isGoalModalOpen) screen = 'modal:reading-goals';
+    else if (isInsightsOpen) screen = 'modal:reading-insights';
+    else if (isAuthModalOpen) screen = 'modal:auth';
+    else if (isIsbnScannerOpen) screen = 'modal:isbn-scanner';
+    setActiveScreenName(screen);
+  }, [
+    activePage,
+    viewMode,
+    isSettingsOpen,
+    isAddModalOpen,
+    selectedBook,
+    previewBook,
+    progressSheet.isOpen,
+    linkSheet.isOpen,
+    isGoalModalOpen,
+    isInsightsOpen,
+    isAuthModalOpen,
+    isIsbnScannerOpen,
+  ]);
+
+  const handleConfirmIdbSnapshotRestore = async () => {
+    setIsRestoringSnapshot(true);
+    try {
+      const restored = await restoreFromLatestSafetySnapshot();
+      setBooks(restored.books);
+      setShelves(restored.shelves);
+      setCustomVocabWords(restored.vocabWords);
+      setReadingGoal(restored.readingGoal);
+      setTheme(restored.theme);
+      setShowIdbRecoveryPrompt(false);
+      setIsConfirmingSnapshotRestore(false);
+      setStartupFailLines([]);
+      showToast(`Restored ${restored.books.length} books from latest safety snapshot ✓`);
+    } catch {
+      showToast('Could not restore safety snapshot. Open Settings → Diagnostics for details.');
+    } finally {
+      setIsRestoringSnapshot(false);
+    }
+  };
+
   return (
     <AppLogoProvider logoId={appLogoId}>
       <div className="flex h-screen w-screen overflow-hidden bg-[var(--bg)] text-[var(--text)] select-none">
-        {/* Background Sync & Backup Coordinator */}
-        <UnifiedSyncBackupCoordinator
-          books={syncBooks}
-          shelves={syncShelves}
-          vocabWords={syncVocab}
-          readingGoal={readingGoal}
-          theme={theme}
-          appLogoId={appLogoId}
-          onApplyMergedPayload={handleApplyMergedPayload}
-          onStatusChange={setSyncBanner}
-          showToast={showToast}
-        />
+        {/* Background Sync & Backup Coordinator (lazy-loaded) */}
+        <Suspense fallback={null}>
+          <UnifiedSyncBackupCoordinator
+            books={books}
+            shelves={shelves}
+            vocabWords={customVocabWords}
+            readingGoal={readingGoal}
+            theme={theme}
+            appLogoId={appLogoId}
+            onApplyMergedPayload={handleApplyMergedPayload}
+            onStatusChange={setSyncBanner}
+            showToast={showToast}
+          />
+        </Suspense>
 
         {isPreparingStorage && (
           <div
@@ -1533,17 +1756,141 @@ function PustakHubAppContent() {
         canSwipe={!anyModalOpen}
       />
 
+        {/* Startup Light Health Check FAIL Banner (dismissible, shown ONLY on FAIL) */}
+        {startupFailLines.length > 0 && !isStartupBannerDismissed && (
+          <div
+            role="status"
+            className="fixed top-3 left-1/2 -translate-x-1/2 z-[75] max-w-md w-[calc(100%-1.5rem)] px-3.5 py-2.5 rounded-2xl bg-[var(--surface)] border border-rose-500/40 shadow-lg flex items-center justify-between gap-2.5"
+          >
+            <div className="flex items-center gap-2 min-w-0">
+              <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />
+              <div className="min-w-0 text-xs">
+                <span className="font-bold text-[var(--text)]">
+                  Startup check found {startupFailLines.length}{' '}
+                  {startupFailLines.length === 1 ? 'issue' : 'issues'}
+                </span>
+                <p className="text-[11px] text-[var(--text3)] truncate">
+                  {startupFailLines[0].message}
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  setIsStartupBannerDismissed(true);
+                  handleOpenSettings('diagnostics');
+                }}
+                className="px-2.5 py-1 rounded-full bg-rose-500/15 hover:bg-rose-500/25 text-rose-400 text-[11px] font-bold cursor-pointer"
+              >
+                Diagnostics
+              </button>
+              <button
+                type="button"
+                onClick={() => setIsStartupBannerDismissed(true)}
+                aria-label="Dismiss health notice"
+                className="w-6 h-6 rounded-full hover:bg-[var(--surface2)] text-[var(--text3)] flex items-center justify-center cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* IndexedDB Load Failure Recovery Screen (Confirm-gated, never automatic) */}
+        {showIdbRecoveryPrompt && (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="IndexedDB recovery"
+            className="fixed inset-0 z-[110] flex items-center justify-center bg-black/70 p-4"
+          >
+            <div className="max-w-md w-full rounded-[24px] bg-[var(--surface)] border border-[var(--border)] p-5 space-y-4 shadow-2xl">
+              <div className="flex items-start gap-3">
+                <AlertTriangle className="w-5 h-5 text-amber-400 shrink-0 mt-0.5" />
+                <div className="space-y-1">
+                  <h2 className="font-serif-title font-bold text-base text-[var(--text)]">
+                    IndexedDB library failed to load
+                  </h2>
+                  <p className="text-xs text-[var(--text3)] leading-relaxed">
+                    Your fallback storage is active so nothing was overwritten.{' '}
+                    {recoverySnapshot
+                      ? `Latest safety snapshot from ${new Date(recoverySnapshot.savedAt).toLocaleString()} (${recoverySnapshot.booksCount} books) is available.`
+                      : 'You can inspect diagnostics or reload.'}
+                  </p>
+                </div>
+              </div>
+
+              {isConfirmingSnapshotRestore && recoverySnapshot ? (
+                <div className="p-3 rounded-2xl bg-[var(--surface2)] border border-[var(--border)] space-y-2.5">
+                  <p className="text-xs text-[var(--text)] leading-relaxed">
+                    Confirm restore from safety snapshot ({recoverySnapshot.booksCount} books)? Current fallback state will be snapshotted first.
+                  </p>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={isRestoringSnapshot}
+                      onClick={handleConfirmIdbSnapshotRestore}
+                      className="flex-1 h-9 px-3 rounded-full bg-[var(--amber)] text-[var(--amber-contrast)] text-xs font-bold cursor-pointer disabled:opacity-50"
+                    >
+                      {isRestoringSnapshot ? 'Restoring…' : 'Confirm Restore'}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isRestoringSnapshot}
+                      onClick={() => setIsConfirmingSnapshotRestore(false)}
+                      className="h-9 px-3.5 rounded-full bg-[var(--surface)] border border-[var(--border)] text-xs font-semibold text-[var(--text2)] cursor-pointer"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div className="flex flex-wrap items-center justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowIdbRecoveryPrompt(false)}
+                    className="h-9 px-3.5 rounded-full bg-[var(--surface2)] text-xs font-semibold text-[var(--text2)] cursor-pointer"
+                  >
+                    Continue without restoring
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowIdbRecoveryPrompt(false);
+                      handleOpenSettings('diagnostics');
+                    }}
+                    className="h-9 px-3.5 rounded-full bg-[var(--surface2)] border border-[var(--border)] text-xs font-semibold text-[var(--text)] cursor-pointer"
+                  >
+                    Open Diagnostics
+                  </button>
+                  {recoverySnapshot && (
+                    <button
+                      type="button"
+                      onClick={() => setIsConfirmingSnapshotRestore(true)}
+                      className="h-9 px-4 rounded-full bg-[var(--amber)] text-[var(--amber-contrast)] text-xs font-bold cursor-pointer"
+                    >
+                      Restore from latest safety snapshot
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
       {/* Main Area */}
       <div className="flex-1 flex flex-col h-full min-w-0 overflow-hidden relative">
         <WorkspaceViewport
           activePage={activePage}
           renderHome={() => (
+            <ErrorBoundary screenName={`tab:library:${viewMode}`} variant="panel">
             <>
         {/* Topbar */}
         <Topbar
           title={pageTitle}
           searchQuery={searchQuery}
-          onSearchChange={setSearchQuery}
+          onSearchChange={handleSearchChange}
           viewMode={viewMode}
           onViewModeChange={handleViewModeChange}
           onOpenSettings={handleOpenSettingsTopbar}
@@ -1746,25 +2093,34 @@ function PustakHubAppContent() {
             </div>
           </div>
 
+          {/* Active Search Results Summary Bar */}
+          {searchQuery.trim().length > 0 && (
+            <div className="mb-4 px-3.5 py-2.5 rounded-2xl bg-[var(--surface2)]/90 border border-[var(--amber)]/35 flex items-center justify-between gap-2.5">
+              <div className="flex items-center gap-2 min-w-0">
+                <Search className="w-3.5 h-3.5 text-[var(--amber)] shrink-0" />
+                <span className="text-xs text-[var(--text2)] truncate">
+                  Results for{' '}
+                  <span className="font-semibold text-[var(--text)]">
+                    &ldquo;{searchQuery.trim()}&rdquo;
+                  </span>
+                </span>
+                <span className="text-[11px] font-mono tabular-nums text-[var(--amber)] font-semibold shrink-0">
+                  · {filteredBooks.length} {filteredBooks.length === 1 ? 'book' : 'books'}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => handleSearchChange('')}
+                className="m3-press px-2.5 py-1 rounded-full bg-[var(--surface)] hover:bg-[var(--surface3)] border border-[var(--border)] text-[11px] font-semibold text-[var(--text2)] hover:text-[var(--text)] flex items-center gap-1 cursor-pointer shrink-0"
+              >
+                <X className="w-3 h-3" />
+                <span>Clear</span>
+              </button>
+            </div>
+          )}
+
           {/* Books List / Poster Grid / Tactile Shelves / Author-Series Hubs */}
-          {viewMode === 'shelves' ? (
-            <BookshelvesView
-              books={activeBooks}
-              shelves={activeShelves}
-              onSelectBook={handleSelectBook}
-              onFilterChange={handleShelfFilterChange}
-              onAddShelf={handleAddShelf}
-              onToggleBookInShelf={handleToggleBookInShelf}
-              showToast={showToast}
-            />
-          ) : viewMode === 'hubs' ? (
-            <AuthorSeriesHubsView
-              books={activeBooks}
-              onSelectAuthor={handleSelectAuthorHub}
-              onSelectSeries={handleSelectSeriesHub}
-              onSelectBook={handleSelectBook}
-            />
-          ) : isSeedingLibrary && filteredBooks.length === 0 ? (
+          {isSeedingLibrary && filteredBooks.length === 0 && viewMode !== 'shelves' && viewMode !== 'hubs' ? (
             <div className="grid grid-cols-[repeat(auto-fill,minmax(84px,1fr))] sm:grid-cols-[repeat(auto-fill,minmax(98px,1fr))] lg:grid-cols-[repeat(auto-fill,minmax(106px,1fr))] gap-x-2.5 gap-y-3.5 sm:gap-x-3 sm:gap-y-4">
               {Array.from({ length: 16 }).map((_, i) => (
                 <div key={i} className="space-y-1.5">
@@ -1774,7 +2130,11 @@ function PustakHubAppContent() {
                 </div>
               ))}
             </div>
-          ) : filteredBooks.length === 0 ? (
+          ) : filteredBooks.length === 0 &&
+            (searchQuery.trim().length > 0 ||
+              activeFilterCount > 0 ||
+              currentFilter !== 'all' ||
+              (viewMode !== 'shelves' && viewMode !== 'hubs')) ? (
             <div className="m3-animate-in flex flex-col items-center justify-center py-16 text-center px-4">
               <M3ShapeBadge shape="sunny" className="w-20 h-20 mb-4">
                 {currentFilter === 'favorites' ? (
@@ -1888,34 +2248,61 @@ function PustakHubAppContent() {
                 </div>
               )}
             </div>
+          ) : viewMode === 'shelves' ? (
+            <BookshelvesView
+              books={filteredBooks}
+              shelves={activeShelves}
+              isFiltered={
+                searchQuery.trim().length > 0 || activeFilterCount > 0 || currentFilter !== 'all'
+              }
+              onSelectBook={handleSelectBook}
+              onFilterChange={handleShelfFilterChange}
+              onAddShelf={handleAddShelf}
+              onToggleBookInShelf={handleToggleBookInShelf}
+              showToast={showToast}
+            />
+          ) : viewMode === 'hubs' ? (
+            <Suspense fallback={null}>
+              <AuthorSeriesHubsView
+                books={filteredBooks}
+                scrollElementRef={mainScrollRef}
+                onSelectAuthor={handleSelectAuthorHub}
+                onSelectSeries={handleSelectSeriesHub}
+                onSelectBook={handleSelectBook}
+              />
+            </Suspense>
           ) : (
             <>
               {viewMode === 'grid' ? (
-                <div className="grid grid-cols-[repeat(auto-fill,minmax(84px,1fr))] sm:grid-cols-[repeat(auto-fill,minmax(98px,1fr))] lg:grid-cols-[repeat(auto-fill,minmax(106px,1fr))] gap-x-2.5 gap-y-3.5 sm:gap-x-3 sm:gap-y-4">
-                  {displayedBooks.map((book, idx) => (
-                    <BookCardGrid
-                      key={book.id}
-                      book={book}
-                      index={idx}
-                      onSelect={handleSelectBook}
-                    />
-                  ))}
-                </div>
+                <VirtualizedCollection
+                  items={filteredBooks.length > 60 ? filteredBooks : displayedBooks}
+                  scrollElementRef={mainScrollRef}
+                  mode="grid"
+                  estimateRowHeight={210}
+                  getLayout={getBookGridLayout}
+                  unvirtualizedClassName="grid grid-cols-[repeat(auto-fill,minmax(84px,1fr))] sm:grid-cols-[repeat(auto-fill,minmax(98px,1fr))] lg:grid-cols-[repeat(auto-fill,minmax(106px,1fr))] gap-x-2.5 gap-y-3.5 sm:gap-x-3 sm:gap-y-4"
+                  getItemKey={(book) => book.id}
+                  renderItem={(book, idx) => (
+                    <BookCardGrid book={book} index={idx} onSelect={handleSelectBook} />
+                  )}
+                />
               ) : (
-                <div className="grid grid-cols-1 lg:grid-cols-2 gap-2.5">
-                  {displayedBooks.map((book, idx) => (
-                    <BookCardList
-                      key={book.id}
-                      book={book}
-                      index={idx}
-                      onSelect={handleSelectBook}
-                    />
-                  ))}
-                </div>
+                <VirtualizedCollection
+                  items={filteredBooks.length > 60 ? filteredBooks : displayedBooks}
+                  scrollElementRef={mainScrollRef}
+                  mode="list"
+                  estimateRowHeight={96}
+                  getLayout={getHomeListLayout}
+                  unvirtualizedClassName="grid grid-cols-1 lg:grid-cols-2 gap-2.5"
+                  getItemKey={(book) => book.id}
+                  renderItem={(book, idx) => (
+                    <BookCardList book={book} index={idx} onSelect={handleSelectBook} />
+                  )}
+                />
               )}
 
-              {/* M3 Capsule Load More Pagination Button */}
-              {visibleCount < filteredBooks.length && (
+              {/* M3 Capsule Load More Pagination Button (for <= 60 books; > 60 uses virtual scroll) */}
+              {filteredBooks.length <= 60 && visibleCount < filteredBooks.length && (
                 <div className="flex flex-col items-center justify-center pt-8 pb-4">
                   <button
                     onClick={() => setVisibleCount((prev) => prev + 24)}
@@ -1932,326 +2319,444 @@ function PustakHubAppContent() {
           )}
         </main>
             </>
+            </ErrorBoundary>
           )}
-          renderWorkspace={(page) => (
+          renderWorkspace={(page, isActive) => (
             <>
               {page === 'curated' && (
-                <CuratedPage
-                  onBack={() => startTransition(() => setIsCuratedPageOpen(false))}
-                  books={activeBooks}
-                  shelves={activeShelves}
-                  initialShelfId={curatedInitialShelfId}
-                  onAddShelf={handleAddShelf}
-                  onUpdateShelf={handleUpdateShelf}
-                  onDeleteShelf={handleDeleteShelf}
-                  onToggleBookInShelf={handleToggleBookInShelf}
-                  onSelectBook={handleSelectBook}
-                  onApplyFilterInLibrary={handleSelectFilter}
-                  showToast={showToast}
-                />
+                <ErrorBoundary
+                  screenName="tab:curated"
+                  variant="panel"
+                  onClose={() => startTransition(() => setIsCuratedPageOpen(false))}
+                >
+                  <CuratedPage
+                    onBack={() => startTransition(() => setIsCuratedPageOpen(false))}
+                    books={activeBooks}
+                    shelves={activeShelves}
+                    initialShelfId={curatedInitialShelfId}
+                    onAddShelf={handleAddShelf}
+                    onUpdateShelf={handleUpdateShelf}
+                    onDeleteShelf={handleDeleteShelf}
+                    onToggleBookInShelf={handleToggleBookInShelf}
+                    onSelectBook={handleSelectBook}
+                    onApplyFilterInLibrary={handleSelectFilter}
+                    showToast={showToast}
+                    isActive={isActive}
+                  />
+                </ErrorBoundary>
               )}
 
               {page === 'genres' && (
-                <GenresPage
-                  onBack={() => startTransition(() => setIsGenresPageOpen(false))}
-                  books={activeBooks}
-                  genres={genres}
-                  initialGenre={genresInitialGenre}
-                  onRenameGenre={handleRenameGenre}
-                  onDeleteGenre={handleDeleteGenre}
-                  onSelectBook={handleSelectBook}
-                  onApplyFilterInLibrary={handleSelectFilter}
-                />
+                <ErrorBoundary
+                  screenName="tab:genres"
+                  variant="panel"
+                  onClose={() => startTransition(() => setIsGenresPageOpen(false))}
+                >
+                  <GenresPage
+                    onBack={() => startTransition(() => setIsGenresPageOpen(false))}
+                    books={activeBooks}
+                    genres={genres}
+                    initialGenre={genresInitialGenre}
+                    onRenameGenre={handleRenameGenre}
+                    onDeleteGenre={handleDeleteGenre}
+                    onSelectBook={handleSelectBook}
+                    onApplyFilterInLibrary={handleSelectFilter}
+                    isActive={isActive}
+                  />
+                </ErrorBoundary>
               )}
 
               {page === 'vocab' && (
-                <VocabPage
-                  onBack={() => startTransition(() => setIsVocabOpen(false))}
-                  vocabWords={combinedVocabWords}
-                  onUpdateVocab={(words) => {
-                    const nowMs = Date.now();
-                    const stamped = words.map((w) => ensureVocabTimestamp(w, nowMs));
-                    const incomingMap = new Map(stamped.map((w) => [w.id, w]));
-                    setCustomVocabWords((prev) => {
-                      const merged = new Map(prev.map((w) => [w.id, w]));
-                      for (const w of stamped) {
-                        merged.set(w.id, w);
-                      }
-                      return Array.from(merged.values());
-                    });
-                    setBooks((prevBooks) =>
-                      prevBooks.map((b) => {
-                        if (!b.vocabWords?.length) return b;
-                        let changed = false;
-                        const nextVocab = b.vocabWords.map((v) => {
-                          const updated = incomingMap.get(v.id);
-                          if (updated && updated.deletedAt && !v.deletedAt) {
-                            changed = true;
-                            return { ...v, deletedAt: updated.deletedAt, updatedAt: nowMs };
-                          }
-                          return v;
-                        });
-                        return changed ? { ...b, vocabWords: nextVocab, updatedAt: nowMs } : b;
-                      })
-                    );
-                  }}
-                  showToast={showToast}
-                />
+                <ErrorBoundary
+                  screenName="tab:vocab"
+                  variant="panel"
+                  onClose={() => startTransition(() => setIsVocabOpen(false))}
+                >
+                  <VocabPage
+                    onBack={() => startTransition(() => setIsVocabOpen(false))}
+                    vocabWords={combinedVocabWords}
+                    onUpdateVocab={(words) => {
+                      const nowMs = Date.now();
+                      const stamped = words.map((w) => ensureVocabTimestamp(w, nowMs));
+                      const incomingMap = new Map(stamped.map((w) => [w.id, w]));
+                      setCustomVocabWords((prev) => {
+                        const merged = new Map(prev.map((w) => [w.id, w]));
+                        for (const w of stamped) {
+                          merged.set(w.id, w);
+                        }
+                        return Array.from(merged.values());
+                      });
+                      setBooks((prevBooks) =>
+                        prevBooks.map((b) => {
+                          if (!b.vocabWords?.length) return b;
+                          let changed = false;
+                          const nextVocab = b.vocabWords.map((v) => {
+                            const updated = incomingMap.get(v.id);
+                            if (updated && updated.deletedAt && !v.deletedAt) {
+                              changed = true;
+                              return { ...v, deletedAt: updated.deletedAt, updatedAt: nowMs };
+                            }
+                            return v;
+                          });
+                          return changed ? { ...b, vocabWords: nextVocab, updatedAt: nowMs } : b;
+                        })
+                      );
+                    }}
+                    showToast={showToast}
+                    isActive={isActive}
+                  />
+                </ErrorBoundary>
               )}
 
               {page === 'quotes' && (
-                <QuotesHubPage
-                  onBack={() => startTransition(() => setIsQuotesHubOpen(false))}
-                  books={activeBooks}
-                  onUpdateBook={handleSaveBook}
-                  onSelectBook={(b) => {
-                    startTransition(() => {
-                      setIsQuotesHubOpen(false);
-                      setSelectedBook(b);
-                    });
-                  }}
-                  showToast={showToast}
-                />
+                <ErrorBoundary
+                  screenName="tab:quotes"
+                  variant="panel"
+                  onClose={() => startTransition(() => setIsQuotesHubOpen(false))}
+                >
+                  <QuotesHubPage
+                    onBack={() => startTransition(() => setIsQuotesHubOpen(false))}
+                    books={activeBooks}
+                    shelves={activeShelves}
+                    onUpdateBook={handleSaveBook}
+                    onSelectBook={(b, opts) => {
+                      startTransition(() => {
+                        setIsQuotesHubOpen(false);
+                        handleSelectBook(b, opts);
+                      });
+                    }}
+                    showToast={showToast}
+                    isActive={isActive}
+                  />
+                </ErrorBoundary>
               )}
 
               {page === 'bin' && (
-                <BinPage
-                  onBack={() => startTransition(() => setIsBinOpen(false))}
-                  trashedBooks={trashedBooks}
-                  trashedShelves={trashedShelves}
-                  onRestoreBook={handleRestoreBook}
-                  onDeleteBookForever={handleDeleteBookForever}
-                  onRestoreShelf={handleRestoreShelf}
-                  onDeleteShelfForever={handleDeleteShelfForever}
-                  onEmptyBin={handleEmptyBin}
-                />
+                <ErrorBoundary
+                  screenName="tab:bin"
+                  variant="panel"
+                  onClose={() => startTransition(() => setIsBinOpen(false))}
+                >
+                  <BinPage
+                    onBack={() => startTransition(() => setIsBinOpen(false))}
+                    trashedBooks={trashedBooks}
+                    trashedShelves={trashedShelves}
+                    onRestoreBook={handleRestoreBook}
+                    onDeleteBookForever={handleDeleteBookForever}
+                    onRestoreShelf={handleRestoreShelf}
+                    onDeleteShelfForever={handleDeleteShelfForever}
+                    onEmptyBin={handleEmptyBin}
+                    isActive={isActive}
+                  />
+                </ErrorBoundary>
               )}
             </>
           )}
         />
       </div>
 
-      {/* EhsaanPlay Blurred-Backdrop Book Preview Sheet */}
-      <BookPreviewModal
-        book={previewBook}
-        onClose={() => setPreviewBook(null)}
-        onUpdateBook={handleSaveBook}
-        onOpenFullDetail={(b) => {
-          setPreviewBook(null);
-          setSelectedBook(b);
-        }}
-        onEditBook={handleEditBook}
-        shelves={activeShelves}
-        onToggleBookInShelf={handleToggleBookInShelf}
-        showToast={showToast}
-      />
+      {/* Book Preview Sheet (lazy-loaded) */}
+      {previewBook && (
+        <ErrorBoundary
+          screenName="modal:book-preview"
+          variant="fullscreen"
+          onClose={() => setPreviewBook(null)}
+        >
+          <Suspense fallback={null}>
+            <BookPreviewModal
+              book={previewBook}
+              onClose={() => setPreviewBook(null)}
+              onUpdateBook={handleSaveBook}
+              onOpenFullDetail={(b) => {
+                markBookOpenStart();
+                setPreviewBook(null);
+                setSelectedBook(b);
+              }}
+              onEditBook={handleEditBook}
+              shelves={activeShelves}
+              onToggleBookInShelf={handleToggleBookInShelf}
+              showToast={showToast}
+            />
+          </Suspense>
+        </ErrorBoundary>
+      )}
 
       {/* Book Detail Dedicated Page (isolated Suspense with instant visible skeleton) */}
       {selectedBook && (
-        <Suspense
-          fallback={
-            <div
-              role="status"
-              aria-label="Loading book details"
-              className="fixed inset-0 z-50 bg-[var(--bg)] flex flex-col"
-            >
-              <header className="h-14 border-b border-[var(--border)]/50 px-3 sm:px-6 flex items-center gap-3">
-                <button
-                  type="button"
-                  onClick={() => setSelectedBook(null)}
-                  aria-label="Go Back"
-                  className="w-9 h-9 rounded-full bg-[var(--surface2)] text-[var(--amber)] flex items-center justify-center cursor-pointer"
-                >
-                  ←
-                </button>
-                <div className="min-w-0">
-                  <div className="font-serif-title font-bold text-sm text-[var(--text)] truncate">
-                    {selectedBook.title}
-                  </div>
-                  {selectedBook.author && (
-                    <div className="text-[11px] text-[var(--text3)] truncate">{selectedBook.author}</div>
-                  )}
-                </div>
-              </header>
-              <div className="flex-1 flex flex-col items-center justify-center gap-4 p-6">
-                <div className="w-28 aspect-[5/7] rounded-xl bg-[var(--surface2)] animate-pulse border border-[var(--border)]" />
-                <div className="w-44 h-4 rounded-full bg-[var(--surface2)] animate-pulse" />
-                <div className="w-28 h-3 rounded-full bg-[var(--surface2)]/70 animate-pulse" />
-                <M3ExpressiveLoader size="md" className="text-[var(--amber)] mt-1" />
-              </div>
-            </div>
-          }
+        <ErrorBoundary
+          screenName="modal:book-detail"
+          variant="fullscreen"
+          onClose={handleCloseBookDetail}
         >
-          <BookDetailPage
-            book={selectedBook}
-            allBooks={activeBooks}
-            onBack={() => setSelectedBook(null)}
-            onUpdateBook={handleSaveBook}
-            onDeleteBook={handleDeleteBook}
-            shelves={activeShelves}
-            onEditBook={handleEditBook}
-            onSelectRelatedBook={(rel) => setSelectedBook(rel)}
-            onFilterByAuthor={(authorName) => {
-              pushNavSnapshot();
-              setSelectedBook(null);
-              setSearchQuery(authorName);
-              setCurrentFilter('all');
-              setViewMode('grid');
-              showToast(`Showing books by ${authorName}`);
-            }}
-            onFilterBySeries={(seriesName) => {
-              pushNavSnapshot();
-              setSelectedBook(null);
-              setCurrentFilter(`series:${seriesName}`);
-              setViewMode('grid');
-            }}
-            showToast={showToast}
-          />
-        </Suspense>
+          <Suspense
+            fallback={
+              <div
+                role="status"
+                aria-label="Loading book details"
+                className="fixed inset-0 z-50 bg-[var(--bg)] flex flex-col"
+              >
+                <header className="h-14 border-b border-[var(--border)]/50 px-3 sm:px-6 flex items-center gap-3">
+                  <button
+                    type="button"
+                    onClick={handleCloseBookDetail}
+                    aria-label="Go Back"
+                    className="w-9 h-9 rounded-full bg-[var(--surface2)] text-[var(--amber)] flex items-center justify-center cursor-pointer"
+                  >
+                    ←
+                  </button>
+                  <div className="min-w-0">
+                    <div className="font-serif-title font-bold text-sm text-[var(--text)] truncate">
+                      {selectedBook.title}
+                    </div>
+                    {selectedBook.author && (
+                      <div className="text-[11px] text-[var(--text3)] truncate">{selectedBook.author}</div>
+                    )}
+                  </div>
+                </header>
+                <div className="flex-1 flex flex-col items-center justify-center gap-4 p-6">
+                  <div className="w-28 aspect-[5/7] rounded-xl bg-[var(--surface2)] animate-pulse border border-[var(--border)]" />
+                  <div className="w-44 h-4 rounded-full bg-[var(--surface2)] animate-pulse" />
+                  <div className="w-28 h-3 rounded-full bg-[var(--surface2)]/70 animate-pulse" />
+                  <M3ExpressiveLoader size="md" className="text-[var(--amber)] mt-1" />
+                </div>
+              </div>
+            }
+          >
+            <BookDetailPage
+              book={selectedBook}
+              allBooks={activeBooks}
+              initialTab={bookDetailTarget?.tab}
+              initialNoteId={bookDetailTarget?.noteId ?? null}
+              onBack={handleCloseBookDetail}
+              onUpdateBook={handleSaveBook}
+              onDeleteBook={handleDeleteBook}
+              shelves={activeShelves}
+              onEditBook={handleEditBook}
+              onSelectRelatedBook={(rel) => handleSelectBook(rel)}
+              onSelectBook={(b, opts) => handleSelectBook(b, opts)}
+              onFilterByAuthor={(authorName) => {
+                pushNavSnapshot();
+                handleCloseBookDetail();
+                setSearchQuery(authorName);
+                setCurrentFilter('all');
+                setViewMode('grid');
+                showToast(`Showing books by ${authorName}`);
+              }}
+              onFilterBySeries={(seriesName) => {
+                pushNavSnapshot();
+                handleCloseBookDetail();
+                setCurrentFilter(`series:${seriesName}`);
+                setViewMode('grid');
+              }}
+              showToast={showToast}
+            />
+          </Suspense>
+        </ErrorBoundary>
       )}
 
       {/* Unified Add / Edit Book Modal (mounted AFTER BookDetailPage in its own Suspense at z-[60]) */}
       {isAddModalOpen && (
-        <Suspense
-          fallback={
-            <div
-              role="status"
-              aria-label="Loading edit form"
-              className="fixed inset-0 z-[60] flex items-center justify-center bg-black/75 backdrop-blur-xs"
-            >
-              <div className="bg-[var(--surface)] border border-[var(--border)] rounded-3xl px-6 py-5 flex items-center gap-3 shadow-2xl">
-                <M3ExpressiveLoader size="sm" className="text-[var(--amber)]" />
-                <span className="text-xs font-semibold text-[var(--text)]">
-                  {editingBook ? 'Opening editor…' : 'Loading…'}
-                </span>
-              </div>
-            </div>
-          }
+        <ErrorBoundary
+          screenName="modal:add-book"
+          variant="fullscreen"
+          onClose={() => {
+            setIsAddModalOpen(false);
+            setEditingBook(null);
+            setAddModalFocusSection(null);
+            setAddModalInitialFiles([]);
+          }}
         >
-          <AddBookModal
-            isOpen={isAddModalOpen}
-            onClose={() => {
-              setIsAddModalOpen(false);
-              setEditingBook(null);
-              setAddModalFocusSection(null);
-              setAddModalInitialFiles([]);
-            }}
-            onSaveBook={handleSaveBook}
-            onImportBooks={handleImportBooks}
-            editingBook={editingBook}
-            initialTab={addModalInitialTab}
-            initialFiles={addModalInitialFiles}
-            initialFocusSection={addModalFocusSection}
-            shelves={activeShelves}
-            showToast={showToast}
-          />
-        </Suspense>
+          <Suspense
+            fallback={
+              <div
+                role="status"
+                aria-label="Loading edit form"
+                className="fixed inset-0 z-[60] flex items-center justify-center bg-black/75"
+              >
+                <div className="bg-[var(--surface)] border border-[var(--border)] rounded-3xl px-6 py-5 flex items-center gap-3 shadow-2xl">
+                  <M3ExpressiveLoader size="sm" className="text-[var(--amber)]" />
+                  <span className="text-xs font-semibold text-[var(--text)]">
+                    {editingBook ? 'Opening editor…' : 'Loading…'}
+                  </span>
+                </div>
+              </div>
+            }
+          >
+            <AddBookModal
+              isOpen={isAddModalOpen}
+              onClose={() => {
+                setIsAddModalOpen(false);
+                setEditingBook(null);
+                setAddModalFocusSection(null);
+                setAddModalInitialFiles([]);
+              }}
+              onSaveBook={handleSaveBook}
+              onImportBooks={handleImportBooks}
+              editingBook={editingBook}
+              initialTab={addModalInitialTab}
+              initialFiles={addModalInitialFiles}
+              initialFocusSection={addModalFocusSection}
+              shelves={activeShelves}
+              showToast={showToast}
+            />
+          </Suspense>
+        </ErrorBoundary>
       )}
 
       <Suspense fallback={null}>
 
         {/* Reading Insights & Series Modal (BookFusion & Calibre-Web) */}
         {isInsightsOpen && (
-          <ReadingInsightsModal
-            isOpen={isInsightsOpen}
+          <ErrorBoundary
+            screenName="modal:reading-insights"
+            variant="fullscreen"
             onClose={() => setIsInsightsOpen(false)}
-            books={activeBooks}
-            onSelectBook={(b) => setSelectedBook(b)}
-          />
+          >
+            <ReadingInsightsModal
+              isOpen={isInsightsOpen}
+              onClose={() => setIsInsightsOpen(false)}
+              books={activeBooks}
+              onSelectBook={(b) => setSelectedBook(b)}
+            />
+          </ErrorBoundary>
         )}
 
         {/* Reading Goal Modal */}
         {isGoalModalOpen && (
-          <ReadingGoalsModal
-            isOpen={isGoalModalOpen}
+          <ErrorBoundary
+            screenName="modal:reading-goals"
+            variant="fullscreen"
             onClose={() => setIsGoalModalOpen(false)}
-            goal={readingGoal}
-            completedCount={counts['completed'] || 0}
-            completedPagesCount={completedPagesCount}
-            onSaveGoal={(g) => {
-              const stamped = { ...g, updatedAt: new Date().toISOString() };
-              setReadingGoal(stamped);
-              void saveReadingGoal(stamped).catch(() => {});
-            }}
-            showToast={showToast}
-          />
+          >
+            <ReadingGoalsModal
+              isOpen={isGoalModalOpen}
+              onClose={() => setIsGoalModalOpen(false)}
+              goal={readingGoal}
+              completedCount={counts['completed'] || 0}
+              completedPagesCount={completedPagesCount}
+              onSaveGoal={(g) => {
+                const stamped = { ...g, updatedAt: new Date().toISOString() };
+                setReadingGoal(stamped);
+                void saveReadingGoal(stamped).catch(() => {});
+              }}
+              showToast={showToast}
+            />
+          </ErrorBoundary>
         )}
 
         {/* Settings Modal (Includes Sync & Backup, Theme & Reading Report) */}
         {isSettingsOpen && (
-          <SettingsModal
-            isOpen={isSettingsOpen}
+          <ErrorBoundary
+            screenName="modal:settings"
+            variant="fullscreen"
             onClose={() => setIsSettingsOpen(false)}
-            books={activeBooks}
-            onImportBooks={(imported, options) => {
-              const nowIso = new Date().toISOString();
-              const stamped = dedupeBooksById(
-                imported.map((b) => ensureBookTimestamp(b, nowIso))
-              );
-              void ingestBookAssets(stamped).then((mergedImport) => {
-                if (options?.replaceAll) {
-                  void saveBooks(mergedImport, { replaceAll: true, reason: 'json_import' })
-                    .then((saved) => setBooks(saved))
-                    .catch(() => {});
-                } else {
-                  setBooks((prev) => dedupeBooksById([...mergedImport, ...prev]));
-                  void saveBooks(mergedImport).catch(() => {});
-                }
-              });
-            }}
-            theme={theme}
-            onThemeChange={setTheme}
-            appLogoId={appLogoId}
-            onAppLogoChange={setAppLogoId}
-            showToast={showToast}
-            initialScreen={settingsInitialScreen}
-            onOpenInsightsModal={() => setIsInsightsOpen(true)}
-            onOpenAuthModal={() => setIsAuthModalOpen(true)}
-            swipeDrawerEnabled={swipeDrawerEnabled}
-            onToggleSwipeDrawer={setSwipeDrawerEnabled}
-            syncBanner={syncBanner}
-            onApplyMergedPayload={handleApplyMergedPayload}
-          />
+          >
+            <SettingsModal
+              isOpen={isSettingsOpen}
+              onClose={() => setIsSettingsOpen(false)}
+              books={activeBooks}
+              onImportBooks={(imported, options) => {
+                const nowIso = new Date().toISOString();
+                const stamped = dedupeBooksById(
+                  imported.map((b) => ensureBookTimestamp(b, nowIso))
+                );
+                void ingestBookAssets(stamped).then((mergedImport) => {
+                  if (options?.replaceAll) {
+                    void saveBooks(mergedImport, { replaceAll: true, reason: 'json_import' })
+                      .then((saved) => setBooks(saved))
+                      .catch(() => {});
+                  } else {
+                    setBooks((prev) => dedupeBooksById([...mergedImport, ...prev]));
+                    void saveBooks(mergedImport).catch(() => {});
+                  }
+                });
+              }}
+              theme={theme}
+              onThemeChange={setTheme}
+              appLogoId={appLogoId}
+              onAppLogoChange={setAppLogoId}
+              showToast={showToast}
+              initialScreen={settingsInitialScreen}
+              onOpenInsightsModal={() => setIsInsightsOpen(true)}
+              onOpenAuthModal={() => setIsAuthModalOpen(true)}
+              swipeDrawerEnabled={swipeDrawerEnabled}
+              onToggleSwipeDrawer={setSwipeDrawerEnabled}
+              syncBanner={syncBanner}
+              onApplyMergedPayload={handleApplyMergedPayload}
+            />
+          </ErrorBoundary>
         )}
 
         {/* User Auth Modal (Direct Google OAuth profile card) */}
         {isAuthModalOpen && (
-          <AuthModal
-            isOpen={isAuthModalOpen}
+          <ErrorBoundary
+            screenName="modal:auth"
+            variant="fullscreen"
             onClose={() => setIsAuthModalOpen(false)}
-            showToast={showToast}
-          />
+          >
+            <AuthModal
+              isOpen={isAuthModalOpen}
+              onClose={() => setIsAuthModalOpen(false)}
+              showToast={showToast}
+            />
+          </ErrorBoundary>
         )}
 
         {/* ISBN Barcode Scanner Modal */}
         {isIsbnScannerOpen && (
-          <IsbnScannerModal
-            isOpen={isIsbnScannerOpen}
+          <ErrorBoundary
+            screenName="modal:isbn-scanner"
+            variant="fullscreen"
             onClose={() => setIsIsbnScannerOpen(false)}
-            onAddBook={(newBook) => {
-              handleSaveBook(newBook);
-            }}
-            showToast={showToast}
-          />
+          >
+            <IsbnScannerModal
+              isOpen={isIsbnScannerOpen}
+              onClose={() => setIsIsbnScannerOpen(false)}
+              onAddBook={(newBook) => {
+                handleSaveBook(newBook);
+              }}
+              showToast={showToast}
+            />
+          </ErrorBoundary>
         )}
       </Suspense>
 
-      {/* Single Portaled Update Progress Sheet */}
-      <UpdateProgressSheet
-        book={progressSheetBook}
-        onClose={closeProgressSheet}
-        onUpdateBook={handleSaveBook}
-        showToast={showToast}
-      />
+      {/* Single Portaled Update Progress Sheet (lazy-loaded) */}
+      {progressSheet.isOpen && progressSheetBook && (
+        <ErrorBoundary
+          screenName="modal:update-progress"
+          variant="fullscreen"
+          onClose={closeProgressSheet}
+        >
+          <Suspense fallback={null}>
+            <UpdateProgressSheet
+              book={progressSheetBook}
+              onClose={closeProgressSheet}
+              onUpdateBook={handleSaveBook}
+              showToast={showToast}
+            />
+          </Suspense>
+        </ErrorBoundary>
+      )}
 
-      {/* Single Portaled Quick Add / Edit Link Sheet */}
-      <AddLinkSheet
-        book={linkSheetBook}
-        editingSource={linkSheet.editingSource}
-        onClose={closeLinkSheet}
-        onUpdateBook={handleSaveBook}
-        showToast={showToast}
-      />
+      {/* Single Portaled Quick Add / Edit Link Sheet (lazy-loaded) */}
+      {linkSheet.isOpen && linkSheetBook && (
+        <ErrorBoundary
+          screenName="modal:add-link"
+          variant="fullscreen"
+          onClose={closeLinkSheet}
+        >
+          <Suspense fallback={null}>
+            <AddLinkSheet
+              book={linkSheetBook}
+              editingSource={linkSheet.editingSource}
+              onClose={closeLinkSheet}
+              onUpdateBook={handleSaveBook}
+              showToast={showToast}
+            />
+          </Suspense>
+        </ErrorBoundary>
+      )}
 
       {/* Toast */}
       <Toast

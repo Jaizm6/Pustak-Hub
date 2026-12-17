@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef, memo } from 'react';
 import {
   ArrowLeft,
   Trash2,
@@ -9,19 +9,78 @@ import {
 import { Book, Shelf } from '../types/book';
 import { getDaysRemainingInBin } from '../utils/syncMerge';
 import { useBookCover } from '../utils/fileStore';
+import { VirtualizedCollection, getSingleColListLayout } from './VirtualizedCollection';
 
 const BinBookThumb: React.FC<{ book: Book }> = ({ book }) => {
   const { src: coverSrc } = useBookCover(book);
   return (
     <div className="w-8 h-12 rounded-md bg-[var(--surface2)] border border-[var(--border)] flex items-center justify-center shrink-0 overflow-hidden">
       {coverSrc ? (
-        <img src={coverSrc} alt={book.title} className="w-full h-full object-cover opacity-80" />
+        <img
+          src={coverSrc}
+          alt={book.title}
+          width={32}
+          height={48}
+          loading="lazy"
+          decoding="async"
+          className="w-full h-full object-cover opacity-80"
+        />
       ) : (
         <BookOpen className="w-3.5 h-3.5 text-[var(--text3)]" />
       )}
     </div>
   );
 };
+
+const TrashedBookRow: React.FC<{
+  book: Book;
+  onRestoreBook: (bookId: string) => void;
+  onDeleteBookForever: (bookId: string) => void;
+  isVirtual?: boolean;
+}> = memo(({ book, onRestoreBook, onDeleteBookForever, isVirtual = false }) => {
+  const daysLeft = getDaysRemainingInBin(book.deletedAt);
+  return (
+    <div
+      className={`p-3 flex items-center justify-between gap-3 hover:bg-[var(--surface2)]/40 transition-colors ${
+        isVirtual ? 'bg-[var(--surface)] border border-[var(--border)] rounded-[16px]' : ''
+      }`}
+    >
+      <div className="flex items-center gap-3 min-w-0">
+        <BinBookThumb book={book} />
+        <div className="min-w-0">
+          <div className="font-semibold text-xs text-[var(--text)] truncate">{book.title}</div>
+          <div className="text-[11px] text-[var(--text3)] truncate tabular-nums">
+            {book.author || 'Unknown'} ·{' '}
+            <span className="text-[var(--amber)] font-medium">
+              {daysLeft} {daysLeft === 1 ? 'day' : 'days'} left
+            </span>
+          </div>
+        </div>
+      </div>
+
+      <div className="flex items-center gap-1.5 shrink-0">
+        <button
+          type="button"
+          onClick={() => onRestoreBook(book.id)}
+          className="m3-press h-8 px-3 rounded-full bg-[var(--amber)] hover:bg-[var(--amber-light)] text-[var(--amber-contrast)] text-xs font-bold flex items-center gap-1 cursor-pointer"
+        >
+          <RotateCcw className="w-3 h-3" />
+          <span>Restore</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => onDeleteBookForever(book.id)}
+          title="Delete permanently"
+          className="m3-press w-8 h-8 rounded-full bg-[var(--surface2)] hover:bg-red-500/15 text-[var(--text3)] hover:text-red-500 flex items-center justify-center cursor-pointer transition-colors"
+        >
+          <Trash2 className="w-3.5 h-3.5" />
+        </button>
+      </div>
+    </div>
+  );
+});
+
+TrashedBookRow.displayName = 'TrashedBookRow';
 
 interface BinPageProps {
   onBack: () => void;
@@ -32,6 +91,7 @@ interface BinPageProps {
   onRestoreShelf: (shelfId: string) => void;
   onDeleteShelfForever: (shelfId: string) => void;
   onEmptyBin: () => void;
+  isActive?: boolean;
 }
 
 export const BinPage: React.FC<BinPageProps> = ({
@@ -43,20 +103,26 @@ export const BinPage: React.FC<BinPageProps> = ({
   onRestoreShelf,
   onDeleteShelfForever,
   onEmptyBin,
+  isActive = true,
 }) => {
   const [confirmEmpty, setConfirmEmpty] = useState(false);
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const totalTrashed = trashedBooks.length + trashedShelves.length;
 
   useEffect(() => {
+    if (!isActive) return;
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onBack();
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [onBack]);
+  }, [isActive, onBack]);
 
   return (
-    <div className="absolute inset-0 z-[25] bg-[var(--bg)] flex flex-col overflow-y-auto overscroll-contain select-none m3-animate-in">
+    <div
+      ref={scrollContainerRef}
+      className="absolute inset-0 z-[25] bg-[var(--bg)] flex flex-col overflow-y-auto overscroll-contain select-none m3-animate-in"
+    >
       {/* Compact M3 Top App Bar */}
       <header className="sticky top-0 z-30 h-14 bg-[var(--surface)]/92 backdrop-blur-md border-b border-[var(--border)] px-3 sm:px-6 flex items-center justify-between gap-3 shrink-0">
         <div className="flex items-center gap-2.5 min-w-0">
@@ -134,51 +200,35 @@ export const BinPage: React.FC<BinPageProps> = ({
                 <div className="px-1 text-xs font-semibold text-[var(--text2)]">
                   Deleted Books ({trashedBooks.length})
                 </div>
-                <div className="bg-[var(--surface)] border border-[var(--border)] rounded-[20px] divide-y divide-[var(--border)] overflow-hidden">
-                  {trashedBooks.map((book) => {
-                    const daysLeft = getDaysRemainingInBin(book.deletedAt);
-                    return (
-                      <div
+                {trashedBooks.length > 60 ? (
+                  <VirtualizedCollection
+                    items={trashedBooks}
+                    scrollElementRef={scrollContainerRef}
+                    mode="list"
+                    estimateRowHeight={72}
+                    getLayout={getSingleColListLayout(8)}
+                    getItemKey={(book) => book.id}
+                    renderItem={(book) => (
+                      <TrashedBookRow
+                        book={book}
+                        onRestoreBook={onRestoreBook}
+                        onDeleteBookForever={onDeleteBookForever}
+                        isVirtual
+                      />
+                    )}
+                  />
+                ) : (
+                  <div className="bg-[var(--surface)] border border-[var(--border)] rounded-[20px] divide-y divide-[var(--border)] overflow-hidden">
+                    {trashedBooks.map((book) => (
+                      <TrashedBookRow
                         key={book.id}
-                        className="p-3 flex items-center justify-between gap-3 hover:bg-[var(--surface2)]/40 transition-colors"
-                      >
-                        <div className="flex items-center gap-3 min-w-0">
-                          <BinBookThumb book={book} />
-                          <div className="min-w-0">
-                            <div className="font-semibold text-xs text-[var(--text)] truncate">
-                              {book.title}
-                            </div>
-                            <div className="text-[11px] text-[var(--text3)] truncate tabular-nums">
-                              {book.author || 'Unknown'} ·{' '}
-                              <span className="text-[var(--amber)] font-medium">
-                                {daysLeft} {daysLeft === 1 ? 'day' : 'days'} left
-                              </span>
-                            </div>
-                          </div>
-                        </div>
-
-                        <div className="flex items-center gap-1.5 shrink-0">
-                          <button
-                            type="button"
-                            onClick={() => onRestoreBook(book.id)}
-                            className="h-8 px-3 rounded-full bg-[var(--amber)] hover:bg-[var(--amber-light)] text-[var(--amber-contrast)] text-xs font-bold flex items-center gap-1 cursor-pointer"
-                          >
-                            <RotateCcw className="w-3 h-3" />
-                            <span>Restore</span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => onDeleteBookForever(book.id)}
-                            title="Delete permanently"
-                            className="w-8 h-8 rounded-full bg-[var(--surface2)] hover:bg-red-500/15 text-[var(--text3)] hover:text-red-500 flex items-center justify-center cursor-pointer transition-colors"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
+                        book={book}
+                        onRestoreBook={onRestoreBook}
+                        onDeleteBookForever={onDeleteBookForever}
+                      />
+                    ))}
+                  </div>
+                )}
               </section>
             )}
 

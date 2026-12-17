@@ -28,7 +28,14 @@ export interface BookHighlight {
 
 export interface BookNote {
   id: string;
+  title?: string;
   text: string;
+  pinned?: boolean;
+  page?: number | string;
+  chapter?: string;
+  tags?: string[];
+  templateId?: string;
+  conflictOf?: string;
   createdAt: number;
   updatedAt?: number | string;
   deletedAt?: number | string | null;

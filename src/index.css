@@ -179,8 +179,10 @@
     --m3-shape-xxl: 36px;
     --m3-shape-full: 9999px;
 
-    --m3-spring-spatial: cubic-bezier(0.38, 1.21, 0.22, 1);
-    --m3-spring-spatial-slow: cubic-bezier(0.32, 1.12, 0.28, 1);
+    --ease-spring-overshoot: cubic-bezier(0.34, 1.56, 0.64, 1);
+    --ease-spring-soft: cubic-bezier(0.22, 1, 0.36, 1);
+    --m3-spring-spatial: var(--ease-spring-overshoot);
+    --m3-spring-spatial-slow: var(--ease-spring-overshoot);
     --m3-spring-effects: cubic-bezier(0.2, 0, 0, 1);
 
     --font-sans: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
@@ -300,33 +302,34 @@ blockquote.font-serif-title {
     inset 0 1px 0 rgba(255, 255, 255, 0.1);
 }
 
-/* Smooth Lightweight M3 Press & Shape Morphing (No idle layer/shadow paint cost) */
+/* Smooth Lightweight Physics Press & Shape Morphing (transform & opacity only, will-change only while active) */
 .m3-press {
   transition:
-    transform 120ms cubic-bezier(0.2, 0, 0, 1),
-    background-color 120ms cubic-bezier(0.2, 0, 0, 1),
-    border-color 120ms cubic-bezier(0.2, 0, 0, 1);
+    transform 160ms var(--ease-spring-overshoot),
+    opacity 140ms var(--m3-spring-effects);
 }
 .m3-press:active {
-  transform: scale(0.96);
+  will-change: transform;
+  transform: scale(0.97);
 }
 
 .m3-morph-pill {
   border-radius: 16px;
   transition:
-    transform 140ms cubic-bezier(0.2, 0, 0, 1),
-    background-color 120ms cubic-bezier(0.2, 0, 0, 1);
+    transform 180ms var(--ease-spring-overshoot),
+    opacity 140ms var(--m3-spring-effects);
 }
 .m3-morph-pill:active {
-  transform: scale(0.95);
+  will-change: transform;
+  transform: scale(0.97);
 }
 
 /* M3 Expressive Segmented List Container Rows */
 .m3-seg-item {
   border-radius: 8px;
   transition:
-    transform 140ms cubic-bezier(0.2, 0, 0, 1),
-    background-color 120ms cubic-bezier(0.2, 0, 0, 1);
+    transform 180ms var(--ease-spring-overshoot),
+    opacity 140ms var(--m3-spring-effects);
 }
 .m3-seg-item:first-child {
   border-top-left-radius: 20px;
@@ -342,22 +345,39 @@ blockquote.font-serif-title {
   }
 }
 .m3-seg-item:active {
+  will-change: transform;
   border-radius: 16px;
-  transform: scale(0.985);
+  transform: scale(0.97);
 }
 
-/* Layout containment without content-visibility scrollbar height jitter */
+/* Layout containment + card press physics */
 .m3-card-grid-perf,
 .m3-card-list-perf {
   contain: layout style;
   touch-action: manipulation;
+  transition: transform 170ms var(--ease-spring-overshoot), opacity 150ms ease;
+}
+.m3-card-grid-perf:active,
+.m3-card-list-perf:active {
+  will-change: transform;
+  transform: scale(0.97);
 }
 .m3-shelf-row-perf {
   contain: layout style;
 }
 
-/* Crisp M3 Entrance Animation (No scale transform re-rasterizing child images) */
+/* Physics Sheet/Drawer & List Item Enter Animations (transform + opacity only, 120–280 ms) */
 @keyframes m3SheetUp {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 14px, 0) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+@keyframes m3ListItemEnter {
   from {
     opacity: 0;
     transform: translate3d(0, 8px, 0);
@@ -368,17 +388,25 @@ blockquote.font-serif-title {
   }
 }
 .m3-animate-in {
-  animation: m3SheetUp 160ms cubic-bezier(0.2, 0, 0, 1) both;
+  animation: m3SheetUp 240ms var(--ease-spring-overshoot) both;
+}
+.m3-list-item-enter {
+  animation: m3ListItemEnter 200ms var(--ease-spring-overshoot) both;
 }
 
 @media (prefers-reduced-motion: reduce) {
   .m3-press,
   .m3-morph-pill,
   .m3-seg-item,
-  .m3-animate-in {
+  .m3-card-grid-perf,
+  .m3-card-list-perf,
+  .m3-animate-in,
+  .m3-list-item-enter,
+  .ehsaan-poster {
     transition: none !important;
     animation: none !important;
     transform: none !important;
+    will-change: auto !important;
   }
 }
 
@@ -413,33 +441,34 @@ blockquote.font-serif-title {
 .cover-c4 { background: linear-gradient(135deg, #4A4A2A 0%, #2A2A1A 100%); }
 .cover-c5 { background: linear-gradient(135deg, #1A4A5A 0%, #0A2A3A 100%); }
 
-/* Compositor-Only 60fps Slide-Over Left Drawer & Scrim */
+/* Compositor-Only Slide-Over Left Drawer & Scrim (will-change only while opening/open) */
 [data-drawer-sidebar="true"] {
   contain: layout style paint;
-  will-change: transform;
   box-shadow: none;
 }
 
 [data-drawer-sidebar="true"][data-open="true"] {
+  will-change: transform;
   transform: translate3d(0, 0, 0);
   pointer-events: auto;
   box-shadow: 2px 0 20px rgba(0, 0, 0, 0.28);
-  transition: transform 200ms cubic-bezier(0.2, 0, 0, 1);
+  transition: transform 240ms var(--ease-spring-overshoot);
 }
 
 [data-drawer-sidebar="true"][data-open="false"] {
+  will-change: auto;
   transform: translate3d(-100%, 0, 0);
   pointer-events: none;
   box-shadow: none !important;
-  transition: transform 160ms cubic-bezier(0.3, 0, 0.8, 0.15);
+  transition: transform 170ms cubic-bezier(0.3, 0, 0.8, 0.15);
 }
 
 [data-drawer-backdrop="true"] {
   contain: strict;
-  will-change: opacity;
 }
 
 [data-drawer-backdrop="true"][data-open="true"] {
+  will-change: opacity;
   opacity: 1;
   visibility: visible;
   pointer-events: auto;
@@ -447,6 +476,7 @@ blockquote.font-serif-title {
 }
 
 [data-drawer-backdrop="true"][data-open="false"] {
+  will-change: auto;
   opacity: 0;
   visibility: hidden;
   pointer-events: none;
@@ -459,12 +489,13 @@ blockquote.font-serif-title {
   [data-drawer-backdrop="true"][data-open="true"],
   [data-drawer-backdrop="true"][data-open="false"] {
     transition-duration: 1ms !important;
+    will-change: auto !important;
   }
 }
 
 /* Stitched-Craft Interactive Surfaces (CSS-only: 1.5px dashed border + soft inset shadow, zero backdrop-filter or box-shadow animation) */
 :root {
-  --stitch-spring: cubic-bezier(0.34, 1.35, 0.64, 1);
+  --stitch-spring: var(--ease-spring-overshoot);
   --stitch-inset: inset 0 1px 0 color-mix(in srgb, var(--text) 7%, transparent),
     inset 0 -1px 2px color-mix(in srgb, var(--bg) 35%, transparent);
 }
@@ -573,6 +604,57 @@ blockquote.font-serif-title {
   animation: stitchPanelEnter 220ms var(--stitch-spring) both;
 }
 
+/* Persistent bottom-tab workspace panels: keep visited pages mounted, hidden when inactive */
+.workspace-tab-hidden[hidden] {
+  display: none;
+  content-visibility: auto;
+}
+
+/* Performance Lite mode: lighter spring, no shadows/stitched inset/hover scale, no backdrop blur */
+[data-perf="lite"] {
+  --ease-spring-overshoot: var(--ease-spring-soft);
+  --m3-spring-spatial: var(--ease-spring-soft);
+  --m3-spring-spatial-slow: var(--ease-spring-soft);
+  --stitch-spring: var(--ease-spring-soft);
+  --stitch-inset: none;
+}
+[data-perf="lite"] .ehsaan-poster {
+  box-shadow: none;
+  transition: none;
+}
+[data-perf="lite"] .ehsaan-poster::after {
+  display: none;
+}
+@media (hover: hover) {
+  [data-perf="lite"] .group:hover .ehsaan-poster {
+    transform: none;
+  }
+}
+[data-perf="lite"] .ehsaan-glass {
+  box-shadow: none;
+}
+[data-perf="lite"] .stitch-card,
+[data-perf="lite"] .stitch-tabs,
+[data-perf="lite"] .stitch-tab-active,
+[data-perf="lite"] .stitch-chip,
+[data-perf="lite"] .stitch-row,
+[data-perf="lite"] .stitch-btn-primary {
+  border-style: solid;
+  border-width: 1px;
+  box-shadow: none !important;
+}
+[data-perf="lite"] [class*="backdrop-blur"] {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+/* Pause CSS animations & transitions while tab/WebView is hidden */
+[data-tab-hidden="true"] *,
+[data-tab-hidden="true"] {
+  animation-play-state: paused !important;
+  transition: none !important;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .stitch-tab,
   .stitch-chip,
@@ -586,4 +668,152 @@ blockquote.font-serif-title {
   }
 }
 
+/* Markdown Notes Reader Surface */
+.pustak-markdown h1,
+.pustak-markdown h2,
+.pustak-markdown h3,
+.pustak-markdown h4 {
+  font-family: var(--font-serif-title, Georgia, serif);
+  font-weight: 700;
+  color: var(--text);
+  line-height: 1.3;
+  margin-top: 1.15em;
+  margin-bottom: 0.45em;
+}
+.pustak-markdown > :first-child {
+  margin-top: 0;
+}
+.pustak-markdown h1 {
+  font-size: 1.35rem;
+}
+.pustak-markdown h2 {
+  font-size: 1.14rem;
+}
+.pustak-markdown h3 {
+  font-size: 1rem;
+}
+.pustak-markdown p {
+  margin: 0.55em 0;
+}
+.pustak-markdown ul,
+.pustak-markdown ol {
+  margin: 0.55em 0;
+  padding-left: 1.35rem;
+}
+.pustak-markdown ul {
+  list-style-type: disc;
+}
+.pustak-markdown ol {
+  list-style-type: decimal;
+}
+.pustak-markdown li {
+  margin: 0.25em 0;
+}
+.pustak-markdown li:has(> input[type="checkbox"]) {
+  list-style-type: none;
+  margin-left: -1.15rem;
+  display: flex;
+  align-items: flex-start;
+  gap: 0.5rem;
+}
+.pustak-markdown input[type="checkbox"] {
+  accent-color: var(--amber);
+  margin-top: 0.35em;
+  width: 0.95rem;
+  height: 0.95rem;
+  flex-shrink: 0;
+}
+.pustak-markdown blockquote {
+  margin: 0.75em 0;
+  padding: 0.65rem 0.9rem;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--surface2);
+  color: var(--text);
+  font-style: italic;
+}
+.pustak-markdown blockquote p {
+  margin: 0.2em 0;
+}
+.pustak-markdown code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.86em;
+  padding: 0.12em 0.38em;
+  border-radius: 6px;
+  background: var(--surface2);
+  color: var(--amber);
+}
+.pustak-markdown pre {
+  margin: 0.75em 0;
+  padding: 0.8rem 0.95rem;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--surface2);
+  overflow-x: auto;
+}
+.pustak-markdown pre code {
+  padding: 0;
+  background: transparent;
+  color: var(--text);
+  font-size: 0.82rem;
+  line-height: 1.55;
+}
+.pustak-markdown hr {
+  border: 0;
+  border-top: 1px solid var(--border);
+  margin: 1rem 0;
+}
+.pustak-markdown table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 0.75em 0;
+  font-size: 0.875rem;
+  display: block;
+  overflow-x: auto;
+}
+.pustak-markdown th,
+.pustak-markdown td {
+  border: 1px solid var(--border);
+  padding: 0.45rem 0.65rem;
+  text-align: left;
+}
+.pustak-markdown th {
+  background: var(--surface2);
+  color: var(--text);
+  font-weight: 700;
+}
+.pustak-markdown a {
+  color: var(--amber);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.pustak-markdown .pustak-wikilink {
+  display: inline;
+  cursor: pointer;
+  border-radius: 4px;
+  padding: 0 2px;
+  transition: opacity 150ms ease;
+}
+.pustak-markdown .pustak-wikilink-resolved {
+  color: var(--amber);
+  font-weight: 600;
+  text-decoration: underline;
+  text-decoration-style: solid;
+  text-underline-offset: 2px;
+}
+.pustak-markdown .pustak-wikilink-unresolved {
+  color: var(--text3);
+  border-bottom: 1px dashed var(--border2);
+  opacity: 0.8;
+}
+.pustak-markdown .pustak-tag {
+  display: inline;
+  color: var(--amber);
+  font-weight: 600;
+  cursor: pointer;
+}
+.pustak-markdown .pustak-tag:hover,
+.pustak-markdown .pustak-wikilink:hover {
+  opacity: 0.8;
+}
 

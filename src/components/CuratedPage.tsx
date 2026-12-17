@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useRef, useCallback, memo } from 'react';
 import {
   ArrowLeft,
   BookMarked,
@@ -21,6 +21,12 @@ import { Book, Shelf } from '../types/book';
 import { useBookCover } from '../utils/fileStore';
 import { BookCardGrid, coverGradientClasses } from './BookCardGrid';
 import { BookCardList } from './BookCardList';
+import {
+  VirtualizedCollection,
+  getBookGridLayout,
+  getThreeColCardLayout,
+  getSingleColListLayout,
+} from './VirtualizedCollection';
 
 interface CuratedPageProps {
   onBack: () => void;
@@ -34,6 +40,7 @@ interface CuratedPageProps {
   onSelectBook: (book: Book) => void;
   onApplyFilterInLibrary?: (filterId: string) => void;
   showToast: (msg: string) => void;
+  isActive?: boolean;
 }
 
 const SHELF_EMOJIS = ['📚', '⭐', '💡', '🧘', '🌿', '🎯', '📖', '🏛️', '🔥', '👑', '🚀', '🧠', '💼', '🏆', '🌟'];
@@ -80,7 +87,10 @@ const MiniCoverThumb: React.FC<{
         <img
           src={coverSrc}
           alt={book.title}
+          width={32}
+          height={46}
           loading="lazy"
+          decoding="async"
           referrerPolicy="no-referrer"
           onError={() => setImgError(true)}
           className="w-full h-full object-cover"
@@ -98,6 +108,277 @@ const MiniCoverThumb: React.FC<{
   );
 };
 
+const CuratedShelfCard: React.FC<{
+  shelf: Shelf;
+  shelfBooks: Book[];
+  isEditing: boolean;
+  isDeleting: boolean;
+  isMenuOpen: boolean;
+  editName: string;
+  editDesc: string;
+  editIcon: string;
+  onEditNameChange: (val: string) => void;
+  onEditDescChange: (val: string) => void;
+  onEditIconChange: (val: string) => void;
+  onCancelEdit: () => void;
+  onSubmitEdit: (e: React.FormEvent, shelf: Shelf) => void;
+  onCancelDelete: () => void;
+  onConfirmDelete: (shelfId: string) => void;
+  onSelectShelf: (shelfId: string) => void;
+  onStartCuratingShelf: (shelfId: string) => void;
+  onToggleMenu: (shelfId: string) => void;
+  onStartEdit: (shelf: Shelf) => void;
+  onStartDelete: (shelfId: string) => void;
+  onSelectBook: (book: Book) => void;
+  canToggleBookInShelf: boolean;
+}> = memo(({
+  shelf,
+  shelfBooks,
+  isEditing,
+  isDeleting,
+  isMenuOpen,
+  editName,
+  editDesc,
+  editIcon,
+  onEditNameChange,
+  onEditDescChange,
+  onEditIconChange,
+  onCancelEdit,
+  onSubmitEdit,
+  onCancelDelete,
+  onConfirmDelete,
+  onSelectShelf,
+  onStartCuratingShelf,
+  onToggleMenu,
+  onStartEdit,
+  onStartDelete,
+  onSelectBook,
+  canToggleBookInShelf,
+}) => {
+  const previewBooks = shelfBooks.slice(0, 4);
+  const remainingCount = Math.max(0, shelfBooks.length - previewBooks.length);
+
+  return (
+    <div
+      className={`m3-list-item-enter relative bg-[var(--surface)] border border-[var(--border)] hover:border-[var(--amber)]/45 rounded-[20px] p-3.5 flex flex-col justify-between gap-2.5 transition-colors h-full ${
+        isMenuOpen ? 'z-30' : ''
+      }`}
+    >
+      {isEditing ? (
+        <form onSubmit={(e) => onSubmitEdit(e, shelf)} className="space-y-2.5 text-xs">
+          <div className="flex items-center justify-between">
+            <span className="font-semibold text-[var(--amber)]">Edit List</span>
+            <button
+              type="button"
+              onClick={onCancelEdit}
+              className="p-1 rounded-full text-[var(--text3)] hover:text-[var(--text)] cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+          <input
+            type="text"
+            required
+            autoFocus
+            value={editName}
+            onChange={(e) => onEditNameChange(e.target.value)}
+            className="w-full px-3 py-1.5 rounded-xl bg-[var(--surface2)] border border-[var(--border)] focus:border-[var(--amber)] text-[var(--text)] outline-none"
+          />
+          <input
+            type="text"
+            value={editDesc}
+            onChange={(e) => onEditDescChange(e.target.value)}
+            placeholder="Description (optional)"
+            className="w-full px-3 py-1.5 rounded-xl bg-[var(--surface2)] border border-[var(--border)] focus:border-[var(--amber)] text-[var(--text)] outline-none"
+          />
+          <div className="flex items-center gap-1 overflow-x-auto py-0.5">
+            {SHELF_EMOJIS.map((em) => (
+              <button
+                type="button"
+                key={em}
+                onClick={() => onEditIconChange(em)}
+                className={`w-6 h-6 rounded-full flex items-center justify-center text-xs shrink-0 cursor-pointer ${
+                  editIcon === em
+                    ? 'bg-[var(--amber)]/25 ring-1 ring-[var(--amber)]'
+                    : 'bg-[var(--surface2)]'
+                }`}
+              >
+                {em}
+              </button>
+            ))}
+          </div>
+          <div className="flex justify-end gap-1.5">
+            <button
+              type="button"
+              onClick={onCancelEdit}
+              className="px-3 py-1 rounded-full bg-[var(--surface2)] text-[var(--text2)] font-semibold cursor-pointer"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              className="px-3.5 py-1 rounded-full bg-[var(--amber)] text-[var(--amber-contrast)] font-bold cursor-pointer"
+            >
+              Save
+            </button>
+          </div>
+        </form>
+      ) : isDeleting ? (
+        <div className="py-4 px-2 flex flex-col items-center justify-center text-center gap-2.5 m3-animate-in">
+          <p className="text-xs font-semibold text-[var(--text)]">
+            Move “{shelf.name}” to Bin?
+          </p>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={onCancelDelete}
+              className="px-3.5 py-1.5 rounded-full bg-[var(--surface2)] text-[var(--text2)] text-xs font-semibold cursor-pointer"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              onClick={() => onConfirmDelete(shelf.id)}
+              className="px-3.5 py-1.5 rounded-full bg-red-500 hover:bg-red-600 text-white text-xs font-bold cursor-pointer"
+            >
+              Delete
+            </button>
+          </div>
+        </div>
+      ) : (
+        <>
+          <div className="flex items-start justify-between gap-2">
+            <button
+              type="button"
+              onClick={() => onSelectShelf(shelf.id)}
+              className="flex items-center gap-2.5 min-w-0 flex-1 text-left group cursor-pointer"
+            >
+              <div className="w-9 h-9 rounded-xl bg-[var(--surface2)] flex items-center justify-center text-lg shrink-0">
+                {shelf.icon || '📚'}
+              </div>
+              <div className="min-w-0">
+                <h3 className="font-serif-title font-semibold text-[15px] text-[var(--text)] group-hover:text-[var(--amber)] transition-colors truncate leading-snug">
+                  {shelf.name}
+                </h3>
+                <div className="flex items-center gap-1.5 text-[11px] text-[var(--text3)] tabular-nums truncate">
+                  <span className="font-medium text-[var(--amber)]">
+                    {shelfBooks.length} {shelfBooks.length === 1 ? 'book' : 'books'}
+                  </span>
+                  {shelf.rule && (
+                    <>
+                      <span aria-hidden="true">·</span>
+                      <span>{RULE_LABELS[shelf.rule]}</span>
+                    </>
+                  )}
+                </div>
+              </div>
+            </button>
+
+            <div className="relative shrink-0">
+              <button
+                type="button"
+                aria-label={`Options for ${shelf.name}`}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onToggleMenu(shelf.id);
+                }}
+                className="w-8 h-8 rounded-full hover:bg-[var(--surface2)] text-[var(--text3)] hover:text-[var(--text)] flex items-center justify-center cursor-pointer transition-colors"
+              >
+                <MoreVertical className="w-4 h-4" />
+              </button>
+
+              {isMenuOpen && (
+                <div
+                  onClick={(e) => e.stopPropagation()}
+                  className="absolute right-0 top-9 z-30 min-w-[144px] rounded-2xl bg-[var(--surface)] border border-[var(--border2)] shadow-xl p-1 text-xs m3-animate-in"
+                >
+                  <button
+                    type="button"
+                    onClick={() => onStartEdit(shelf)}
+                    className="w-full px-3 py-2 rounded-xl text-left text-[var(--text)] hover:bg-[var(--surface2)] flex items-center gap-2 font-medium cursor-pointer"
+                  >
+                    <Edit2 className="w-3.5 h-3.5 text-[var(--amber)]" />
+                    <span>Edit list</span>
+                  </button>
+                  {!shelf.isSmart && (
+                    <button
+                      type="button"
+                      onClick={() => onStartDelete(shelf.id)}
+                      className="w-full px-3 py-2 rounded-xl text-left text-red-500 hover:bg-red-500/10 flex items-center gap-2 font-medium cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span>Delete list</span>
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
+
+          {shelf.description && (
+            <p
+              onClick={() => onSelectShelf(shelf.id)}
+              className="text-[11px] text-[var(--text3)] line-clamp-1 leading-snug cursor-pointer"
+            >
+              {shelf.description}
+            </p>
+          )}
+
+          <div className="flex items-center justify-between gap-2 pt-0.5">
+            {previewBooks.length > 0 ? (
+              <>
+                <div className="flex items-center gap-1.5 overflow-hidden">
+                  {previewBooks.map((b, bIdx) => (
+                    <MiniCoverThumb
+                      key={b.id}
+                      book={b}
+                      index={bIdx}
+                      onClick={() => onSelectBook(b)}
+                    />
+                  ))}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => onSelectShelf(shelf.id)}
+                  title={`Show all ${shelfBooks.length} books in ${shelf.name}`}
+                  className="h-[46px] min-w-[42px] px-2 rounded-[10px] bg-[var(--surface2)] hover:bg-[var(--amber)]/15 border border-[var(--border)] hover:border-[var(--amber)]/50 text-[var(--amber)] font-mono font-bold text-[11px] flex items-center justify-center shrink-0 cursor-pointer transition-colors"
+                >
+                  {remainingCount > 0 ? (
+                    <span>+{remainingCount}</span>
+                  ) : (
+                    <ChevronRight className="w-4 h-4" />
+                  )}
+                </button>
+              </>
+            ) : (
+              <button
+                type="button"
+                onClick={() => {
+                  if (!shelf.rule && canToggleBookInShelf) {
+                    onStartCuratingShelf(shelf.id);
+                  } else {
+                    onSelectShelf(shelf.id);
+                  }
+                }}
+                className="w-full h-11 rounded-xl bg-[var(--surface2)]/70 hover:bg-[var(--surface2)] border border-dashed border-[var(--border)] px-3 flex items-center justify-between text-[11px] text-[var(--text3)] hover:text-[var(--text)] cursor-pointer transition-colors"
+              >
+                <span className="flex items-center gap-2">
+                  <BookOpen className="w-3.5 h-3.5 opacity-70" />
+                  <span>Empty list · Tap to add books</span>
+                </span>
+                <ChevronRight className="w-3.5 h-3.5 text-[var(--amber)]" />
+              </button>
+            )}
+          </div>
+        </>
+      )}
+    </div>
+  );
+});
+
+CuratedShelfCard.displayName = 'CuratedShelfCard';
+
 export const CuratedPage: React.FC<CuratedPageProps> = ({
   onBack,
   books,
@@ -110,12 +391,14 @@ export const CuratedPage: React.FC<CuratedPageProps> = ({
   onSelectBook,
   onApplyFilterInLibrary,
   showToast,
+  isActive = true,
 }) => {
   const [selectedShelfId, setSelectedShelfId] = useState<string | null>(initialShelfId);
   const [listFilterTab, setListFilterTab] = useState<'all' | 'smart' | 'custom'>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [bookSearchQuery, setBookSearchQuery] = useState('');
   const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null);
 
   // Active 3-dot menu id (card id or 'detail')
   const [openMenuId, setOpenMenuId] = useState<string | null>(null);
@@ -149,6 +432,7 @@ export const CuratedPage: React.FC<CuratedPageProps> = ({
   }, [initialShelfId]);
 
   useEffect(() => {
+    if (!isActive) return;
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
       if (e.key === 'Escape') {
@@ -167,7 +451,7 @@ export const CuratedPage: React.FC<CuratedPageProps> = ({
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [openMenuId, isCuratingBooks, editingShelfId, selectedShelfId, onBack]);
+  }, [isActive, openMenuId, isCuratingBooks, editingShelfId, selectedShelfId, onBack]);
 
   const shelfBooksMap = useMemo(() => {
     const map = new Map<string, Book[]>();
@@ -231,16 +515,20 @@ export const CuratedPage: React.FC<CuratedPageProps> = ({
     setIsCreating(false);
   };
 
-  const startEditing = (shelf: Shelf) => {
+  const startEditing = useCallback((shelf: Shelf) => {
     setOpenMenuId(null);
     setEditingShelfId(shelf.id);
     setEditName(shelf.name);
     setEditIcon(shelf.icon || '📚');
     setEditDesc(shelf.description || '');
     setConfirmDeleteId(null);
-  };
+  }, []);
 
-  const handleSaveEdit = (e: React.FormEvent, shelf: Shelf) => {
+  const handleCancelEdit = useCallback(() => {
+    setEditingShelfId(null);
+  }, []);
+
+  const handleSaveEdit = useCallback((e: React.FormEvent, shelf: Shelf) => {
     e.preventDefault();
     if (!editName.trim()) return;
     onUpdateShelf({
@@ -250,22 +538,43 @@ export const CuratedPage: React.FC<CuratedPageProps> = ({
       description: editDesc.trim() || undefined,
     });
     setEditingShelfId(null);
-  };
+  }, [editName, editIcon, editDesc, onUpdateShelf]);
 
-  const handleConfirmDelete = (shelfId: string) => {
+  const handleConfirmDelete = useCallback((shelfId: string) => {
     onDeleteShelf(shelfId);
     setConfirmDeleteId(null);
     setOpenMenuId(null);
     if (selectedShelfId === shelfId) {
       setSelectedShelfId(null);
     }
-  };
+  }, [onDeleteShelf, selectedShelfId]);
+
+  const handleToggleMenu = useCallback((shelfId: string) => {
+    setOpenMenuId((prev) => (prev === shelfId ? null : shelfId));
+  }, []);
+
+  const handleStartDelete = useCallback((shelfId: string) => {
+    setOpenMenuId(null);
+    setConfirmDeleteId(shelfId);
+  }, []);
+
+  const handleCancelDelete = useCallback(() => {
+    setConfirmDeleteId(null);
+  }, []);
+
+  const handleStartCuratingShelf = useCallback((shelfId: string) => {
+    setSelectedShelfId(shelfId);
+    setIsCuratingBooks(true);
+  }, []);
 
   const smartCount = useMemo(() => shelves.filter((s) => s.isSmart || s.rule).length, [shelves]);
   const customCount = shelves.length - smartCount;
 
   return (
-    <div className="absolute inset-0 z-[25] bg-[var(--bg)] flex flex-col overflow-y-auto overscroll-contain select-none m3-animate-in">
+    <div
+      ref={scrollContainerRef}
+      className="absolute inset-0 z-[25] bg-[var(--bg)] flex flex-col overflow-y-auto overscroll-contain select-none m3-animate-in"
+    >
       {/* Click-away overlay for open 3-dot menus */}
       {openMenuId && (
         <div
@@ -516,241 +825,42 @@ export const CuratedPage: React.FC<CuratedPageProps> = ({
                 )}
               </div>
             ) : (
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 m3-animate-in">
-                {filteredShelves.map((shelf) => {
-                  const shelfBooks = shelfBooksMap.get(shelf.id) || [];
-                  const previewBooks = shelfBooks.slice(0, 4);
-                  const remainingCount = Math.max(0, shelfBooks.length - previewBooks.length);
-                  const isEditingThis = editingShelfId === shelf.id;
-                  const isDeletingThis = confirmDeleteId === shelf.id;
-                  const isMenuOpen = openMenuId === shelf.id;
-
-                  return (
-                    <div
-                      key={shelf.id}
-                      className={`relative bg-[var(--surface)] border border-[var(--border)] hover:border-[var(--amber)]/45 rounded-[20px] p-3.5 flex flex-col justify-between gap-2.5 transition-colors ${
-                        isMenuOpen ? 'z-30' : ''
-                      }`}
-                    >
-                      {isEditingThis ? (
-                        <form onSubmit={(e) => handleSaveEdit(e, shelf)} className="space-y-2.5 text-xs">
-                          <div className="flex items-center justify-between">
-                            <span className="font-semibold text-[var(--amber)]">Edit List</span>
-                            <button
-                              type="button"
-                              onClick={() => setEditingShelfId(null)}
-                              className="p-1 rounded-full text-[var(--text3)] hover:text-[var(--text)] cursor-pointer"
-                            >
-                              <X className="w-3.5 h-3.5" />
-                            </button>
-                          </div>
-                          <input
-                            type="text"
-                            required
-                            autoFocus
-                            value={editName}
-                            onChange={(e) => setEditName(e.target.value)}
-                            className="w-full px-3 py-1.5 rounded-xl bg-[var(--surface2)] border border-[var(--border)] focus:border-[var(--amber)] text-[var(--text)] outline-none"
-                          />
-                          <input
-                            type="text"
-                            value={editDesc}
-                            onChange={(e) => setEditDesc(e.target.value)}
-                            placeholder="Description (optional)"
-                            className="w-full px-3 py-1.5 rounded-xl bg-[var(--surface2)] border border-[var(--border)] focus:border-[var(--amber)] text-[var(--text)] outline-none"
-                          />
-                          <div className="flex items-center gap-1 overflow-x-auto py-0.5">
-                            {SHELF_EMOJIS.map((em) => (
-                              <button
-                                type="button"
-                                key={em}
-                                onClick={() => setEditIcon(em)}
-                                className={`w-6 h-6 rounded-full flex items-center justify-center text-xs shrink-0 cursor-pointer ${
-                                  editIcon === em
-                                    ? 'bg-[var(--amber)]/25 ring-1 ring-[var(--amber)]'
-                                    : 'bg-[var(--surface2)]'
-                                }`}
-                              >
-                                {em}
-                              </button>
-                            ))}
-                          </div>
-                          <div className="flex justify-end gap-1.5">
-                            <button
-                              type="button"
-                              onClick={() => setEditingShelfId(null)}
-                              className="px-3 py-1 rounded-full bg-[var(--surface2)] text-[var(--text2)] font-semibold cursor-pointer"
-                            >
-                              Cancel
-                            </button>
-                            <button
-                              type="submit"
-                              className="px-3.5 py-1 rounded-full bg-[var(--amber)] text-[var(--amber-contrast)] font-bold cursor-pointer"
-                            >
-                              Save
-                            </button>
-                          </div>
-                        </form>
-                      ) : isDeletingThis ? (
-                        <div className="py-4 px-2 flex flex-col items-center justify-center text-center gap-2.5 m3-animate-in">
-                          <p className="text-xs font-semibold text-[var(--text)]">
-                            Move “{shelf.name}” to Bin?
-                          </p>
-                          <div className="flex items-center gap-2">
-                            <button
-                              type="button"
-                              onClick={() => setConfirmDeleteId(null)}
-                              className="px-3.5 py-1.5 rounded-full bg-[var(--surface2)] text-[var(--text2)] text-xs font-semibold cursor-pointer"
-                            >
-                              Cancel
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => handleConfirmDelete(shelf.id)}
-                              className="px-3.5 py-1.5 rounded-full bg-red-500 hover:bg-red-600 text-white text-xs font-bold cursor-pointer"
-                            >
-                              Delete
-                            </button>
-                          </div>
-                        </div>
-                      ) : (
-                        <>
-                          {/* Top Header Row: Icon + Title + Unboxed Meta + 3-Dot Menu */}
-                          <div className="flex items-start justify-between gap-2">
-                            <button
-                              type="button"
-                              onClick={() => setSelectedShelfId(shelf.id)}
-                              className="flex items-center gap-2.5 min-w-0 flex-1 text-left group cursor-pointer"
-                            >
-                              <div className="w-9 h-9 rounded-xl bg-[var(--surface2)] flex items-center justify-center text-lg shrink-0">
-                                {shelf.icon || '📚'}
-                              </div>
-                              <div className="min-w-0">
-                                <h3 className="font-serif-title font-semibold text-[15px] text-[var(--text)] group-hover:text-[var(--amber)] transition-colors truncate leading-snug">
-                                  {shelf.name}
-                                </h3>
-                                <div className="flex items-center gap-1.5 text-[11px] text-[var(--text3)] tabular-nums truncate">
-                                  <span className="font-medium text-[var(--amber)]">
-                                    {shelfBooks.length} {shelfBooks.length === 1 ? 'book' : 'books'}
-                                  </span>
-                                  {shelf.rule && (
-                                    <>
-                                      <span aria-hidden="true">·</span>
-                                      <span>{RULE_LABELS[shelf.rule]}</span>
-                                    </>
-                                  )}
-                                </div>
-                              </div>
-                            </button>
-
-                            {/* 3-Dot Overflow Menu */}
-                            <div className="relative shrink-0">
-                              <button
-                                type="button"
-                                aria-label={`Options for ${shelf.name}`}
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  setOpenMenuId(isMenuOpen ? null : shelf.id);
-                                }}
-                                className="w-8 h-8 rounded-full hover:bg-[var(--surface2)] text-[var(--text3)] hover:text-[var(--text)] flex items-center justify-center cursor-pointer transition-colors"
-                              >
-                                <MoreVertical className="w-4 h-4" />
-                              </button>
-
-                              {isMenuOpen && (
-                                <div
-                                  onClick={(e) => e.stopPropagation()}
-                                  className="absolute right-0 top-9 z-30 min-w-[144px] rounded-2xl bg-[var(--surface)] border border-[var(--border2)] shadow-xl p-1 text-xs m3-animate-in"
-                                >
-                                  <button
-                                    type="button"
-                                    onClick={() => startEditing(shelf)}
-                                    className="w-full px-3 py-2 rounded-xl text-left text-[var(--text)] hover:bg-[var(--surface2)] flex items-center gap-2 font-medium cursor-pointer"
-                                  >
-                                    <Edit2 className="w-3.5 h-3.5 text-[var(--amber)]" />
-                                    <span>Edit list</span>
-                                  </button>
-                                  {!shelf.isSmart && (
-                                    <button
-                                      type="button"
-                                      onClick={() => {
-                                        setOpenMenuId(null);
-                                        setConfirmDeleteId(shelf.id);
-                                      }}
-                                      className="w-full px-3 py-2 rounded-xl text-left text-red-500 hover:bg-red-500/10 flex items-center gap-2 font-medium cursor-pointer"
-                                    >
-                                      <Trash2 className="w-3.5 h-3.5" />
-                                      <span>Delete list</span>
-                                    </button>
-                                  )}
-                                </div>
-                              )}
-                            </div>
-                          </div>
-
-                          {/* Optional Compact 1-Line Description */}
-                          {shelf.description && (
-                            <p
-                              onClick={() => setSelectedShelfId(shelf.id)}
-                              className="text-[11px] text-[var(--text3)] line-clamp-1 leading-snug cursor-pointer"
-                            >
-                              {shelf.description}
-                            </p>
-                          )}
-
-                          {/* Bottom Book Strip + Interactive Right +N / Open All Trigger */}
-                          <div className="flex items-center justify-between gap-2 pt-0.5">
-                            {previewBooks.length > 0 ? (
-                              <>
-                                <div className="flex items-center gap-1.5 overflow-hidden">
-                                  {previewBooks.map((b, bIdx) => (
-                                    <MiniCoverThumb
-                                      key={b.id}
-                                      book={b}
-                                      index={bIdx}
-                                      onClick={() => onSelectBook(b)}
-                                    />
-                                  ))}
-                                </div>
-
-                                <button
-                                  type="button"
-                                  onClick={() => setSelectedShelfId(shelf.id)}
-                                  title={`Show all ${shelfBooks.length} books in ${shelf.name}`}
-                                  className="h-[46px] min-w-[42px] px-2 rounded-[10px] bg-[var(--surface2)] hover:bg-[var(--amber)]/15 border border-[var(--border)] hover:border-[var(--amber)]/50 text-[var(--amber)] font-mono font-bold text-[11px] flex items-center justify-center shrink-0 cursor-pointer transition-colors"
-                                >
-                                  {remainingCount > 0 ? (
-                                    <span>+{remainingCount}</span>
-                                  ) : (
-                                    <ChevronRight className="w-4 h-4" />
-                                  )}
-                                </button>
-                              </>
-                            ) : (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setSelectedShelfId(shelf.id);
-                                  if (!shelf.rule && onToggleBookInShelf) {
-                                    setIsCuratingBooks(true);
-                                  }
-                                }}
-                                className="w-full h-11 rounded-xl bg-[var(--surface2)]/70 hover:bg-[var(--surface2)] border border-dashed border-[var(--border)] px-3 flex items-center justify-between text-[11px] text-[var(--text3)] hover:text-[var(--text)] cursor-pointer transition-colors"
-                              >
-                                <span className="flex items-center gap-2">
-                                  <BookOpen className="w-3.5 h-3.5 opacity-70" />
-                                  <span>Empty list · Tap to add books</span>
-                                </span>
-                                <ChevronRight className="w-3.5 h-3.5 text-[var(--amber)]" />
-                              </button>
-                            )}
-                          </div>
-                        </>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
+              <VirtualizedCollection
+                items={filteredShelves}
+                scrollElementRef={scrollContainerRef}
+                mode="grid"
+                estimateRowHeight={156}
+                getLayout={getThreeColCardLayout}
+                unvirtualizedClassName="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 m3-animate-in"
+                getItemKey={(shelf) => shelf.id}
+                isItemElevated={(shelf) => openMenuId === shelf.id}
+                renderItem={(shelf) => (
+                  <CuratedShelfCard
+                    shelf={shelf}
+                    shelfBooks={shelfBooksMap.get(shelf.id) || []}
+                    isEditing={editingShelfId === shelf.id}
+                    isDeleting={confirmDeleteId === shelf.id}
+                    isMenuOpen={openMenuId === shelf.id}
+                    editName={editName}
+                    editDesc={editDesc}
+                    editIcon={editIcon}
+                    onEditNameChange={setEditName}
+                    onEditDescChange={setEditDesc}
+                    onEditIconChange={setEditIcon}
+                    onCancelEdit={handleCancelEdit}
+                    onSubmitEdit={handleSaveEdit}
+                    onCancelDelete={handleCancelDelete}
+                    onConfirmDelete={handleConfirmDelete}
+                    onSelectShelf={setSelectedShelfId}
+                    onStartCuratingShelf={handleStartCuratingShelf}
+                    onToggleMenu={handleToggleMenu}
+                    onStartEdit={startEditing}
+                    onStartDelete={handleStartDelete}
+                    onSelectBook={onSelectBook}
+                    canToggleBookInShelf={Boolean(onToggleBookInShelf)}
+                  />
+                )}
+              />
             )}
           </>
         ) : (
@@ -1041,17 +1151,31 @@ export const CuratedPage: React.FC<CuratedPageProps> = ({
                 )}
               </div>
             ) : viewMode === 'grid' ? (
-              <div className="grid grid-cols-[repeat(auto-fill,minmax(84px,1fr))] sm:grid-cols-[repeat(auto-fill,minmax(98px,1fr))] lg:grid-cols-[repeat(auto-fill,minmax(106px,1fr))] gap-x-2.5 gap-y-3.5 sm:gap-x-3 sm:gap-y-4">
-                {selectedShelfBooks.map((book, idx) => (
-                  <BookCardGrid key={book.id} book={book} index={idx} onSelect={onSelectBook} />
-                ))}
-              </div>
+              <VirtualizedCollection
+                items={selectedShelfBooks}
+                scrollElementRef={scrollContainerRef}
+                mode="grid"
+                estimateRowHeight={210}
+                getLayout={getBookGridLayout}
+                unvirtualizedClassName="grid grid-cols-[repeat(auto-fill,minmax(84px,1fr))] sm:grid-cols-[repeat(auto-fill,minmax(98px,1fr))] lg:grid-cols-[repeat(auto-fill,minmax(106px,1fr))] gap-x-2.5 gap-y-3.5 sm:gap-x-3 sm:gap-y-4"
+                getItemKey={(book) => book.id}
+                renderItem={(book, idx) => (
+                  <BookCardGrid book={book} index={idx} onSelect={onSelectBook} />
+                )}
+              />
             ) : (
-              <div className="space-y-2">
-                {selectedShelfBooks.map((book, idx) => (
-                  <BookCardList key={book.id} book={book} index={idx} onSelect={onSelectBook} />
-                ))}
-              </div>
+              <VirtualizedCollection
+                items={selectedShelfBooks}
+                scrollElementRef={scrollContainerRef}
+                mode="list"
+                estimateRowHeight={96}
+                getLayout={getSingleColListLayout(8)}
+                unvirtualizedClassName="space-y-2"
+                getItemKey={(book) => book.id}
+                renderItem={(book, idx) => (
+                  <BookCardList book={book} index={idx} onSelect={onSelectBook} />
+                )}
+              />
             )}
           </div>
         )}

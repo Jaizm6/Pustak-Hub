@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { Book } from '../types/book';
+import { logger } from './logger';
 
 const DB_NAME = 'folio_books_storage_v1';
 const STORE_NAME = 'book_files';
@@ -135,6 +136,17 @@ async function readAssetFromDb(key: string): Promise<string | null> {
   }
 }
 
+function isQuotaError(err: unknown): boolean {
+  if (!err) return false;
+  if (typeof DOMException !== 'undefined' && err instanceof DOMException) {
+    return err.name === 'QuotaExceededError' || err.code === 22 || err.code === 1014;
+  }
+  if (err instanceof Error) {
+    return err.name === 'QuotaExceededError' || /quota\s*exceeded/i.test(err.message);
+  }
+  return false;
+}
+
 async function writeAssetToDb(key: string, value: string | null): Promise<void> {
   const db = await openDB();
   try {
@@ -152,6 +164,13 @@ async function writeAssetToDb(key: string, value: string | null): Promise<void> 
       const fail = (err: unknown) => {
         if (!settled) {
           settled = true;
+          const quota = isQuotaError(err);
+          logger.error(
+            'storage',
+            quota ? 'IDB_QUOTA_EXCEEDED' : 'STORAGE_WRITE_FAIL',
+            err instanceof Error ? err.message : 'Asset write failed',
+            { bytes: value ? value.length : 0 }
+          );
           reject(err instanceof Error ? err : new Error(`Failed to write asset ${key}`));
         }
       };

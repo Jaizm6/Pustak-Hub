@@ -33,7 +33,7 @@ import { PROVIDER_CATALOG, restoreFromProvider } from '../utils/syncProviders';
 import {
   triggerUnifiedBackupNow,
   triggerUnifiedSyncNow,
-} from './UnifiedSyncBackupCoordinator';
+} from '../utils/syncEvents';
 import { SyncProviderRow } from './SyncProviderRow';
 import { SyncRulesModal } from './SyncRulesModal';
 import { BackupRulesModal } from './BackupRulesModal';

@@ -74,6 +74,8 @@ export const BookCardList: React.FC<BookCardListProps> = memo(
             <img
               src={coverSrc}
               alt={book.title}
+              width={80}
+              height={112}
               loading="lazy"
               decoding="async"
               referrerPolicy="no-referrer"

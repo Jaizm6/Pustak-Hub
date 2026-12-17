@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   X,
   BookOpen,
@@ -44,6 +44,8 @@ import { QuoteCardModal } from './QuoteCardModal';
 import { OpenBookMenu } from './OpenBookMenu';
 import type { ShowToastFn } from './UpdateProgressSheet';
 import { openAddLinkSheet } from '../utils/linkSheetStore';
+import { clearNoteDraft, getRecoverableNoteDraft, saveNoteDraft } from '../utils/noteDrafts';
+import { logger } from '../utils/logger';
 
 export function handleBookDetailModalProgressClick(book: Book): void {
   openProgressSheet(book);
@@ -74,6 +76,22 @@ export const BookDetailModal: React.FC<BookDetailModalProps> = ({
 
   // Local state for fields
   const [notes, setNotes] = useState(book.notes || '');
+  const [recoveredDraftAt, setRecoveredDraftAt] = useState<number | null>(null);
+
+  useEffect(() => {
+    const recovered = getRecoverableNoteDraft(book.id, book.notes);
+    if (recovered) {
+      setNotes(recovered.text);
+      setRecoveredDraftAt(recovered.updatedAt);
+      logger.info('ui', 'NOTE_DRAFT_RECOVERED', 'Recovered unsaved note draft after interruption', {
+        bookId: book.id,
+        chars: recovered.text.length,
+      });
+    } else {
+      setNotes(book.notes || '');
+      setRecoveredDraftAt(null);
+    }
+  }, [book.id]);
   const [series, setSeries] = useState(book.series || '');
   const [seriesIndex, setSeriesIndex] = useState<number | ''>(book.seriesIndex ?? '');
   const [tgLink, setTgLink] = useState(book.tgLink || '');
@@ -126,6 +144,8 @@ export const BookDetailModal: React.FC<BookDetailModalProps> = ({
 
   const handleSaveNotes = () => {
     onUpdateBook({ ...book, notes });
+    clearNoteDraft(book.id);
+    setRecoveredDraftAt(null);
     showToast('Notes saved');
   };
 
@@ -922,9 +942,31 @@ export const BookDetailModal: React.FC<BookDetailModalProps> = ({
             {/* TAB: NOTES */}
             {activeTab === 'notes' && (
               <div className="space-y-3 flex-1 flex flex-col">
+                {recoveredDraftAt !== null && (
+                  <div className="px-3 py-2 rounded-xl bg-[var(--amber)]/12 border border-[var(--amber)]/35 flex items-center justify-between gap-2 text-xs">
+                    <span className="text-[var(--text)]">
+                      Recovered unsaved note draft ({new Date(recoveredDraftAt).toLocaleTimeString()}).
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        clearNoteDraft(book.id);
+                        setRecoveredDraftAt(null);
+                        setNotes(book.notes || '');
+                      }}
+                      className="font-bold text-[var(--amber)] hover:underline cursor-pointer shrink-0"
+                    >
+                      Discard draft
+                    </button>
+                  </div>
+                )}
                 <textarea
                   value={notes}
-                  onChange={(e) => setNotes(e.target.value)}
+                  onChange={(e) => {
+                    const next = e.target.value;
+                    setNotes(next);
+                    saveNoteDraft(book.id, next);
+                  }}
                   placeholder="Record your thoughts, reflections, chapter notes, or key takeaways..."
                   rows={8}
                   className="w-full flex-1 bg-[var(--surface2)] border border-[var(--border)] focus:border-[var(--amber)] rounded-xl p-3 text-xs text-[var(--text)] outline-none leading-relaxed resize-y"

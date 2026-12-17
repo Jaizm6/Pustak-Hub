@@ -1,4 +1,4 @@
-import React, { useState, memo } from 'react';
+import React, { useState, useEffect, useRef, memo } from 'react';
 import {
   ArrowLeft,
   Search,
@@ -56,7 +56,33 @@ export const Topbar: React.FC<TopbarProps> = memo(({
   canGoBack = false,
   onBack,
 }) => {
-  const [isSearchExpanded, setIsSearchExpanded] = useState(false);
+  const [isSearchExpanded, setIsSearchExpanded] = useState(() => searchQuery.trim().length > 0);
+  const searchInputRef = useRef<HTMLInputElement>(null);
+  const prevSearchQueryRef = useRef(searchQuery);
+
+  useEffect(() => {
+    const prev = prevSearchQueryRef.current;
+    prevSearchQueryRef.current = searchQuery;
+
+    if (searchQuery.trim().length > 0 && prev.trim().length === 0) {
+      setIsSearchExpanded(true);
+    } else if (
+      searchQuery === '' &&
+      prev !== '' &&
+      typeof document !== 'undefined' &&
+      document.activeElement !== searchInputRef.current
+    ) {
+      setIsSearchExpanded(false);
+    }
+  }, [searchQuery]);
+
+  useEffect(() => {
+    if (!isSearchExpanded) return;
+    const raf = requestAnimationFrame(() => {
+      searchInputRef.current?.focus();
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [isSearchExpanded]);
 
   return (
     <header className="sticky top-0 z-20 h-14 bg-[var(--bg)]/95 border-b border-[var(--border)]/70 px-2 sm:px-4 flex items-center justify-between gap-1 sm:gap-2 select-none min-w-0 overflow-hidden">
@@ -111,14 +137,27 @@ export const Topbar: React.FC<TopbarProps> = memo(({
           <div className="m3-animate-in flex items-center gap-1.5 bg-[var(--surface2)]/90 border border-[var(--amber)]/60 rounded-full px-3 py-1.5 flex-1 max-w-full sm:flex-none sm:w-64 shadow-sm min-w-0">
             <Search className="w-3.5 h-3.5 text-[var(--amber)] flex-shrink-0" />
             <input
-              type="text"
+              ref={searchInputRef}
+              type="search"
+              enterKeyHint="search"
               autoFocus
               value={searchQuery}
               onChange={(e) => onSearchChange(e.target.value)}
-              placeholder="Search library..."
-              className="bg-transparent text-xs text-[var(--text)] placeholder-[var(--text3)] outline-none w-full min-w-0"
+              onKeyDown={(e) => {
+                if (e.key === 'Escape') {
+                  e.preventDefault();
+                  setIsSearchExpanded(false);
+                  if (searchQuery) onSearchChange('');
+                } else if (e.key === 'Enter') {
+                  e.currentTarget.blur();
+                }
+              }}
+              placeholder="Search title, author, genre..."
+              aria-label="Search library"
+              className="bg-transparent text-xs text-[var(--text)] placeholder-[var(--text3)] outline-none w-full min-w-0 [&::-webkit-search-cancel-button]:hidden"
             />
             <button
+              type="button"
               onClick={() => {
                 setIsSearchExpanded(false);
                 if (searchQuery) onSearchChange('');
@@ -131,6 +170,7 @@ export const Topbar: React.FC<TopbarProps> = memo(({
           </div>
         ) : (
           <button
+            type="button"
             onClick={() => setIsSearchExpanded(true)}
             title="Search Books"
             aria-label="Search Books"
@@ -209,10 +249,13 @@ export const Topbar: React.FC<TopbarProps> = memo(({
 
         {/* Settings Button */}
         <button
+          type="button"
           onClick={() => onOpenSettings()}
           title="Settings & Backup"
           aria-label="Open Settings"
-          className="m3-press w-8 h-8 sm:w-9 sm:h-9 rounded-full text-[var(--text2)] hover:text-[var(--text)] hover:bg-[var(--surface2)]/80 flex items-center justify-center transition-colors cursor-pointer shrink-0"
+          className={`${
+            isSearchExpanded ? 'hidden sm:flex' : 'flex'
+          } m3-press w-8 h-8 sm:w-9 sm:h-9 rounded-full text-[var(--text2)] hover:text-[var(--text)] hover:bg-[var(--surface2)]/80 items-center justify-center transition-colors cursor-pointer shrink-0`}
         >
           <Settings className="w-[17px] h-[17px] sm:w-[18px] sm:h-[18px]" />
         </button>
@@ -220,10 +263,13 @@ export const Topbar: React.FC<TopbarProps> = memo(({
         {/* User Account & Cloud Sync Button */}
         {onOpenAuthModal && (
           <button
+            type="button"
             onClick={onOpenAuthModal}
             title="User Account & Cloud Sync"
             aria-label="User Account & Cloud Sync"
-            className="m3-press w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-[var(--surface2)]/80 hover:bg-[var(--surface3)] border border-[var(--border2)] text-[var(--amber)] flex items-center justify-center transition-colors cursor-pointer shrink-0 ml-0.5"
+            className={`${
+              isSearchExpanded ? 'hidden sm:flex' : 'flex'
+            } m3-press w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-[var(--surface2)]/80 hover:bg-[var(--surface3)] border border-[var(--border2)] text-[var(--amber)] items-center justify-center transition-colors cursor-pointer shrink-0 ml-0.5`}
           >
             <UserIcon className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
           </button>

@@ -11,6 +11,8 @@ const ShelfBookCover: React.FC<{ book: Book; colorClass: string }> = ({ book, co
       <img
         src={coverSrc}
         alt={book.title}
+        width={120}
+        height={168}
         loading="lazy"
         decoding="async"
         referrerPolicy="no-referrer"
@@ -42,6 +44,7 @@ const ShelfBookCover: React.FC<{ book: Book; colorClass: string }> = ({ book, co
 interface BookshelvesViewProps {
   books: Book[];
   shelves: Shelf[];
+  isFiltered?: boolean;
   onSelectBook: (book: Book) => void;
   onFilterChange: (filter: string) => void;
   onAddShelf: (name: string, icon?: string, description?: string) => void;
@@ -72,6 +75,7 @@ const MAX_SHELF_PREVIEW = 12;
 export const BookshelvesView: React.FC<BookshelvesViewProps> = memo(({
   books,
   shelves,
+  isFiltered = false,
   onSelectBook,
   onFilterChange,
   onAddShelf,
@@ -175,6 +179,7 @@ export const BookshelvesView: React.FC<BookshelvesViewProps> = memo(({
               : shelf.rule === 'backlog'
                 ? backlog
                 : customBuckets.get(shelf.id) || [];
+      if (isFiltered && shelfBooks.length === 0) continue;
       rows.push({
         id: shelf.id,
         filterKey: shelf.id,
@@ -187,7 +192,7 @@ export const BookshelvesView: React.FC<BookshelvesViewProps> = memo(({
     }
 
     return rows;
-  }, [books, shelves]);
+  }, [books, shelves, isFiltered]);
 
   // Smoothly auto-reveal next shelf batch as the user scrolls near the bottom
   useEffect(() => {

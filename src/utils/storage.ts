@@ -1,9 +1,6 @@
 import { Book, ReadingGoal, ThemeMode, Shelf, BookStatus, VocabWord } from '../types/book';
 import { mergeBookSources } from './bookSources';
-import {
-  fetchVerifiedBookMetadata,
-  isGenericSynopsis,
-} from './googleBooks';
+import { getLegacyNoteIdForBook, mergeBookNoteItems, migrateBooksNotesOnce } from './bookNotes';
 import {
   getBookCover,
   getBookText,
@@ -13,6 +10,7 @@ import {
 } from './fileStore';
 import * as libraryDb from './libraryDb';
 import type { LibraryMetaFlags, LibraryStorageMetrics, LibraryStoreName } from './libraryDb';
+import { logger } from './logger';
 
 const STORAGE_KEYS = {
   BOOKS: 'pustak_books_v7',
@@ -22,6 +20,7 @@ const STORAGE_KEYS = {
   VOCAB: 'folio_vocab_v1',
   PRE_CHANGE_SNAPSHOT_FALLBACK: 'pustak_pre_change_snapshot_v1',
   ASSETS_MIGRATED: 'pustak_assets_migrated_v1',
+  NOTES_MIGRATED: 'pustak_notes_migrated_v1',
   IDB_MIGRATED: 'pustak_idb_library_v1',
   BOOKS_LEGACY_BACKUP: 'pustak_books_v7_legacy_backup',
   SHELVES_LEGACY_BACKUP: 'pustak_shelves_v5_legacy_backup',
@@ -229,13 +228,26 @@ function restoreRawUnlocked(key: string, previousRaw: string | null): void {
   } catch {}
 }
 
+function isStorageQuotaError(err: unknown): boolean {
+  if (!err) return false;
+  if (
+    typeof DOMException !== 'undefined' &&
+    err instanceof DOMException &&
+    (err.name === 'QuotaExceededError' || err.code === 22 || err.code === 1014)
+  ) {
+    return true;
+  }
+  if (err instanceof Error) {
+    if (err.name === 'QuotaExceededError') return true;
+    if (/quota\s*exceeded|storage\s*full|ns_error_dom_quota_reached/i.test(err.message)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function formatWriteError(label: string, err: unknown): string {
-  const isQuota =
-    (typeof DOMException !== 'undefined' &&
-      err instanceof DOMException &&
-      (err.name === 'QuotaExceededError' || err.code === 22 || err.code === 1014)) ||
-    (err instanceof Error && err.name === 'QuotaExceededError');
-  if (isQuota) {
+  if (isStorageQuotaError(err)) {
     return `Storage quota exceeded while saving ${label}. Your in-memory library is intact.`;
   }
   return `Failed to save ${label}. Your in-memory library is intact.`;
@@ -257,6 +269,15 @@ interface PendingStoreWrite<T extends LifecycleItem> {
 let libraryBackend: 'localStorage' | 'indexeddb' = 'localStorage';
 let libraryBooted = false;
 let libraryBootPromise: Promise<{ backend: 'localStorage' | 'indexeddb' }> | null = null;
+let idbLibraryLoadFailure: { failed: boolean; error?: string } = { failed: false };
+
+export function getIdbLibraryLoadFailure(): { failed: boolean; error?: string } {
+  return { ...idbLibraryLoadFailure };
+}
+
+export function clearIdbLibraryLoadFailure(): void {
+  idbLibraryLoadFailure = { failed: false };
+}
 
 const libraryCache: {
   books: Book[] | null;
@@ -507,18 +528,41 @@ async function flushStoreToIdbUnlocked<T extends LifecycleItem>(
     return true;
   };
 
+  const writeStart = Date.now();
   try {
     let verified = false;
+    let firstAttemptErr: unknown = null;
     try {
       verified = await writeAndVerify();
-    } catch {
+    } catch (err) {
+      firstAttemptErr = err;
       verified = false;
     }
-    if (!verified) {
-      verified = await writeAndVerify();
+    if (!verified && !isStorageQuotaError(firstAttemptErr)) {
+      logger.warn('storage', 'STORAGE_WRITE_RETRY', `Retrying failed ${label} write once`, {
+        backend: 'indexeddb',
+        count: changedRecords.length,
+      });
+      try {
+        verified = await writeAndVerify();
+        if (verified) {
+          logger.info('storage', 'STORAGE_WRITE_RETRY_OK', `Recovered ${label} write on retry`, {
+            backend: 'indexeddb',
+            count: changedRecords.length,
+          });
+        }
+      } catch (retryErr) {
+        firstAttemptErr = retryErr;
+        verified = false;
+      }
     }
     if (!verified) {
+      if (firstAttemptErr) throw firstAttemptErr;
       const msg = `Could not verify saved ${label}. Your in-memory library is intact.`;
+      logger.error('storage', 'STORAGE_WRITE_VERIFY_FAIL', msg, {
+        backend: 'indexeddb',
+        count: changedRecords.length,
+      });
       notifyStorageError(msg);
       throw new Error(msg);
     }
@@ -530,9 +574,24 @@ async function flushStoreToIdbUnlocked<T extends LifecycleItem>(
       snapMap.delete(id);
     }
     broadcastStoreChanges(store, changedRecords, removedIds);
+    logger.info('storage', 'STORAGE_WRITE_OK', `Saved ${label} (${changedRecords.length} updated, ${removedIds.length} removed)`, {
+      backend: 'indexeddb',
+      count: changedRecords.length,
+      durationMs: Math.max(0, Date.now() - writeStart),
+    });
     return targetList;
   } catch (err) {
     if (!(err instanceof Error && err.message.startsWith('Could not verify saved'))) {
+      const quota = isStorageQuotaError(err);
+      logger.error(
+        'storage',
+        quota ? 'IDB_QUOTA_EXCEEDED' : 'STORAGE_WRITE_FAIL',
+        err instanceof Error ? err.message : `Failed to save ${label}`,
+        {
+          backend: 'indexeddb',
+          count: changedRecords.length,
+        }
+      );
       notifyStorageError(formatWriteError(label, err));
     }
     throw err;
@@ -732,6 +791,7 @@ export async function migrateLibraryToIndexedDBOnce(
       const totalRecords = rawBooks.length + rawShelves.length + rawVocab.length;
       onProgress?.(0, totalRecords);
 
+      const migStart = Date.now();
       await createPreChangeSafetySnapshotUnlocked('idb_library_migration');
 
       const CHUNK_SIZE = 50;
@@ -814,6 +874,13 @@ export async function migrateLibraryToIndexedDBOnce(
       hydratePersistedMap(persistedSnapshots.vocab, rawVocab);
       libraryBackend = 'indexeddb';
 
+      logger.info('migration', 'MIGRATION_OK', `IndexedDB library migration succeeded (${rawBooks.length} books)`, {
+        booksCount: rawBooks.length,
+        shelvesCount: rawShelves.length,
+        vocabCount: rawVocab.length,
+        durationMs: Math.max(0, Date.now() - migStart),
+      });
+
       return {
         status: 'migrated',
         counts: { books: rawBooks.length, shelves: rawShelves.length, vocab: rawVocab.length },
@@ -821,6 +888,13 @@ export async function migrateLibraryToIndexedDBOnce(
     } catch (err) {
       console.warn('[Pustak Storage] IndexedDB library migration aborted; keeping localStorage:', err);
       libraryBackend = 'localStorage';
+      const quota = isStorageQuotaError(err);
+      logger.error(
+        'migration',
+        quota ? 'IDB_QUOTA_EXCEEDED' : 'MIGRATION_FAIL',
+        err instanceof Error ? err.message : 'IndexedDB migration failed',
+        { backend: 'localStorage' }
+      );
       return {
         status: 'failed',
         counts: { books: 0, shelves: 0, vocab: 0 },
@@ -918,6 +992,9 @@ export async function initializeLibraryStorage(
       return { backend: 'indexeddb' as const };
     } catch (err) {
       console.warn('[Pustak Storage] Failed loading library from IndexedDB; falling back to localStorage:', err);
+      const errMsg = err instanceof Error ? err.message : 'IndexedDB load failed';
+      idbLibraryLoadFailure = { failed: true, error: errMsg };
+      logger.error('storage', 'IDB_LOAD_FAIL', errMsg, { backend: 'localStorage' });
       libraryBackend = 'localStorage';
       libraryBooted = true;
       return { backend: 'localStorage' as const };
@@ -998,6 +1075,7 @@ export function resetLibraryStorageForTests(): void {
   libraryBackend = 'localStorage';
   libraryBooted = false;
   libraryBootPromise = null;
+  idbLibraryLoadFailure = { failed: false };
   libraryCache.books = null;
   libraryCache.shelves = null;
   libraryCache.vocab = null;
@@ -1099,6 +1177,148 @@ export function createPreChangeSafetySnapshot(reason: string): Promise<PreChange
   return withLibraryWriteLock(() => createPreChangeSafetySnapshotUnlocked(reason));
 }
 
+export interface SafetySnapshotSummary {
+  reason: string;
+  savedAt: number;
+  booksCount: number;
+  shelvesCount: number;
+  vocabCount: number;
+  snapshot: PreChangeSafetySnapshot;
+}
+
+function summarizeSafetySnapshot(snapshot: PreChangeSafetySnapshot): SafetySnapshotSummary {
+  const safeLen = (raw: string | null): number => {
+    if (!raw) return 0;
+    try {
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? parsed.length : 0;
+    } catch {
+      return 0;
+    }
+  };
+  return {
+    reason: snapshot.reason || 'snapshot',
+    savedAt: snapshot.savedAt || 0,
+    booksCount: safeLen(snapshot.booksRaw),
+    shelvesCount: safeLen(snapshot.shelvesRaw),
+    vocabCount: safeLen(snapshot.vocabRaw),
+    snapshot,
+  };
+}
+
+export async function getLatestSafetySnapshot(): Promise<SafetySnapshotSummary | null> {
+  const candidates: PreChangeSafetySnapshot[] = [];
+
+  if (typeof indexedDB !== 'undefined') {
+    let db: IDBDatabase | null = null;
+    try {
+      db = await new Promise<IDBDatabase>((resolve, reject) => {
+        const req = indexedDB.open(LOCAL_SNAPSHOT_DB, 1);
+        req.onupgradeneeded = () => {
+          const d = req.result;
+          if (!d.objectStoreNames.contains(LOCAL_SNAPSHOT_STORE)) {
+            d.createObjectStore(LOCAL_SNAPSHOT_STORE, { keyPath: 'slot' });
+          }
+        };
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(req.error || new Error('Failed to open safety snapshot DB'));
+      });
+      const idbSnaps = await new Promise<PreChangeSafetySnapshot[]>((resolve, reject) => {
+        const tx = db!.transaction(LOCAL_SNAPSHOT_STORE, 'readonly');
+        const req = tx.objectStore(LOCAL_SNAPSHOT_STORE).getAll();
+        req.onsuccess = () => resolve(Array.isArray(req.result) ? req.result : []);
+        req.onerror = () => reject(req.error || new Error('Failed to read safety snapshots'));
+      });
+      for (const s of idbSnaps) {
+        if (s && typeof s.savedAt === 'number') candidates.push(s);
+      }
+    } catch {
+    } finally {
+      try {
+        db?.close();
+      } catch {}
+    }
+  }
+
+  if (typeof localStorage !== 'undefined') {
+    try {
+      const existingRaw = localStorage.getItem(STORAGE_KEYS.PRE_CHANGE_SNAPSHOT_FALLBACK);
+      if (existingRaw) {
+        const parsed = JSON.parse(existingRaw);
+        if (Array.isArray(parsed)) {
+          for (const s of parsed) {
+            if (s && typeof s.savedAt === 'number') candidates.push(s as PreChangeSafetySnapshot);
+          }
+        }
+      }
+    } catch {}
+  }
+
+  if (candidates.length === 0) return null;
+  candidates.sort((a, b) => (b.savedAt || 0) - (a.savedAt || 0));
+  return summarizeSafetySnapshot(candidates[0]);
+}
+
+export async function restoreFromLatestSafetySnapshot(): Promise<LocalLibrarySnapshot> {
+  const latest = await getLatestSafetySnapshot();
+  if (!latest) {
+    const err = new Error('No safety snapshot available to restore.');
+    logger.error('storage', 'SNAPSHOT_RESTORE_FAIL', err.message);
+    throw err;
+  }
+
+  logger.warn('storage', 'SNAPSHOT_RESTORE_ATTEMPT', 'Attempting restore from latest safety snapshot', {
+    ageMs: Math.max(0, Date.now() - latest.savedAt),
+    booksCount: latest.booksCount,
+  });
+
+  try {
+    const parseSnapArray = <T>(raw: string | null, fallback: T[]): T[] => {
+      if (!raw) return fallback;
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? (parsed as T[]) : fallback;
+    };
+
+    const snap = latest.snapshot;
+    const restoredBooks = parseSnapArray<Book>(snap.booksRaw, []);
+    const restoredShelves = parseSnapArray<Shelf>(snap.shelvesRaw, getDefaultShelves());
+    const restoredVocab = parseSnapArray<VocabWord>(snap.vocabRaw, []);
+    const restoredGoal: ReadingGoal = snap.goalRaw
+      ? (JSON.parse(snap.goalRaw) as ReadingGoal)
+      : loadReadingGoal();
+    const restoredTheme: ThemeMode = (snap.themeRaw as ThemeMode) || loadTheme();
+
+    const applied = await runLockedLibraryReplace('restore_safety_snapshot', () => ({
+      books: restoredBooks,
+      shelves: restoredShelves,
+      vocabWords: restoredVocab,
+      readingGoal: restoredGoal,
+      theme: restoredTheme,
+    }));
+
+    clearIdbLibraryLoadFailure();
+    logger.info(
+      'storage',
+      'SNAPSHOT_RESTORE_OK',
+      `Restored safety snapshot (${applied.books.length} books)`,
+      {
+        booksCount: applied.books.length,
+        shelvesCount: applied.shelves.length,
+        vocabCount: applied.vocabWords.length,
+      }
+    );
+    return applied;
+  } catch (err) {
+    const quota = isStorageQuotaError(err);
+    logger.error(
+      'storage',
+      quota ? 'IDB_QUOTA_EXCEEDED' : 'SNAPSHOT_RESTORE_FAIL',
+      err instanceof Error ? err.message : 'Safety snapshot restore failed'
+    );
+    throw err;
+  }
+}
+
 async function saveVerifiedListUnlocked<T extends LifecycleItem>(
   key: string,
   incoming: T[],
@@ -1121,24 +1341,51 @@ async function saveVerifiedListUnlocked<T extends LifecycleItem>(
     : mergeListsByNewerId(stored, normalizedIncoming);
   const expectedIds = finalList.map((item) => item.id);
   const serialized = JSON.stringify(finalList);
+  const writeStart = Date.now();
 
   try {
     localStorage.setItem(key, serialized);
     let verified = verifyListReadBack(localStorage.getItem(key), expectedIds, serialized.length);
     if (!verified) {
+      logger.warn('storage', 'STORAGE_WRITE_RETRY', `Retrying failed ${label} write once`, {
+        backend: 'localStorage',
+        count: finalList.length,
+      });
       localStorage.setItem(key, serialized);
       verified = verifyListReadBack(localStorage.getItem(key), expectedIds, serialized.length);
+      if (verified) {
+        logger.info('storage', 'STORAGE_WRITE_RETRY_OK', `Recovered ${label} write on retry`, {
+          backend: 'localStorage',
+          count: finalList.length,
+        });
+      }
     }
     if (!verified) {
       restoreRawUnlocked(key, previousRaw);
       const msg = `Could not verify saved ${label}. Previous data was kept.`;
+      logger.error('storage', 'STORAGE_WRITE_VERIFY_FAIL', msg, {
+        backend: 'localStorage',
+        count: finalList.length,
+      });
       notifyStorageError(msg);
       throw new Error(msg);
     }
+    logger.info('storage', 'STORAGE_WRITE_OK', `Saved ${label} (${finalList.length} records)`, {
+      backend: 'localStorage',
+      count: finalList.length,
+      durationMs: Math.max(0, Date.now() - writeStart),
+    });
     return finalList;
   } catch (err) {
     restoreRawUnlocked(key, previousRaw);
     if (!(err instanceof Error && err.message.startsWith('Could not verify saved'))) {
+      const quota = isStorageQuotaError(err);
+      logger.error(
+        'storage',
+        quota ? 'IDB_QUOTA_EXCEEDED' : 'STORAGE_WRITE_FAIL',
+        err instanceof Error ? err.message : `Failed to save ${label}`,
+        { backend: 'localStorage', count: finalList.length }
+      );
       notifyStorageError(formatWriteError(label, err));
     }
     throw err;
@@ -1398,6 +1645,8 @@ export function deduplicateBooks(books: Book[]): Book[] {
       if (!winner.pdfDriveUrl) winner.pdfDriveUrl = existing.pdfDriveUrl || book.pdfDriveUrl;
       const mergedSources = mergeBookSources(existing.sources, book.sources);
       if (mergedSources !== undefined) winner.sources = mergedSources;
+      const mergedNoteItems = mergeBookNoteItems(existing.noteItems, book.noteItems);
+      if (mergedNoteItems !== undefined) winner.noteItems = mergedNoteItems;
       if (!winner.fileUrl) winner.fileUrl = existing.fileUrl || book.fileUrl;
       if (!winner.fileContent) winner.fileContent = existing.fileContent || book.fileContent;
       if ((book.totalPages || 0) > (winner.totalPages || 0)) winner.totalPages = book.totalPages;
@@ -1991,12 +2240,12 @@ export async function runLockedLibraryReplace(
   });
 }
 
-const COVER_MAX_WIDTH = 200;
-const COVER_MAX_HEIGHT = 300;
-const COVER_DEFAULT_QUALITY = 0.7;
-const COVER_TARGET_MAX_BYTES = 20 * 1024;
+export const COVER_MAX_WIDTH = 200;
+export const COVER_MAX_HEIGHT = 300;
+export const COVER_DEFAULT_QUALITY = 0.7;
+export const COVER_TARGET_MAX_BYTES = 20 * 1024;
 
-function estimateDataUrlBytes(dataUrl: string): number {
+export function estimateDataUrlBytes(dataUrl: string): number {
   const commaIdx = dataUrl.indexOf(',');
   const payloadLen = commaIdx >= 0 ? dataUrl.length - commaIdx - 1 : dataUrl.length;
   return Math.ceil(payloadLen * 0.75);
@@ -2108,6 +2357,7 @@ export async function migrateBookAssetsOnce(
     }
 
     try {
+      const assetMigStart = Date.now();
       onProgress?.(0, storedBooks.length);
       await createPreChangeSafetySnapshotUnlocked('book_assets_migration');
 
@@ -2179,13 +2429,123 @@ export async function migrateBookAssetsOnce(
         );
       }
       localStorage.setItem(STORAGE_KEYS.ASSETS_MIGRATED, '1');
+      logger.info('migration', 'MIGRATION_OK', `Book assets migration succeeded (${migratedCount} books updated)`, {
+        migratedCount,
+        durationMs: Math.max(0, Date.now() - assetMigStart),
+      });
       return { status: 'migrated', migratedBooks: migratedCount, books: saved };
     } catch (err) {
       console.warn('[Pustak Storage] Book assets migration aborted; localStorage untouched:', err);
+      const quota = isStorageQuotaError(err);
+      logger.error(
+        'migration',
+        quota ? 'IDB_QUOTA_EXCEEDED' : 'MIGRATION_FAIL',
+        err instanceof Error ? err.message : 'Asset migration failed'
+      );
       return {
         status: 'failed',
         migratedBooks: 0,
         error: err instanceof Error ? err.message : 'Asset migration failed',
+      };
+    }
+  });
+}
+
+export interface BookNotesMigrationResult {
+  status: 'already_migrated' | 'migrated' | 'failed';
+  migratedBooks: number;
+  books?: Book[];
+  error?: string;
+}
+
+/**
+ * One-time safe migration of non-empty legacy Book.notes -> BookNote ("Imported notes").
+ * Creates a pre-change safety snapshot, copies/migrates without touching Book.notes,
+ * writes verified list, verifies migrated items read back intact, and flips NOTES_MIGRATED flag.
+ */
+export async function migrateBookNotesStorageOnce(): Promise<BookNotesMigrationResult> {
+  if (typeof localStorage === 'undefined') {
+    return { status: 'already_migrated', migratedBooks: 0 };
+  }
+  if (localStorage.getItem(STORAGE_KEYS.NOTES_MIGRATED) === '1') {
+    return { status: 'already_migrated', migratedBooks: 0 };
+  }
+
+  return withLibraryWriteLock(async () => {
+    if (localStorage.getItem(STORAGE_KEYS.NOTES_MIGRATED) === '1') {
+      return { status: 'already_migrated', migratedBooks: 0 };
+    }
+
+    let storedBooks: Book[];
+    if (libraryBackend === 'indexeddb') {
+      storedBooks = (libraryCache.books || []).slice();
+    } else {
+      storedBooks = readStoredArrayUnlocked<Book>(STORAGE_KEYS.BOOKS);
+    }
+
+    if (storedBooks.length === 0) {
+      localStorage.setItem(STORAGE_KEYS.NOTES_MIGRATED, '1');
+      return { status: 'migrated', migratedBooks: 0, books: storedBooks };
+    }
+
+    const { books: migratedList, migratedCount } = migrateBooksNotesOnce(storedBooks);
+    if (migratedCount === 0) {
+      localStorage.setItem(STORAGE_KEYS.NOTES_MIGRATED, '1');
+      return { status: 'migrated', migratedBooks: 0, books: storedBooks };
+    }
+
+    const migStart = Date.now();
+    await createPreChangeSafetySnapshotUnlocked('book_notes_migration');
+
+    try {
+      let saved: Book[];
+      if (libraryBackend === 'indexeddb') {
+        libraryCache.books = dedupeBooksById(migratedList);
+        saved = await flushStoreToIdbUnlocked<Book>(
+          'books',
+          'books',
+          { replaceAll: true, reason: 'book_notes_migration' },
+          true
+        );
+      } else {
+        saved = await saveVerifiedListUnlocked(
+          STORAGE_KEYS.BOOKS,
+          migratedList,
+          'books',
+          { replaceAll: true, reason: 'book_notes_migration' },
+          true
+        );
+      }
+
+      // Verify every migrated legacy noteItem is present in the read-back store & Book.notes stayed intact
+      for (let i = 0; i < storedBooks.length; i++) {
+        const before = storedBooks[i];
+        const afterMigrated = migratedList[i];
+        if ((before.noteItems?.length || 0) === (afterMigrated.noteItems?.length || 0)) continue;
+        const legacyId = getLegacyNoteIdForBook(before.id);
+        const persistedBook = saved.find((b) => b.id === before.id);
+        const foundItem = persistedBook?.noteItems?.some((n) => n.id === legacyId);
+        if (!persistedBook || !foundItem || persistedBook.notes !== before.notes) {
+          throw new Error(`Book notes migration read-back verification failed for ${before.id}`);
+        }
+      }
+
+      localStorage.setItem(STORAGE_KEYS.NOTES_MIGRATED, '1');
+      logger.info('migration', 'NOTES_MIGRATION_OK', `Migrated legacy notes for ${migratedCount} books`, {
+        migratedCount,
+        durationMs: Math.max(0, Date.now() - migStart),
+      });
+      return { status: 'migrated', migratedBooks: migratedCount, books: saved };
+    } catch (err) {
+      logger.error(
+        'migration',
+        'NOTES_MIGRATION_FAIL',
+        err instanceof Error ? err.message : 'Book notes migration failed'
+      );
+      return {
+        status: 'failed',
+        migratedBooks: 0,
+        error: err instanceof Error ? err.message : 'Book notes migration failed',
       };
     }
   });
@@ -2365,72 +2725,6 @@ export async function compressCoverUrl(
 }
 
 /**
- * Batch compresses all book covers in the library to max 200x300 WebP (<=20KB)
- * and stores data: covers in IndexedDB book_assets (keeping https:// URLs inline).
- */
-export async function compressAllBookCovers(
-  books: Book[],
-  onProgress?: (current: number, total: number) => void
-): Promise<{ updatedBooks: Book[]; compressedCount: number; savedKb: number }> {
-  let compressedCount = 0;
-  let totalSavedBytes = 0;
-
-  const updatedBooks: Book[] = [];
-
-  for (let i = 0; i < books.length; i++) {
-    const book = { ...books[i] };
-    if (onProgress) {
-      onProgress(i + 1, books.length);
-    }
-
-    const localCover = book.hasLocalCover ? await getBookCover(book.id) : null;
-    const sourceCover = localCover || book.coverUrl || null;
-
-    if (sourceCover) {
-      const origSize = kbSize(sourceCover);
-      const isExternalOrLarge =
-        !sourceCover.startsWith('data:image/webp') || estimateDataUrlBytes(sourceCover) > COVER_TARGET_MAX_BYTES;
-
-      if (isExternalOrLarge) {
-        try {
-          const compressed = await compressCoverUrl(
-            sourceCover,
-            COVER_MAX_WIDTH,
-            COVER_DEFAULT_QUALITY,
-            COVER_MAX_HEIGHT
-          );
-          if (compressed && isDataCoverUrl(compressed)) {
-            const newSize = kbSize(compressed);
-            if (isBookAssetsAvailable()) {
-              await setBookCover(book.id, compressed);
-              book.hasLocalCover = true;
-              if (isDataCoverUrl(book.coverUrl)) {
-                book.coverUrl = null;
-              }
-              totalSavedBytes += Math.max(0, origSize - newSize);
-              book.updatedAt = Date.now();
-              compressedCount++;
-            } else if (newSize < origSize || !sourceCover.startsWith('data:')) {
-              totalSavedBytes += Math.max(0, origSize - newSize);
-              book.coverUrl = compressed;
-              book.updatedAt = Date.now();
-              compressedCount++;
-            }
-          }
-        } catch (e) {
-          console.warn(`Failed to compress cover for "${book.title}":`, e);
-        }
-      }
-    }
-
-    updatedBooks.push(book);
-  }
-
-  await saveBooks(updatedBooks);
-  return { updatedBooks, compressedCount, savedKb: totalSavedBytes };
-}
-
-/**
  * Generates an aesthetic, stylized canvas book cover with dark gradient and typography (~4KB WebP)
  */
 export function generateStylizedCanvasCover(title: string, author: string, genre?: string): string {
@@ -2529,108 +2823,6 @@ export function generateStylizedCanvasCover(title: string, author: string, genre
   } catch {
     return '';
   }
-}
-
-/**
- * Returns true if the book's cover was manually uploaded by the user
- * (data:image/ upload or explicitly tagged coverSource: 'manual') so automated
- * refreshes never overwrite user-curated covers.
- */
-export function isManualCover(book: Pick<Book, 'coverUrl' | 'coverSource' | 'hasLocalCover'>): boolean {
-  if (book.coverSource === 'manual') return true;
-  if (isDataCoverUrl(book.coverUrl)) return true;
-  if (book.hasLocalCover && !isHttpsCoverUrl(book.coverUrl)) return true;
-  return false;
-}
-
-/**
- * Attempts to fetch a strictly title-verified, high-resolution 2:3 publisher book cover
- * from Apple Books, Google Books, and OpenLibrary.
- */
-export async function fetchOnlineCover(
-  title: string,
-  author: string,
-  isbn?: string
-): Promise<string | null> {
-  if (!title || title.trim().length < 2) return null;
-  try {
-    const meta = await fetchVerifiedBookMetadata(title, author, isbn);
-    return meta.coverUrl;
-  } catch (e) {
-    console.warn('Verified cover fetch failed:', e);
-    return null;
-  }
-}
-
-/**
- * Checks books in the library and fetches strictly title-verified high-res covers
- * (plus real publisher synopses when only boilerplate/empty text exists).
- * Never overwrites manually uploaded covers.
- */
-export async function fetchAllMissingCovers(
-  books: Book[],
-  onProgress?: (current: number, total: number, bookTitle: string) => void,
-  options?: { reverifyExternal?: boolean }
-): Promise<{ updatedBooks: Book[]; fetchedCount: number; savedKb: number }> {
-  let fetchedCount = 0;
-  let completed = 0;
-  const totalSavedBytes = 0;
-  const updatedBooks: Book[] = books.map((b) => ({ ...b }));
-  const concurrency = 4;
-  const reverifyExternal = Boolean(options?.reverifyExternal);
-
-  for (let start = 0; start < updatedBooks.length; start += concurrency) {
-    const batch = updatedBooks.slice(start, start + concurrency);
-    await Promise.all(
-      batch.map(async (book) => {
-        const manual = isManualCover(book);
-        const missingCover = (!book.coverUrl || !book.coverUrl.trim()) && !book.hasLocalCover;
-        const needsCover = !manual && (missingCover || reverifyExternal);
-        const needsSynopsis = isGenericSynopsis(book.synopsis);
-
-        if (needsCover || needsSynopsis) {
-          try {
-            const meta = await fetchVerifiedBookMetadata(
-              book.title,
-              book.author || '',
-              book.isbn
-            );
-            let changed = false;
-            if (needsCover && meta.coverUrl && meta.coverUrl !== book.coverUrl) {
-              book.coverUrl = meta.coverUrl;
-              book.coverSource = 'online';
-              fetchedCount++;
-              changed = true;
-            }
-            if (needsSynopsis && meta.synopsis && meta.synopsis.length > 40) {
-              book.synopsis = meta.synopsis;
-              changed = true;
-            }
-            if (!book.publishedYear && meta.publishedYear) {
-              book.publishedYear = meta.publishedYear;
-              changed = true;
-            }
-            if (!book.isbn && meta.isbn) {
-              book.isbn = meta.isbn;
-              changed = true;
-            }
-            if (changed) {
-              book.updatedAt = new Date().toISOString();
-            }
-          } catch (e) {
-            console.warn(`Failed verified metadata fetch for "${book.title}":`, e);
-          }
-        }
-        completed++;
-        if (onProgress) {
-          onProgress(completed, updatedBooks.length, book.title);
-        }
-      })
-    );
-  }
-
-  await saveBooks(updatedBooks);
-  return { updatedBooks, fetchedCount, savedKb: totalSavedBytes };
 }
 
 export function kbSize(dataUrl: string): number {

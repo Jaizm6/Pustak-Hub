@@ -16,6 +16,12 @@ import {
 import { computePayloadHash } from '../utils/cryptoBackup';
 import { backupToProvider, syncWithProvider } from '../utils/syncProviders';
 import { prepareBooksForJsonExport, stripHeavyAssetsForSync } from '../utils/storage';
+import {
+  ensureBookTimestamp,
+  ensureShelfTimestamp,
+  ensureVocabTimestamp,
+} from '../utils/syncMerge';
+import { logger } from '../utils/logger';
 
 interface CoordinatorProps {
   books: Book[];
@@ -29,21 +35,7 @@ interface CoordinatorProps {
   showToast: (msg: string) => void;
 }
 
-export function triggerUnifiedSyncNow(providerOverride?: ActiveProviderId, manual = false): void {
-  window.dispatchEvent(
-    new CustomEvent('pustak-trigger-sync', {
-      detail: { providerOverride, manual },
-    })
-  );
-}
-
-export function triggerUnifiedBackupNow(providerOverride?: ActiveProviderId, manual = false): void {
-  window.dispatchEvent(
-    new CustomEvent('pustak-trigger-backup', {
-      detail: { providerOverride, manual },
-    })
-  );
-}
+export { triggerUnifiedSyncNow, triggerUnifiedBackupNow } from '../utils/syncEvents';
 
 async function isNetworkAllowed(rule: 'any' | 'wifi'): Promise<boolean> {
   if (typeof navigator !== 'undefined' && navigator.onLine === false) return false;
@@ -100,9 +92,9 @@ export const UnifiedSyncBackupCoordinator: React.FC<CoordinatorProps> = ({
       version: 1,
       updatedAt: new Date().toISOString(),
       deviceId: getOrCreateDeviceId(),
-      books: s.books.map(stripHeavyAssetsForSync),
-      shelves: s.shelves,
-      vocabWords: s.vocabWords,
+      books: s.books.map((b) => stripHeavyAssetsForSync(ensureBookTimestamp(b))),
+      shelves: s.shelves.map((shelf) => ensureShelfTimestamp(shelf)),
+      vocabWords: s.vocabWords.map((v) => ensureVocabTimestamp(v)),
       readingGoal: s.readingGoal,
       theme: s.theme,
       appLogoId: s.appLogoId,
@@ -134,6 +126,7 @@ export const UnifiedSyncBackupCoordinator: React.FC<CoordinatorProps> = ({
       }
 
       isSyncingRef.current = true;
+      const syncStart = Date.now();
       onStatusChange({ status: 'syncing', lastMessage: `Syncing · ${targetProvider}` });
 
       try {
@@ -147,6 +140,13 @@ export const UnifiedSyncBackupCoordinator: React.FC<CoordinatorProps> = ({
         suppressNextDebounceRef.current = true;
         await onApplyMergedPayload(mergedPayload);
         const nowIso = new Date().toISOString();
+        logger.info('sync', 'SYNC_OK', `Sync completed with ${targetProvider}`, {
+          provider: targetProvider,
+          booksCount: mergedPayload.books.length,
+          shelvesCount: mergedPayload.shelves.length,
+          vocabCount: mergedPayload.vocabWords.length,
+          durationMs: Math.max(0, Date.now() - syncStart),
+        });
         onStatusChange({
           status: 'synced',
           lastSyncedAt: nowIso,
@@ -157,11 +157,13 @@ export const UnifiedSyncBackupCoordinator: React.FC<CoordinatorProps> = ({
         }
       } catch (err: any) {
         const rawMsg = err?.message || 'Sync error';
+        const durationMs = Math.max(0, Date.now() - syncStart);
         if (rawMsg === 'SYNC_PASSPHRASE_REQUIRED' || rawMsg === 'SYNC_PASSPHRASE_INVALID') {
           const friendly =
             rawMsg === 'SYNC_PASSPHRASE_INVALID'
               ? 'Incorrect Sync Passphrase for Google Drive pushtakhub-sync.enc.'
               : 'Enter your Sync Passphrase to encrypt/decrypt Google Drive sync.';
+          logger.warn('sync', rawMsg, `Sync paused: ${rawMsg}`, { provider: targetProvider, durationMs });
           updateProviderStatus(targetProvider, (prev) => ({ ...prev, lastError: friendly }));
           onStatusChange({ status: 'error', lastMessage: friendly });
           window.dispatchEvent(
@@ -171,17 +173,24 @@ export const UnifiedSyncBackupCoordinator: React.FC<CoordinatorProps> = ({
           );
           showToast(friendly);
         } else if (rawMsg === 'Sync stopped to protect your library') {
+          logger.warn('sync', 'SYNC_DROP_GUARD', rawMsg, { provider: targetProvider, durationMs });
           updateProviderStatus(targetProvider, (prev) => ({ ...prev, lastError: rawMsg }));
           onStatusChange({ status: 'error', lastMessage: rawMsg });
           setPendingAction({ kind: 'drop_guard', provider: targetProvider });
           showToast(rawMsg);
         } else if (rawMsg === 'SYNC_REMOTE_MISSING_CONFIRM') {
           const msg = 'Remote file is missing, upload your local library?';
+          logger.warn('sync', 'SYNC_REMOTE_MISSING', msg, { provider: targetProvider, durationMs });
           updateProviderStatus(targetProvider, (prev) => ({ ...prev, lastError: msg }));
           onStatusChange({ status: 'error', lastMessage: msg });
           setPendingAction({ kind: 'missing_remote', provider: targetProvider });
           showToast(msg);
         } else {
+          const isAuth = /auth|token|unauthorized|401|sign\s*in/i.test(rawMsg);
+          logger.error('sync', isAuth ? 'SYNC_AUTH_EXPIRED' : 'SYNC_FAIL', rawMsg, {
+            provider: targetProvider,
+            durationMs,
+          });
           updateProviderStatus(targetProvider, (prev) => ({ ...prev, lastError: rawMsg }));
           onStatusChange({ status: 'error', lastMessage: rawMsg });
           showToast(rawMsg);
@@ -214,6 +223,7 @@ export const UnifiedSyncBackupCoordinator: React.FC<CoordinatorProps> = ({
       }
 
       isBackingUpRef.current = true;
+      const backupStart = Date.now();
       onStatusChange({ status: 'backing_up', lastMessage: 'Creating snapshot backup...' });
 
       try {
@@ -234,9 +244,11 @@ export const UnifiedSyncBackupCoordinator: React.FC<CoordinatorProps> = ({
             if (res.skippedUnchanged) skippedCount++;
             else if (res.snapshot) createdCount++;
           } catch (err: any) {
+            const errMsg = err?.message || 'Backup failed';
+            logger.error('sync', 'BACKUP_FAIL', errMsg, { provider: dest });
             updateProviderStatus(dest, (prev) => ({
               ...prev,
-              lastError: err?.message || 'Backup failed',
+              lastError: errMsg,
             }));
           }
         }
@@ -252,6 +264,10 @@ export const UnifiedSyncBackupCoordinator: React.FC<CoordinatorProps> = ({
         };
         saveBackupRules(nextRules);
 
+        logger.info('sync', 'BACKUP_OK', `Backup run finished (${createdCount} created, ${skippedCount} unchanged)`, {
+          count: createdCount,
+          durationMs: Math.max(0, Date.now() - backupStart),
+        });
         onStatusChange({ status: 'synced', lastMessage: 'Backup check complete' });
         if (manual) {
           if (createdCount > 0) {
@@ -292,50 +308,66 @@ export const UnifiedSyncBackupCoordinator: React.FC<CoordinatorProps> = ({
     };
   }, [books, shelves, vocabWords, readingGoal, theme, appLogoId, executeSync]);
 
-  // Pull on Startup, Window Focus, Visibility Change & Configurable Background Interval
+  // Pull on Startup, Window Focus, Visibility Change & Configurable Background Interval (paused when hidden)
   useEffect(() => {
     const startupTimer = window.setTimeout(() => {
-      void executeSync(undefined, false);
-    }, 1200);
-
-    const handleFocus = () => {
-      void executeSync(undefined, false);
-    };
-    const handleVisibility = () => {
-      if (document.visibilityState === 'visible') {
+      if (document.visibilityState !== 'hidden') {
         void executeSync(undefined, false);
       }
-    };
-
-    window.addEventListener('focus', handleFocus);
-    document.addEventListener('visibilitychange', handleVisibility);
+    }, 1200);
 
     let intervalId: number | null = null;
+    const clearSyncInterval = () => {
+      if (intervalId !== null) {
+        window.clearInterval(intervalId);
+        intervalId = null;
+      }
+    };
     const setupInterval = () => {
-      if (intervalId) window.clearInterval(intervalId);
+      clearSyncInterval();
+      if (document.visibilityState === 'hidden') return;
       const rules = loadSyncRules();
       const ms = Math.max(1, rules.checkIntervalMinutes || 2) * 60_000;
       intervalId = window.setInterval(() => {
-        void executeSync(undefined, false);
+        if (document.visibilityState !== 'hidden') {
+          void executeSync(undefined, false);
+        }
       }, ms);
     };
     setupInterval();
 
+    const handleFocus = () => {
+      if (document.visibilityState !== 'hidden') {
+        void executeSync(undefined, false);
+      }
+    };
+    const handleVisibility = () => {
+      if (document.visibilityState === 'hidden') {
+        clearSyncInterval();
+      } else {
+        setupInterval();
+        void executeSync(undefined, false);
+      }
+    };
     const handleConfigChange = () => setupInterval();
+
+    window.addEventListener('focus', handleFocus);
+    document.addEventListener('visibilitychange', handleVisibility);
     window.addEventListener('pustak-sync-config-updated', handleConfigChange);
 
     return () => {
       window.clearTimeout(startupTimer);
-      if (intervalId) window.clearInterval(intervalId);
+      clearSyncInterval();
       window.removeEventListener('focus', handleFocus);
       document.removeEventListener('visibilitychange', handleVisibility);
       window.removeEventListener('pustak-sync-config-updated', handleConfigChange);
     };
   }, [executeSync]);
 
-  // 60-Second Scheduled Multi-Destination Backup Watcher
+  // 60-Second Scheduled Multi-Destination Backup Watcher (paused when hidden)
   useEffect(() => {
     const checkBackupSchedule = () => {
+      if (document.visibilityState === 'hidden') return;
       const rules = loadBackupRules();
       if (rules.schedule === 'manual') return;
       if (rules.nextScheduledBackupAt && Date.now() >= rules.nextScheduledBackupAt) {
@@ -343,8 +375,28 @@ export const UnifiedSyncBackupCoordinator: React.FC<CoordinatorProps> = ({
       }
     };
 
-    const backupTimer = window.setInterval(checkBackupSchedule, 60_000);
-    return () => window.clearInterval(backupTimer);
+    let backupTimer: number | null = null;
+    const armTimer = () => {
+      if (backupTimer !== null) {
+        window.clearInterval(backupTimer);
+        backupTimer = null;
+      }
+      if (document.visibilityState !== 'hidden') {
+        backupTimer = window.setInterval(checkBackupSchedule, 60_000);
+      }
+    };
+    const onVisibilityChange = () => {
+      armTimer();
+      if (document.visibilityState === 'visible') {
+        checkBackupSchedule();
+      }
+    };
+    armTimer();
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => {
+      if (backupTimer !== null) window.clearInterval(backupTimer);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
   }, [executeBackup]);
 
   // Imperative UI Event Listeners

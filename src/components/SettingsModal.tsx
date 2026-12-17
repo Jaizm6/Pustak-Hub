@@ -23,12 +23,11 @@ import {
   PanelLeftOpen,
   RefreshCw,
   Trash2,
+  Activity,
 } from 'lucide-react';
 import { Book, BookStatus, ThemeMode } from '../types/book';
 import { PustakSyncPayload, SyncStatusBannerState } from '../types/sync';
 import {
-  compressAllBookCovers,
-  fetchAllMissingCovers,
   getLibraryStorageMetrics,
   getLibraryStorageMetricsSync,
   getStoragePersistenceStatus,
@@ -37,6 +36,10 @@ import {
   prepareBooksForJsonExport,
   uid,
 } from '../utils/storage';
+import {
+  compressAllBookCovers,
+  fetchAllMissingCovers,
+} from '../utils/coverMaintenance';
 import { clearStoredBookFiles, getStoredBookFilesMetrics } from '../utils/fileStore';
 import type { LibraryStorageMetrics } from '../utils/libraryDb';
 import { runLibraryHealthCheck, type HealthCheckReport } from '../utils/libraryHealthCheck';
@@ -50,6 +53,17 @@ import {
   loadStrictOfflineMode,
   saveStrictOfflineMode,
 } from '../utils/presetCollections';
+import {
+  applyPerformanceModeToDom,
+  loadPerformanceMode,
+  type PerformanceModePreference,
+  resolveEffectivePerformanceMode,
+  savePerformanceMode,
+} from '../utils/performanceMode';
+import { parseJsonOffThread, stringifyJsonOffThread } from '../utils/jsonWorker';
+
+import { DiagnosticsPanel } from './DiagnosticsPanel';
+import { getDiagnosticsStats } from '../utils/logger';
 
 export type ScreenView =
   | 'main'
@@ -59,7 +73,8 @@ export type ScreenView =
   | 'about'
   | 'storage'
   | 'behaviour'
-  | 'importer';
+  | 'importer'
+  | 'diagnostics';
 
 interface SettingsModalProps {
   isOpen: boolean;
@@ -449,6 +464,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [strictOfflineMode, setStrictOfflineMode] = useState<boolean>(() =>
     loadStrictOfflineMode()
   );
+  const [perfMode, setPerfMode] = useState<PerformanceModePreference>(() =>
+    loadPerformanceMode()
+  );
   const [activeFont, setActiveFont] = useState<string>(
     () => document.documentElement.getAttribute('data-font') || 'outfit'
   );
@@ -460,6 +478,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       setCurrentScreen(initialScreen);
       setSearchQuery('');
       setActiveFont(document.documentElement.getAttribute('data-font') || 'outfit');
+      setPerfMode(loadPerformanceMode());
     }
   }, [isOpen, initialScreen]);
 
@@ -658,11 +677,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       {
         id: 'behaviour',
         group: 'personalize',
-        title: 'Behaviour, gestures & privacy',
-        keywords: 'swipe gesture left panel drawer mobile strict offline privacy network block',
+        title: 'Behaviour, performance & privacy',
+        keywords: 'swipe gesture left panel drawer mobile strict offline privacy network block performance mode lite smooth blur hardware',
         icon: PanelLeftOpen,
         circleBg: 'bg-teal-500',
-        rightValue: strictOfflineMode ? 'Offline' : swipeDrawerEnabled ? 'Swipe on' : 'Swipe off',
+        rightValue: perfMode === 'on' ? 'Lite' : strictOfflineMode ? 'Offline' : swipeDrawerEnabled ? 'Swipe on' : 'Swipe off',
       },
       {
         id: 'sync',
@@ -692,6 +711,18 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         rightValue: `${storageMetrics.kb} KB`,
       },
       {
+        id: 'diagnostics',
+        group: 'advanced',
+        title: 'Diagnostics',
+        keywords: 'diagnostics logs error report health check self test performance long task slow tap quota snapshot',
+        icon: Activity,
+        circleBg: 'bg-rose-500',
+        rightValue: (() => {
+          const stats = getDiagnosticsStats();
+          return stats.errorCount24h > 0 ? `${stats.errorCount24h} errors` : 'Healthy';
+        })(),
+      },
+      {
         id: 'about',
         group: 'advanced',
         title: 'About Pushtak-Hub',
@@ -704,6 +735,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     [
       activePalette.name,
       reportMetrics.completedCount,
+      perfMode,
       strictOfflineMode,
       swipeDrawerEnabled,
       syncBanner.status,
@@ -776,10 +808,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         vocabWords: b.vocabWords?.filter((v) => !v.deletedAt),
       }));
     const exportable = await prepareBooksForJsonExport(filtered);
-    const dataStr =
-      'data:text/json;charset=utf-8,' + encodeURIComponent(JSON.stringify(exportable, null, 2));
+    const jsonText = await stringifyJsonOffThread(exportable, 2);
+    const blob = new Blob([jsonText], { type: 'application/json;charset=utf-8' });
+    const objectUrl = URL.createObjectURL(blob);
     const downloadAnchor = document.createElement('a');
-    downloadAnchor.setAttribute('href', dataStr);
+    downloadAnchor.setAttribute('href', objectUrl);
     downloadAnchor.setAttribute(
       'download',
       `pustak_hub_backup_${new Date().toISOString().split('T')[0]}.json`
@@ -787,6 +820,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     document.body.appendChild(downloadAnchor);
     downloadAnchor.click();
     downloadAnchor.remove();
+    setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
     showToast('Library backup exported to JSON file!');
   };
 
@@ -798,7 +832,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     const reader = new FileReader();
     reader.onload = async (ev) => {
       try {
-        const parsed = JSON.parse(ev.target?.result as string);
+        const parsed = await parseJsonOffThread<unknown>(ev.target?.result as string);
         if (!Array.isArray(parsed)) throw new Error('Invalid backup file structure.');
         const cleaned = await ingestBookAssets(parsed);
         onImportBooks(cleaned, { replaceAll: true });
@@ -1087,6 +1121,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     sync: 'Backup & sync',
     importer: 'Import & export library',
     storage: 'Storage & cover cache',
+    diagnostics: 'Diagnostics',
     about: 'About Pushtak-Hub',
   };
 
@@ -1397,9 +1432,63 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </>
               )}
 
-              {/* SUBSCREEN: BEHAVIOUR, GESTURES & PRIVACY */}
+              {/* SUBSCREEN: BEHAVIOUR, PERFORMANCE & PRIVACY */}
               {currentScreen === 'behaviour' && (
                 <>
+                  <SettingsCard caption="Performance & Smoothness">
+                    <CardRow
+                      title="Performance mode"
+                      description={
+                        resolveEffectivePerformanceMode(perfMode) === 'lite'
+                          ? 'Lite active: disables shadow animations, backdrop blur, and heavy stitched layers.'
+                          : 'Standard active: full spring physics and visual depth enabled.'
+                      }
+                      control={
+                        <div
+                          role="group"
+                          aria-label="Performance mode"
+                          className="inline-flex items-center p-1 rounded-full bg-[var(--surface2)] border border-[var(--border)] gap-0.5"
+                        >
+                          {(
+                            [
+                              { id: 'auto', label: 'Auto' },
+                              { id: 'on', label: 'On' },
+                              { id: 'off', label: 'Off' },
+                            ] as const
+                          ).map((opt) => {
+                            const selected = perfMode === opt.id;
+                            return (
+                              <button
+                                key={opt.id}
+                                type="button"
+                                aria-pressed={selected}
+                                onClick={() => {
+                                  setPerfMode(opt.id);
+                                  savePerformanceMode(opt.id);
+                                  const effective = applyPerformanceModeToDom(opt.id);
+                                  showToast(
+                                    opt.id === 'auto'
+                                      ? `Performance mode: Auto (${effective === 'lite' ? 'Lite' : 'Standard'})`
+                                      : opt.id === 'on'
+                                        ? 'Performance Lite mode enabled'
+                                        : 'Performance Lite mode turned off'
+                                  );
+                                }}
+                                className={`m3-press px-3 py-1 rounded-full text-xs font-semibold cursor-pointer ${
+                                  selected
+                                    ? 'bg-[var(--amber)] text-[var(--amber-contrast)] font-bold'
+                                    : 'text-[var(--text2)] hover:text-[var(--text)]'
+                                }`}
+                              >
+                                {opt.label}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      }
+                    />
+                  </SettingsCard>
+
                   <SettingsCard caption="Navigation & Gestures">
                     {onToggleSwipeDrawer && (
                       <CardRow
@@ -2067,6 +2156,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </SettingsCard>
                 </>
               )}
+
+              {/* SUBSCREEN: DIAGNOSTICS */}
+              {currentScreen === 'diagnostics' && <DiagnosticsPanel showToast={showToast} />}
             </div>
           )}
         </div>

@@ -17,7 +17,7 @@ import {
 import { Book, BookStatus, Shelf } from '../types/book';
 import { useBookCover, setBookCover, isBookAssetsAvailable } from '../utils/fileStore';
 import { compressCoverUrl, isHttpsCoverUrl } from '../utils/storage';
-import { fetchVerifiedBookMetadata } from '../utils/googleBooks';
+import { getEffectivePerformanceModeFromDom } from '../utils/performanceMode';
 import {
   applyProgressUndo,
   getBookProgressPercent,
@@ -85,6 +85,7 @@ export const BookPreviewModal: React.FC<BookPreviewModalProps> = ({
     if (isFetchingCover) return;
     setIsFetchingCover(true);
     try {
+      const { fetchVerifiedBookMetadata } = await import('../utils/googleBooks');
       const meta = await fetchVerifiedBookMetadata(book.title, book.author || '', book.isbn);
       if (meta.coverUrl && isHttpsCoverUrl(meta.coverUrl)) {
         let hasLocalCover = Boolean(book.hasLocalCover);
@@ -158,9 +159,13 @@ export const BookPreviewModal: React.FC<BookPreviewModalProps> = ({
     showToast(nextFav ? 'Added to Favorites' : 'Removed from Favorites');
   };
 
+  const isLiteMode = getEffectivePerformanceModeFromDom() === 'lite';
+
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/70 backdrop-blur-md select-none"
+      className={`fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 select-none ${
+        isLiteMode ? 'bg-black/80' : 'bg-black/70 backdrop-blur-md'
+      }`}
       onClick={onClose}
     >
       <div
@@ -172,7 +177,7 @@ export const BookPreviewModal: React.FC<BookPreviewModalProps> = ({
 
         {/* Atmospheric Blurred Cover Header */}
         <div className="relative overflow-hidden px-4 sm:px-6 pt-4 pb-4 shrink-0">
-          {coverSrc && (
+          {coverSrc && !isLiteMode && (
             <div
               className="absolute inset-0 opacity-24 blur-xl scale-115 pointer-events-none"
               style={{

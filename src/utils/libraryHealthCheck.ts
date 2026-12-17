@@ -102,7 +102,7 @@ const LEGACY_BACKUP_KEYS = [
 const SAFETY_COPY_DB_NAME = 'pustak_sync_safety_db_v1';
 const SAFETY_COPY_STORE_NAME = 'remote_safety_copies';
 
-const ALL_SYNC_PROVIDERS: ActiveProviderId[] = [
+export const ALL_SYNC_PROVIDERS: ActiveProviderId[] = [
   'gdrive',
   'dropbox',
   'webdav',
@@ -111,7 +111,7 @@ const ALL_SYNC_PROVIDERS: ActiveProviderId[] = [
   's3',
 ];
 
-function formatKb(bytes: number): string {
+export function formatKb(bytes: number): string {
   if (bytes >= 1024 * 1024) {
     return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
   }

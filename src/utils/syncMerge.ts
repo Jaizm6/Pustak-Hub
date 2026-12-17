@@ -1,6 +1,7 @@
 import { Book, BookHighlight, BookNote, Quote, ReadingGoal, Shelf, VocabWord } from '../types/book';
 import { PustakSyncPayload, SyncConflictRecord } from '../types/sync';
 import { mergeBookSources, normalizeBookSource } from './bookSources';
+import { mergeBookNoteItems } from './bookNotes';
 import { generateUuidV4, runLockedLibraryReplace } from './storage';
 
 const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
@@ -59,12 +60,23 @@ export function ensureQuoteIdentity(quote: Quote, fallbackMs?: number | string):
   const updatedAt = toTimestampMs(quote.updatedAt) || quote.createdAt || toTimestampMs(fallbackMs) || Date.now();
   const purgedMs = toTimestampMs(quote.purgedAt);
   const deletedMs = toTimestampMs(quote.deletedAt) || purgedMs;
+  const nextDeletedAt = deletedMs > 0 ? deletedMs : null;
+  const nextPurgedAt = purgedMs > 0 ? purgedMs : null;
+  if (
+    quote.id &&
+    typeof quote.id === 'string' &&
+    quote.updatedAt === updatedAt &&
+    (quote.deletedAt ?? null) === nextDeletedAt &&
+    (quote.purgedAt ?? null) === nextPurgedAt
+  ) {
+    return quote;
+  }
   return {
     ...quote,
     id: quote.id && typeof quote.id === 'string' ? quote.id : generateUuidV4(),
     updatedAt,
-    deletedAt: deletedMs > 0 ? deletedMs : null,
-    purgedAt: purgedMs > 0 ? purgedMs : null,
+    deletedAt: nextDeletedAt,
+    purgedAt: nextPurgedAt,
   };
 }
 
@@ -72,12 +84,23 @@ export function ensureHighlightIdentity(highlight: BookHighlight, fallbackMs?: n
   const updatedAt = toTimestampMs(highlight.updatedAt) || highlight.createdAt || toTimestampMs(fallbackMs) || Date.now();
   const purgedMs = toTimestampMs(highlight.purgedAt);
   const deletedMs = toTimestampMs(highlight.deletedAt) || purgedMs;
+  const nextDeletedAt = deletedMs > 0 ? deletedMs : null;
+  const nextPurgedAt = purgedMs > 0 ? purgedMs : null;
+  if (
+    highlight.id &&
+    typeof highlight.id === 'string' &&
+    highlight.updatedAt === updatedAt &&
+    (highlight.deletedAt ?? null) === nextDeletedAt &&
+    (highlight.purgedAt ?? null) === nextPurgedAt
+  ) {
+    return highlight;
+  }
   return {
     ...highlight,
     id: highlight.id && typeof highlight.id === 'string' ? highlight.id : generateUuidV4(),
     updatedAt,
-    deletedAt: deletedMs > 0 ? deletedMs : null,
-    purgedAt: purgedMs > 0 ? purgedMs : null,
+    deletedAt: nextDeletedAt,
+    purgedAt: nextPurgedAt,
   };
 }
 
@@ -85,35 +108,83 @@ export function ensureNoteIdentity(note: BookNote, fallbackMs?: number | string)
   const updatedAt = toTimestampMs(note.updatedAt) || note.createdAt || toTimestampMs(fallbackMs) || Date.now();
   const purgedMs = toTimestampMs(note.purgedAt);
   const deletedMs = toTimestampMs(note.deletedAt) || purgedMs;
+  const nextDeletedAt = deletedMs > 0 ? deletedMs : null;
+  const nextPurgedAt = purgedMs > 0 ? purgedMs : null;
+  if (
+    note.id &&
+    typeof note.id === 'string' &&
+    note.updatedAt === updatedAt &&
+    (note.deletedAt ?? null) === nextDeletedAt &&
+    (note.purgedAt ?? null) === nextPurgedAt
+  ) {
+    return note;
+  }
   return {
     ...note,
     id: note.id && typeof note.id === 'string' ? note.id : generateUuidV4(),
     updatedAt,
-    deletedAt: deletedMs > 0 ? deletedMs : null,
-    purgedAt: purgedMs > 0 ? purgedMs : null,
+    deletedAt: nextDeletedAt,
+    purgedAt: nextPurgedAt,
   };
+}
+
+function mapPreservingArray<T>(
+  list: T[] | undefined,
+  transform: (item: T) => T
+): T[] | undefined {
+  if (!Array.isArray(list)) return list;
+  let changed = false;
+  let next: T[] | null = null;
+  for (let i = 0; i < list.length; i++) {
+    const item = list[i];
+    const mapped = transform(item);
+    if (mapped !== item) {
+      if (!changed) {
+        changed = true;
+        next = list.slice();
+      }
+      next![i] = mapped;
+    }
+  }
+  return changed ? next! : list;
 }
 
 export function ensureBookTimestamp(book: Book, fallbackMs?: number | string): Book {
   const updatedAt = toTimestampMs(book.updatedAt) || toTimestampMs(fallbackMs) || book.addedAt || Date.now();
   const purgedMs = toTimestampMs(book.purgedAt);
   const deletedMs = toTimestampMs(book.deletedAt) || purgedMs;
+  const nextDeletedAt = deletedMs > 0 ? deletedMs : null;
+  const nextPurgedAt = purgedMs > 0 ? purgedMs : null;
+
+  const quotes = mapPreservingArray(book.quotes, (q) => ensureQuoteIdentity(q, updatedAt));
+  const highlights = mapPreservingArray(book.highlights, (h) => ensureHighlightIdentity(h, updatedAt));
+  const noteItems = mapPreservingArray(book.noteItems, (n) => ensureNoteIdentity(n, updatedAt));
+  const sources = mapPreservingArray(book.sources, (s) => normalizeBookSource(s, updatedAt));
+
+  if (
+    book.id &&
+    typeof book.id === 'string' &&
+    book.updatedAt === updatedAt &&
+    (book.deletedAt ?? null) === nextDeletedAt &&
+    (book.purgedAt ?? null) === nextPurgedAt &&
+    quotes === book.quotes &&
+    highlights === book.highlights &&
+    noteItems === book.noteItems &&
+    sources === book.sources
+  ) {
+    return book;
+  }
+
   return {
     ...book,
     id: book.id && typeof book.id === 'string' ? book.id : generateUuidV4(),
     updatedAt,
-    deletedAt: deletedMs > 0 ? deletedMs : null,
-    purgedAt: purgedMs > 0 ? purgedMs : null,
-    quotes: Array.isArray(book.quotes) ? book.quotes.map((q) => ensureQuoteIdentity(q, updatedAt)) : book.quotes,
-    highlights: Array.isArray(book.highlights)
-      ? book.highlights.map((h) => ensureHighlightIdentity(h, updatedAt))
-      : book.highlights,
-    noteItems: Array.isArray(book.noteItems)
-      ? book.noteItems.map((n) => ensureNoteIdentity(n, updatedAt))
-      : book.noteItems,
-    sources: Array.isArray(book.sources)
-      ? book.sources.map((s) => normalizeBookSource(s, updatedAt))
-      : book.sources,
+    deletedAt: nextDeletedAt,
+    purgedAt: nextPurgedAt,
+    quotes,
+    highlights,
+    noteItems,
+    sources,
   };
 }
 
@@ -121,12 +192,23 @@ export function ensureShelfTimestamp(shelf: Shelf, fallbackMs?: number | string)
   const updatedAt = toTimestampMs(shelf.updatedAt) || toTimestampMs(fallbackMs) || shelf.createdAt || Date.now();
   const purgedMs = toTimestampMs(shelf.purgedAt);
   const deletedMs = toTimestampMs(shelf.deletedAt) || purgedMs;
+  const nextDeletedAt = deletedMs > 0 ? deletedMs : null;
+  const nextPurgedAt = purgedMs > 0 ? purgedMs : null;
+  if (
+    shelf.id &&
+    typeof shelf.id === 'string' &&
+    shelf.updatedAt === updatedAt &&
+    (shelf.deletedAt ?? null) === nextDeletedAt &&
+    (shelf.purgedAt ?? null) === nextPurgedAt
+  ) {
+    return shelf;
+  }
   return {
     ...shelf,
     id: shelf.id && typeof shelf.id === 'string' ? shelf.id : generateUuidV4(),
     updatedAt,
-    deletedAt: deletedMs > 0 ? deletedMs : null,
-    purgedAt: purgedMs > 0 ? purgedMs : null,
+    deletedAt: nextDeletedAt,
+    purgedAt: nextPurgedAt,
   };
 }
 
@@ -134,12 +216,23 @@ export function ensureVocabTimestamp(word: VocabWord, fallbackMs?: number | stri
   const updatedAt = toTimestampMs(word.updatedAt) || toTimestampMs(fallbackMs) || word.createdAt || Date.now();
   const purgedMs = toTimestampMs(word.purgedAt);
   const deletedMs = toTimestampMs(word.deletedAt) || purgedMs;
+  const nextDeletedAt = deletedMs > 0 ? deletedMs : null;
+  const nextPurgedAt = purgedMs > 0 ? purgedMs : null;
+  if (
+    word.id &&
+    typeof word.id === 'string' &&
+    word.updatedAt === updatedAt &&
+    (word.deletedAt ?? null) === nextDeletedAt &&
+    (word.purgedAt ?? null) === nextPurgedAt
+  ) {
+    return word;
+  }
   return {
     ...word,
     id: word.id && typeof word.id === 'string' ? word.id : generateUuidV4(),
     updatedAt,
-    deletedAt: deletedMs > 0 ? deletedMs : null,
-    purgedAt: purgedMs > 0 ? purgedMs : null,
+    deletedAt: nextDeletedAt,
+    purgedAt: nextPurgedAt,
   };
 }
 
@@ -250,21 +343,32 @@ export function mergeBooksSilent(
         });
       }
       const mergedSources = mergeBookSources(localBook.sources, remoteBook.sources);
-      map.set(winner.id, mergedSources !== undefined ? { ...winner, sources: mergedSources } : winner);
+      const mergedNoteItems = mergeBookNoteItems(localBook.noteItems, remoteBook.noteItems);
+      map.set(winner.id, {
+        ...winner,
+        ...(mergedSources !== undefined ? { sources: mergedSources } : {}),
+        ...(mergedNoteItems !== undefined ? { noteItems: mergedNoteItems } : {}),
+      });
       continue;
     }
 
     const mergedSources = mergeBookSources(localBook.sources, remoteBook.sources);
+    const mergedNoteItems = mergeBookNoteItems(localBook.noteItems, remoteBook.noteItems);
     const winningBook =
       remoteMs > localMs
         ? remoteBook
         : remoteMs === localMs && remoteBook.deletedAt && !localBook.deletedAt
           ? remoteBook
           : localBook;
-    map.set(
-      winningBook.id,
-      mergedSources !== undefined ? { ...winningBook, sources: mergedSources } : winningBook
-    );
+    if (mergedSources === undefined && mergedNoteItems === undefined) {
+      map.set(winningBook.id, winningBook);
+    } else {
+      map.set(winningBook.id, {
+        ...winningBook,
+        ...(mergedSources !== undefined ? { sources: mergedSources } : {}),
+        ...(mergedNoteItems !== undefined ? { noteItems: mergedNoteItems } : {}),
+      });
+    }
   }
 
   for (const copy of conflictCopies) {

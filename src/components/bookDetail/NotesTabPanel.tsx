@@ -1,101 +1,378 @@
-import React, { memo, useEffect, useMemo, useState } from 'react';
+import React, { lazy, memo, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ChevronDown,
-  ChevronUp,
-  Copy,
+  ArrowUpRight,
+  BookOpen,
   Edit3,
+  Eye,
   FileText,
-  Maximize2,
-  Minimize2,
-  Save,
+  Hash,
+  LayoutTemplate,
+  Link as LinkIcon,
+  Pin,
+  Plus,
+  Search,
   Sparkles,
+  Trash2,
+  X,
 } from 'lucide-react';
-import type { Book } from '../../types/book';
+import type { Book, BookNote } from '../../types/book';
+import {
+  computeBookBacklinks,
+  countMarkdownWords,
+  deriveNoteTitle,
+  generateNoteUuid,
+  getAllNoteTags,
+  getLiveBookNotes,
+  getNoteTemplate,
+  migrateBookLegacyNotes,
+  NOTE_TEMPLATES,
+  noteMatchesSearch,
+  NoteTemplateId,
+  sanitizeMarkdownExcerpt,
+} from '../../utils/bookNotes';
 import { AI_SERVER_REQUIRED_MESSAGE, apiUrl, isAiServerUnavailable } from '../../utils/apiBase';
 import type { ShowToastFn } from '../UpdateProgressSheet';
+import { VirtualizedCollection, getSingleColListLayout } from '../VirtualizedCollection';
 
-const NOTE_TEMPLATES = [
-  {
-    label: '+ Executive Summary',
-    heading: '## Executive Summary',
-    starter: 'Core thesis and overarching message of the book:\n• ',
-  },
-  {
-    label: '+ Chapter Breakdown',
-    heading: '## Chapter Summary & Notes',
-    starter: 'Key arguments, stories, and lessons from this section:\n• ',
-  },
-  {
-    label: '+ Mental Models',
-    heading: '## Key Mental Models & Frameworks',
-    starter: '1. \n2. ',
-  },
-  {
-    label: '+ Action Takeaways',
-    heading: '## Actionable Takeaways',
-    starter: '• Immediate habit or action to apply:\n• ',
-  },
-];
+const MarkdownNoteEditor = lazy(() =>
+  import('./MarkdownNoteEditor').then((m) => ({ default: m.MarkdownNoteEditor }))
+);
 
-function isBoilerplateNotes(raw?: string | null): boolean {
-  if (!raw || !raw.trim()) return true;
-  const trimmed = raw.trim();
-  if (trimmed === 'Imported from Notion Library' || trimmed === 'Imported from Notion') return true;
-  if (trimmed.includes('Summary of Notion reading notes and highlights.')) return true;
-  return false;
-}
+const MarkdownPreview = lazy(() =>
+  import('./MarkdownPreview').then((m) => ({ default: m.MarkdownPreview }))
+);
 
 export interface NotesTabPanelProps {
   book: Book;
+  allBooks?: readonly Book[];
+  initialNoteId?: string | null;
   onUpdateBook: (updated: Book) => void;
+  onSelectBook?: (book: Book, options?: { initialTab?: 'track' | 'notes' | 'quotes' | 'about'; initialNoteId?: string }) => void;
   showToast: ShowToastFn;
 }
 
+interface BookNoteRowCardProps {
+  note: BookNote;
+  onOpenNote: (noteId: string, mode: 'write' | 'preview') => void;
+  onTogglePin: (noteId: string) => void;
+  onDeleteNote: (noteId: string) => void;
+  onSelectTag: (tag: string) => void;
+}
+
+const BookNoteRowCard: React.FC<BookNoteRowCardProps> = memo(({
+  note,
+  onOpenNote,
+  onTogglePin,
+  onDeleteNote,
+  onSelectTag,
+}) => {
+  const title = deriveNoteTitle(note);
+  const excerpt = sanitizeMarkdownExcerpt(note.text || '', 210);
+  const words = countMarkdownWords(note.text || '');
+  const tags = getAllNoteTags(note);
+  const updatedMs =
+    typeof note.updatedAt === 'number'
+      ? note.updatedAt
+      : typeof note.updatedAt === 'string'
+        ? Date.parse(note.updatedAt) || note.createdAt
+        : note.createdAt;
+
+  return (
+    <article className="m3-list-item-enter rounded-2xl bg-[var(--surface)] border border-[var(--border)] hover:border-[var(--amber)]/45 p-3.5 sm:p-4 space-y-2 transition-colors">
+      <div className="flex items-start justify-between gap-2">
+        <button
+          type="button"
+          onClick={() => onOpenNote(note.id, 'preview')}
+          className="min-w-0 flex-1 text-left cursor-pointer group"
+        >
+          <div className="flex items-center gap-1.5 min-w-0">
+            {note.pinned && (
+              <Pin className="w-3.5 h-3.5 text-[var(--amber)] shrink-0" aria-label="Pinned" />
+            )}
+            <h3 className="font-serif-title font-bold text-[15px] text-[var(--text)] group-hover:text-[var(--amber)] truncate">
+              {title}
+            </h3>
+          </div>
+          <div className="flex items-center gap-1.5 flex-wrap text-[11px] text-[var(--text3)] tabular-nums mt-0.5">
+            {note.chapter && <span>{note.chapter}</span>}
+            {note.chapter && note.page !== undefined && <span aria-hidden="true">·</span>}
+            {note.page !== undefined && String(note.page).trim() !== '' && (
+              <span className="font-mono">p. {note.page}</span>
+            )}
+            {(note.chapter || (note.page !== undefined && String(note.page).trim() !== '')) && (
+              <span aria-hidden="true">·</span>
+            )}
+            <span className="font-mono">{words} {words === 1 ? 'word' : 'words'}</span>
+            <span aria-hidden="true">·</span>
+            <span>{new Date(updatedMs || Date.now()).toLocaleDateString()}</span>
+          </div>
+        </button>
+
+        <div className="flex items-center gap-1 shrink-0">
+          <button
+            type="button"
+            onClick={() => onTogglePin(note.id)}
+            title={note.pinned ? 'Unpin note' : 'Pin note'}
+            aria-label={note.pinned ? 'Unpin note' : 'Pin note'}
+            className={`w-8 h-8 rounded-lg flex items-center justify-center cursor-pointer transition-colors ${
+              note.pinned
+                ? 'bg-[var(--amber)]/15 text-[var(--amber)]'
+                : 'text-[var(--text3)] hover:bg-[var(--surface2)] hover:text-[var(--text)]'
+            }`}
+          >
+            <Pin className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={() => onOpenNote(note.id, 'preview')}
+            title="Read Markdown preview"
+            aria-label="Preview note"
+            className="w-8 h-8 rounded-lg text-[var(--text3)] hover:bg-[var(--surface2)] hover:text-[var(--text)] flex items-center justify-center cursor-pointer"
+          >
+            <Eye className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={() => onOpenNote(note.id, 'write')}
+            title="Edit note"
+            aria-label="Edit note"
+            className="w-8 h-8 rounded-lg text-[var(--text3)] hover:bg-[var(--surface2)] hover:text-[var(--amber)] flex items-center justify-center cursor-pointer"
+          >
+            <Edit3 className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={() => onDeleteNote(note.id)}
+            title="Delete note"
+            aria-label="Delete note"
+            className="w-8 h-8 rounded-lg text-[var(--text3)] hover:bg-red-500/10 hover:text-red-400 flex items-center justify-center cursor-pointer"
+          >
+            <Trash2 className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      </div>
+
+      {excerpt ? (
+        <p
+          onClick={() => onOpenNote(note.id, 'preview')}
+          className="text-xs text-[var(--text2)] leading-relaxed line-clamp-3 cursor-pointer"
+        >
+          {excerpt}
+        </p>
+      ) : (
+        <p
+          onClick={() => onOpenNote(note.id, 'write')}
+          className="text-xs italic text-[var(--text3)] cursor-pointer"
+        >
+          Empty note — tap to write
+        </p>
+      )}
+
+      {tags.length > 0 && (
+        <div className="flex items-center gap-2 flex-wrap pt-0.5 text-[11px]">
+          {tags.map((tag) => (
+            <button
+              key={tag}
+              type="button"
+              onClick={() => onSelectTag(tag)}
+              className="text-[var(--amber)] hover:underline font-medium cursor-pointer"
+            >
+              #{tag}
+            </button>
+          ))}
+        </div>
+      )}
+    </article>
+  );
+});
+
+BookNoteRowCard.displayName = 'BookNoteRowCard';
+
 export const NotesTabPanel: React.FC<NotesTabPanelProps> = memo(({
   book,
+  allBooks = [],
+  initialNoteId = null,
   onUpdateBook,
+  onSelectBook,
   showToast,
 }) => {
-  const [notes, setNotes] = useState(book.notes || '');
-  const [isEditingNotes, setIsEditingNotes] = useState(false);
-  const [isNotesExpandedView, setIsNotesExpandedView] = useState(false);
-  const [isNotesFocusSize, setIsNotesFocusSize] = useState(false);
+  const [activeNoteId, setActiveNoteId] = useState<string | null>(initialNoteId);
+  const [editorInitialMode, setEditorInitialMode] = useState<'write' | 'preview'>('write');
+  const [isTemplatePickerOpen, setIsTemplatePickerOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [selectedTag, setSelectedTag] = useState<string>('all');
   const [isDraftingNotesAi, setIsDraftingNotesAi] = useState(false);
+  const scrollListRef = useRef<HTMLDivElement | null>(null);
+  const undoTimerRef = useRef<number | null>(null);
+
+  const bookRef = useRef(book);
+  bookRef.current = book;
+
+  // Ensure unmigrated Book.notes appears seamlessly without touching Book.notes
+  const normalizedBook = useMemo(() => migrateBookLegacyNotes(book).book, [book]);
+  const liveNotes = useMemo(
+    () => getLiveBookNotes(normalizedBook.noteItems),
+    [normalizedBook.noteItems]
+  );
 
   useEffect(() => {
-    setNotes(book.notes || '');
-    setIsEditingNotes(false);
-    setIsNotesExpandedView(false);
-  }, [book.id]);
+    setIsTemplatePickerOpen(false);
+    setSearchQuery('');
+    setSelectedTag('all');
+    if (initialNoteId) {
+      setActiveNoteId(initialNoteId);
+      setEditorInitialMode('preview');
+    } else {
+      setActiveNoteId(null);
+    }
+  }, [book.id, initialNoteId]);
 
   useEffect(() => {
-    setNotes(book.notes || '');
-  }, [book.notes]);
+    return () => {
+      if (undoTimerRef.current !== null) {
+        window.clearTimeout(undoTimerRef.current);
+      }
+    };
+  }, []);
 
-  const hasCustomNotes = !isBoilerplateNotes(notes);
-  const cleanNotesText = hasCustomNotes ? notes.trim() : '';
-  const notesWordCount = useMemo(() => {
-    if (!cleanNotesText) return 0;
-    return cleanNotesText.split(/\s+/).filter(Boolean).length;
-  }, [cleanNotesText]);
+  const allBookTags = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const n of liveNotes) {
+      for (const tag of getAllNoteTags(n)) {
+        map.set(tag, (map.get(tag) || 0) + 1);
+      }
+    }
+    return Array.from(map.entries()).sort((a, b) => b[1] - a[1]);
+  }, [liveNotes]);
 
-  const aiUnavailable = isAiServerUnavailable();
+  const filteredNotes = useMemo(() => {
+    return liveNotes.filter((n) => {
+      if (selectedTag !== 'all' && !getAllNoteTags(n).includes(selectedTag)) return false;
+      if (searchQuery && !noteMatchesSearch(n, searchQuery)) return false;
+      return true;
+    });
+  }, [liveNotes, selectedTag, searchQuery]);
 
-  const handleSaveNotes = () => {
-    const trimmed = notes.trim();
-    onUpdateBook({ ...book, notes: trimmed });
-    setNotes(trimmed);
-    setIsEditingNotes(false);
-    showToast('Reading notes & summary saved');
-  };
+  const activeNote = useMemo(
+    () => (activeNoteId ? liveNotes.find((n) => n.id === activeNoteId) || null : null),
+    [activeNoteId, liveNotes]
+  );
 
-  const handleAppendNoteTemplate = (heading: string, starter: string) => {
-    const base = isBoilerplateNotes(notes) ? '' : notes.trim();
-    const block = `${heading}\n${starter}`;
-    const next = base ? `${base}\n\n${block}` : block;
-    setNotes(next);
-    setIsEditingNotes(true);
-  };
+  const totalWords = useMemo(
+    () => liveNotes.reduce((sum, n) => sum + countMarkdownWords(n.text || ''), 0),
+    [liveNotes]
+  );
+
+  const effectiveAllBooks = useMemo(
+    () => (allBooks.length > 0 ? allBooks : [book]),
+    [allBooks, book]
+  );
+
+  const backlinks = useMemo(
+    () => computeBookBacklinks(book, effectiveAllBooks),
+    [book, effectiveAllBooks]
+  );
+
+  const handleCommitNote = useCallback(
+    (updatedNote: BookNote) => {
+      const current = migrateBookLegacyNotes(bookRef.current).book;
+      const existing = Array.isArray(current.noteItems) ? current.noteItems : [];
+      const idx = existing.findIndex((n) => n.id === updatedNote.id);
+      const nextItems =
+        idx >= 0
+          ? existing.map((n, i) => (i === idx ? updatedNote : n))
+          : [updatedNote, ...existing];
+      onUpdateBook({
+        ...current,
+        noteItems: nextItems,
+        updatedAt: Date.now(),
+      });
+    },
+    [onUpdateBook]
+  );
+
+  const handleCreateNoteFromTemplate = useCallback(
+    (templateId: NoteTemplateId) => {
+      const tpl = getNoteTemplate(templateId);
+      const now = Date.now();
+      const newNote: BookNote = {
+        id: generateNoteUuid(),
+        title: tpl ? tpl.defaultTitle : 'New Note',
+        text: tpl ? tpl.body : '',
+        templateId: tpl ? tpl.id : 'blank',
+        createdAt: now,
+        updatedAt: now,
+        deletedAt: null,
+        purgedAt: null,
+      };
+      const current = migrateBookLegacyNotes(bookRef.current).book;
+      const existing = Array.isArray(current.noteItems) ? current.noteItems : [];
+      onUpdateBook({
+        ...current,
+        noteItems: [newNote, ...existing],
+        updatedAt: now,
+      });
+      setIsTemplatePickerOpen(false);
+      setEditorInitialMode('write');
+      setActiveNoteId(newNote.id);
+    },
+    [onUpdateBook]
+  );
+
+  const handleTogglePin = useCallback(
+    (noteId: string) => {
+      const now = Date.now();
+      const current = migrateBookLegacyNotes(bookRef.current).book;
+      const nextItems = (current.noteItems || []).map((n) =>
+        n.id === noteId ? { ...n, pinned: !n.pinned, updatedAt: now } : n
+      );
+      onUpdateBook({ ...current, noteItems: nextItems, updatedAt: now });
+    },
+    [onUpdateBook]
+  );
+
+  const handleDeleteNote = useCallback(
+    (noteId: string) => {
+      const now = Date.now();
+      const current = migrateBookLegacyNotes(bookRef.current).book;
+      const target = (current.noteItems || []).find((n) => n.id === noteId);
+      if (!target) return;
+
+      const nextItems = (current.noteItems || []).map((n) =>
+        n.id === noteId ? { ...n, deletedAt: now, updatedAt: now } : n
+      );
+      if (activeNoteId === noteId) {
+        setActiveNoteId(null);
+      }
+      onUpdateBook({ ...current, noteItems: nextItems, updatedAt: now });
+
+      if (undoTimerRef.current !== null) {
+        window.clearTimeout(undoTimerRef.current);
+      }
+      showToast('Note deleted', {
+        durationMs: 6000,
+        actionLabel: 'Undo',
+        onAction: () => {
+          const restoreNow = Date.now();
+          const latest = migrateBookLegacyNotes(bookRef.current).book;
+          onUpdateBook({
+            ...latest,
+            noteItems: (latest.noteItems || []).map((n) =>
+              n.id === noteId ? { ...n, deletedAt: null, updatedAt: restoreNow } : n
+            ),
+            updatedAt: restoreNow,
+          });
+          showToast('Note restored');
+        },
+      });
+    },
+    [activeNoteId, onUpdateBook, showToast]
+  );
+
+  const handleOpenNote = useCallback((noteId: string, mode: 'write' | 'preview') => {
+    setEditorInitialMode(mode);
+    setActiveNoteId(noteId);
+  }, []);
 
   const handleDraftNotesWithAi = async () => {
     if (isDraftingNotesAi) return;
@@ -104,7 +381,7 @@ export const NotesTabPanel: React.FC<NotesTabPanelProps> = memo(({
       return;
     }
     setIsDraftingNotesAi(true);
-    showToast('Drafting structured summary & takeaways into your notes...');
+    showToast('Drafting structured summary note...');
     try {
       const res = await fetch(apiUrl('/api/gemini/action'), {
         method: 'POST',
@@ -114,61 +391,87 @@ export const NotesTabPanel: React.FC<NotesTabPanelProps> = memo(({
           title: book.title,
           author: book.author,
           genre: book.genre,
-          notes: hasCustomNotes ? notes : '',
+          notes: liveNotes.map((n) => n.text).join('\n\n').slice(0, 3000),
         }),
       });
       if (!res.ok) throw new Error('Draft failed');
       const data = await res.json();
       if (data.text) {
-        const base = hasCustomNotes ? notes.trim() : '';
-        const next = base
-          ? `${base}\n\n## Book Summary & Takeaways\n${data.text.trim()}`
-          : data.text.trim();
-        setNotes(next);
-        onUpdateBook({ ...book, notes: next });
-        setIsEditingNotes(false);
-        showToast('Summary added to Reading Notes');
+        const now = Date.now();
+        const aiNote: BookNote = {
+          id: generateNoteUuid(),
+          title: 'Book Summary & Takeaways',
+          text: String(data.text).trim(),
+          createdAt: now,
+          updatedAt: now,
+          deletedAt: null,
+          purgedAt: null,
+        };
+        const current = migrateBookLegacyNotes(bookRef.current).book;
+        onUpdateBook({
+          ...current,
+          noteItems: [aiNote, ...(current.noteItems || [])],
+          updatedAt: now,
+        });
+        setEditorInitialMode('preview');
+        setActiveNoteId(aiNote.id);
+        showToast('AI summary saved as a Markdown note');
       }
     } catch {
-      handleAppendNoteTemplate(
-        '## Book Summary & Key Takeaways',
-        '• Core Thesis:\n• Key Mental Models:\n• Practical Takeaways:'
-      );
-      showToast('Opened structured summary template');
+      handleCreateNoteFromTemplate('one-page-summary');
+      showToast('Opened 1-page summary template');
     } finally {
       setIsDraftingNotesAi(false);
     }
   };
 
-  const handleCopyNotes = async () => {
-    if (!cleanNotesText) return;
-    try {
-      await navigator.clipboard.writeText(`# ${book.title} — Reading Notes\n\n${cleanNotesText}`);
-      showToast('Reading notes copied to clipboard');
-    } catch {
-      showToast('Could not copy notes');
-    }
-  };
+  const handleUnresolvedWikiLink = useCallback(
+    (targetTitle: string) => {
+      showToast(`"${targetTitle}" is not in your library yet`);
+    },
+    [showToast]
+  );
+
+  const handleOpenWikiBook = useCallback(
+    (linkedBook: Book) => {
+      if (onSelectBook) {
+        onSelectBook(linkedBook, { initialTab: 'notes' });
+      } else {
+        showToast(`Linked book: ${linkedBook.title}`);
+      }
+    },
+    [onSelectBook, showToast]
+  );
+
+  const aiUnavailable = isAiServerUnavailable();
+  const singleColLayout = useMemo(() => getSingleColListLayout(10), []);
 
   return (
-    <div className="space-y-5">
-      {/* Header Row (plain, no heavy box) */}
+    <div className="space-y-4">
+      {/* Header */}
       <div className="flex items-start sm:items-center justify-between gap-3 flex-wrap">
         <div className="space-y-0.5">
           <div className="flex items-center gap-2">
             <FileText className="w-4 h-4 text-[var(--amber)] shrink-0" />
             <h2 className="font-serif-title text-lg font-bold text-[var(--text)]">
-              Reading Notes &amp; Summary
+              Markdown Reading Notes
             </h2>
           </div>
-          <p className="text-xs text-[var(--text3)]">
-            {hasCustomNotes ? (
-              <span className="font-mono tabular-nums">
-                {notesWordCount.toLocaleString()} {notesWordCount === 1 ? 'word' : 'words'} · ~
-                {Math.max(1, Math.ceil(notesWordCount / 200))} min read
-              </span>
+          <p className="text-xs text-[var(--text3)] tabular-nums">
+            {liveNotes.length > 0 ? (
+              <>
+                {liveNotes.length} {liveNotes.length === 1 ? 'note' : 'notes'}
+                <span aria-hidden="true"> · </span>
+                <span className="font-mono">{totalWords.toLocaleString()} words</span>
+                {backlinks.length > 0 && (
+                  <>
+                    <span aria-hidden="true"> · </span>
+                    <span>{backlinks.length} {backlinks.length === 1 ? 'backlink' : 'backlinks'}</span>
+                  </>
+                )}
+              </>
             ) : (
-              'Long-form summaries, chapter reflections, key mental models & takeaways'
+              'Structured markdown notes, #tags, checklists, templates & [[book links]]'
             )}
           </p>
         </div>
@@ -186,216 +489,279 @@ export const NotesTabPanel: React.FC<NotesTabPanelProps> = memo(({
             </button>
           )}
 
-          {hasCustomNotes && !isEditingNotes && (
-            <button
-              type="button"
-              onClick={handleCopyNotes}
-              title="Copy reading notes"
-              className="px-3 py-1.5 rounded-xl bg-[var(--surface2)] text-xs font-semibold text-[var(--text2)] hover:text-[var(--text)] inline-flex items-center gap-1.5 cursor-pointer"
-            >
-              <Copy className="w-3.5 h-3.5" />
-              <span>Copy</span>
-            </button>
-          )}
-
           <button
             type="button"
-            onClick={() => {
-              if (!isEditingNotes && isBoilerplateNotes(notes)) {
-                setNotes('');
-              }
-              setIsEditingNotes((v) => !v);
-            }}
-            className={
-              isEditingNotes
-                ? 'px-3.5 py-1.5 rounded-xl bg-[var(--surface2)] text-xs font-semibold text-[var(--text2)] inline-flex items-center gap-1.5 cursor-pointer'
-                : 'stitch-btn-primary px-4 py-1.5 text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer'
-            }
+            onClick={() => setIsTemplatePickerOpen((v) => !v)}
+            className="stitch-btn-primary px-4 py-1.5 text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
           >
-            <Edit3 className="w-3.5 h-3.5" />
-            <span>
-              {isEditingNotes ? 'Close Editor' : hasCustomNotes ? 'Edit Notes' : '+ Write Notes'}
-            </span>
+            {isTemplatePickerOpen ? <X className="w-3.5 h-3.5" /> : <Plus className="w-3.5 h-3.5" />}
+            <span>{isTemplatePickerOpen ? 'Cancel' : 'New Note'}</span>
           </button>
         </div>
       </div>
 
-      {/* Template Chips */}
-      <div className="flex items-center gap-1.5 flex-wrap">
-        <span className="text-[11px] font-medium text-[var(--text3)] mr-0.5">Insert:</span>
-        {NOTE_TEMPLATES.map((tpl) => (
-          <button
-            key={tpl.label}
-            type="button"
-            onClick={() => handleAppendNoteTemplate(tpl.heading, tpl.starter)}
-            className="px-2.5 py-1 rounded-xl bg-[var(--surface)] hover:bg-[var(--surface2)] border border-[var(--border)] text-[11px] font-semibold text-[var(--text2)] hover:text-[var(--amber)] cursor-pointer transition-[transform,opacity] duration-150 active:scale-95"
-          >
-            {tpl.label}
-          </button>
-        ))}
-      </div>
-
-      {/* Plain Editor or Reading Surface */}
-      {isEditingNotes ? (
-        <div className="space-y-3">
-          <div className="flex items-center justify-between text-xs text-[var(--text3)]">
-            <span>
-              Use <code className="text-[var(--amber)]">## Heading</code> and{' '}
-              <code className="text-[var(--amber)]">•</code> bullets
-            </span>
+      {/* Template Picker Drawer */}
+      {isTemplatePickerOpen && (
+        <section
+          aria-label="Reading note templates"
+          className="rounded-2xl bg-[var(--surface)] border border-[var(--amber)]/40 p-3.5 sm:p-4 space-y-3 m3-animate-in"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 text-xs font-bold text-[var(--amber)]">
+              <LayoutTemplate className="w-3.5 h-3.5" />
+              <span>Choose a reading note template</span>
+            </div>
             <button
               type="button"
-              onClick={() => setIsNotesFocusSize((v) => !v)}
-              className="inline-flex items-center gap-1 text-[var(--text2)] hover:text-[var(--amber)] font-semibold cursor-pointer"
+              onClick={() => handleCreateNoteFromTemplate('blank')}
+              className="text-xs font-semibold text-[var(--text2)] hover:text-[var(--amber)] cursor-pointer"
             >
-              {isNotesFocusSize ? (
-                <>
-                  <Minimize2 className="w-3.5 h-3.5" />
-                  <span>Standard height</span>
-                </>
-              ) : (
-                <>
-                  <Maximize2 className="w-3.5 h-3.5" />
-                  <span>Expand canvas</span>
-                </>
-              )}
+              Start blank →
             </button>
           </div>
 
-          <textarea
-            rows={isNotesFocusSize ? 18 : 11}
-            autoFocus
-            value={notes}
-            onChange={(e) => setNotes(e.target.value)}
-            onKeyDown={(e) => {
-              if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
-                e.preventDefault();
-                handleSaveNotes();
-              }
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
+            <button
+              type="button"
+              onClick={() => handleCreateNoteFromTemplate('blank')}
+              className="text-left p-2.5 rounded-xl bg-[var(--surface2)] hover:bg-[var(--surface3)] border border-[var(--border)] hover:border-[var(--amber)]/50 cursor-pointer transition-colors"
+            >
+              <div className="text-xs font-bold text-[var(--text)]">Blank note</div>
+              <div className="text-[11px] text-[var(--text3)] mt-0.5 line-clamp-2">
+                Freeform markdown note with headings, checklists &amp; links
+              </div>
+            </button>
+            {NOTE_TEMPLATES.map((tpl) => (
+              <button
+                key={tpl.id}
+                type="button"
+                onClick={() => handleCreateNoteFromTemplate(tpl.id)}
+                className="text-left p-2.5 rounded-xl bg-[var(--surface2)] hover:bg-[var(--surface3)] border border-[var(--border)] hover:border-[var(--amber)]/50 cursor-pointer transition-colors"
+              >
+                <div className="text-xs font-bold text-[var(--text)]">{tpl.label}</div>
+                <div className="text-[11px] text-[var(--text3)] mt-0.5 line-clamp-2">
+                  {tpl.description}
+                </div>
+              </button>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {/* Active Note Editor / Reader (lazy-loaded) */}
+      {activeNote && (
+        <Suspense
+          fallback={
+            <div className="rounded-2xl bg-[var(--surface)] border border-[var(--border)] p-6 text-xs text-[var(--text3)]">
+              Loading Markdown editor…
+            </div>
+          }
+        >
+          <MarkdownNoteEditor
+            book={book}
+            note={activeNote}
+            allBooks={effectiveAllBooks}
+            initialMode={editorInitialMode}
+            onCommitNote={handleCommitNote}
+            onDeleteNote={handleDeleteNote}
+            onOpenWikiBook={handleOpenWikiBook}
+            onUnresolvedWikiLink={handleUnresolvedWikiLink}
+            onSelectTag={(tag) => {
+              setSelectedTag(tag);
+              setActiveNoteId(null);
             }}
-            placeholder="Write a comprehensive summary, chapter-by-chapter breakdown, deep reflections, or key takeaways from this book..."
-            className="w-full bg-[var(--surface)] border border-[var(--border)] focus:border-[var(--amber)] rounded-xl p-4 text-[15px] leading-[1.85] text-[var(--text)] outline-none resize-y"
+            onClose={() => setActiveNoteId(null)}
+            showToast={showToast}
           />
+        </Suspense>
+      )}
 
-          <div className="flex items-center justify-between gap-3 flex-wrap">
-            <span className="text-[11px] font-mono text-[var(--text3)] tabular-nums">
-              {notes.trim() ? notes.trim().split(/\s+/).filter(Boolean).length : 0} words · Ctrl+Enter to save
-            </span>
-            <div className="flex items-center gap-2">
+      {/* Search + Tag Filters inside Book */}
+      {(liveNotes.length > 1 || searchQuery || selectedTag !== 'all') && (
+        <div className="space-y-2">
+          <div className="relative">
+            <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-[var(--text3)]" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Search notes, #tags, chapters, or pages..."
+              className="w-full h-9 pl-8 pr-8 rounded-xl bg-[var(--surface)] border border-[var(--border)] focus:border-[var(--amber)] text-xs text-[var(--text)] placeholder-[var(--text3)] outline-none"
+            />
+            {searchQuery && (
               <button
                 type="button"
-                onClick={() => {
-                  setNotes(book.notes || '');
-                  setIsEditingNotes(false);
-                }}
-                className="px-3.5 py-1.5 rounded-xl text-xs font-semibold text-[var(--text3)] hover:text-[var(--text)] cursor-pointer"
+                onClick={() => setSearchQuery('')}
+                aria-label="Clear note search"
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[var(--text3)] hover:text-[var(--text)] cursor-pointer"
               >
-                Cancel
+                <X className="w-3.5 h-3.5" />
               </button>
-              <button
-                type="button"
-                onClick={handleSaveNotes}
-                className="stitch-btn-primary px-5 py-2 text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
-              >
-                <Save className="w-3.5 h-3.5" />
-                <span>Save Notes</span>
-              </button>
-            </div>
-          </div>
-        </div>
-      ) : hasCustomNotes ? (
-        <div className="space-y-3">
-          <div
-            onClick={() => setIsEditingNotes(true)}
-            title="Click to edit your notes"
-            className="py-2 cursor-text"
-          >
-            <div className="max-w-[68ch] space-y-2.5 text-[15.5px] leading-[1.85] text-[var(--text2)]">
-              {(cleanNotesText.length > 1100 && !isNotesExpandedView
-                ? `${cleanNotesText.slice(0, 1100).trimEnd()}…`
-                : cleanNotesText
-              )
-                .split('\n')
-                .map((line, idx) => {
-                  const trimmed = line.trim();
-                  if (!trimmed) {
-                    return <div key={idx} className="h-2" />;
-                  }
-                  if (trimmed.startsWith('# ') || trimmed.startsWith('## ') || trimmed.startsWith('### ')) {
-                    const cleanHeading = trimmed.replace(/^#{1,3}\s+/, '');
-                    return (
-                      <h3
-                        key={idx}
-                        className="font-serif-title font-bold text-lg text-[var(--text)] pt-3 first:pt-0"
-                      >
-                        {cleanHeading}
-                      </h3>
-                    );
-                  }
-                  if (trimmed.startsWith('> ')) {
-                    return (
-                      <blockquote
-                        key={idx}
-                        className="pl-4 border-l-2 border-[var(--amber)]/60 italic text-[var(--text)] my-2"
-                      >
-                        {trimmed.slice(2)}
-                      </blockquote>
-                    );
-                  }
-                  if (trimmed.startsWith('• ') || trimmed.startsWith('- ') || trimmed.startsWith('* ')) {
-                    return (
-                      <div key={idx} className="flex items-start gap-2.5 pl-1">
-                        <span className="text-[var(--amber)] font-bold select-none mt-[1px]">•</span>
-                        <span className="flex-1 text-[var(--text)]/92">{trimmed.slice(2)}</span>
-                      </div>
-                    );
-                  }
-                  return (
-                    <p key={idx} className="text-[var(--text2)] leading-[1.85]">
-                      {line}
-                    </p>
-                  );
-                })}
-            </div>
+            )}
           </div>
 
-          {cleanNotesText.length > 1100 && (
-            <button
-              type="button"
-              onClick={() => setIsNotesExpandedView((v) => !v)}
-              className="inline-flex items-center gap-1 text-xs font-bold text-[var(--amber)] hover:underline cursor-pointer"
-            >
-              <span>{isNotesExpandedView ? 'Show compact preview' : 'Read full notes'}</span>
-              {isNotesExpandedView ? (
-                <ChevronUp className="w-3.5 h-3.5" />
-              ) : (
-                <ChevronDown className="w-3.5 h-3.5" />
-              )}
-            </button>
+          {allBookTags.length > 0 && (
+            <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+              <button
+                type="button"
+                onClick={() => setSelectedTag('all')}
+                className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold cursor-pointer whitespace-nowrap shrink-0 ${
+                  selectedTag === 'all'
+                    ? 'bg-[var(--amber)] text-[var(--amber-contrast)]'
+                    : 'bg-[var(--surface2)] text-[var(--text2)] hover:text-[var(--text)]'
+                }`}
+              >
+                All notes
+              </button>
+              {allBookTags.map(([tag, count]) => (
+                <button
+                  key={tag}
+                  type="button"
+                  onClick={() => setSelectedTag((prev) => (prev === tag ? 'all' : tag))}
+                  className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0 ${
+                    selectedTag === tag
+                      ? 'bg-[var(--amber)] text-[var(--amber-contrast)]'
+                      : 'bg-[var(--surface2)] text-[var(--text2)] hover:text-[var(--text)]'
+                  }`}
+                >
+                  <Hash className="w-3 h-3" />
+                  <span>{tag}</span>
+                  <span className="opacity-70 font-mono">{count}</span>
+                </button>
+              ))}
+            </div>
           )}
-        </div>
-      ) : (
-        <div className="py-6 space-y-3">
-          <div className="space-y-1 max-w-lg">
-            <h3 className="text-sm font-bold text-[var(--text)]">
-              No reading notes yet for “{book.title}”
-            </h3>
-            <p className="text-xs text-[var(--text3)] leading-relaxed">
-              Tap a section template above or start writing your summary and key takeaways.
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={() => {
-              setNotes('');
-              setIsEditingNotes(true);
-            }}
-            className="stitch-btn-primary px-4 py-2 text-xs font-extrabold cursor-pointer"
-          >
-            + Write Summary
-          </button>
         </div>
       )}
+
+      {/* Virtualized Note List */}
+      <div ref={scrollListRef}>
+        {liveNotes.length === 0 ? (
+          <div className="py-8 px-4 rounded-2xl bg-[var(--surface)] border border-[var(--border)] text-center space-y-3">
+            <div className="space-y-1 max-w-md mx-auto">
+              <h3 className="text-sm font-bold text-[var(--text)]">
+                No Markdown notes yet for “{book.title}”
+              </h3>
+              <p className="text-xs text-[var(--text3)] leading-relaxed">
+                Create structured notes with reading templates, checklists, tables, #tags, and [[book links]].
+              </p>
+            </div>
+            <div className="flex items-center justify-center gap-2 flex-wrap">
+              <button
+                type="button"
+                onClick={() => handleCreateNoteFromTemplate('blank')}
+                className="stitch-btn-primary px-4 py-2 text-xs font-extrabold cursor-pointer"
+              >
+                + Write Blank Note
+              </button>
+              <button
+                type="button"
+                onClick={() => setIsTemplatePickerOpen(true)}
+                className="px-4 py-2 rounded-xl bg-[var(--surface2)] hover:bg-[var(--surface3)] text-xs font-semibold text-[var(--text)] cursor-pointer"
+              >
+                Browse 7 Templates
+              </button>
+            </div>
+          </div>
+        ) : filteredNotes.length === 0 ? (
+          <div className="py-6 text-center text-xs text-[var(--text3)]">
+            No notes match the active search or #tag filter.
+          </div>
+        ) : (
+          <VirtualizedCollection
+            items={filteredNotes}
+            scrollElementRef={scrollListRef}
+            mode="list"
+            estimateRowHeight={128}
+            getLayout={singleColLayout}
+            unvirtualizedClassName="space-y-2.5"
+            getItemKey={(item) => item.id}
+            renderItem={(item) => (
+              <BookNoteRowCard
+                note={item}
+                onOpenNote={handleOpenNote}
+                onTogglePin={handleTogglePin}
+                onDeleteNote={handleDeleteNote}
+                onSelectTag={(tag) => setSelectedTag(tag)}
+              />
+            )}
+          />
+        )}
+      </div>
+
+      {/* Rendered Markdown Quick View when 1 note is selected? No — activeNoteEditor already handles Preview mode cleanly */}
+      {!activeNote && liveNotes.length === 1 && liveNotes[0].text.trim().length > 0 && (
+        <div className="rounded-2xl bg-[var(--surface)]/65 border border-[var(--border)] p-4 space-y-2">
+          <div className="flex items-center justify-between text-xs text-[var(--text3)]">
+            <span className="font-semibold text-[var(--text2)]">Quick Reader View</span>
+            <button
+              type="button"
+              onClick={() => handleOpenNote(liveNotes[0].id, 'write')}
+              className="text-[var(--amber)] font-semibold hover:underline cursor-pointer"
+            >
+              Edit in Markdown
+            </button>
+          </div>
+          <Suspense fallback={<p className="text-xs text-[var(--text3)]">Rendering preview…</p>}>
+            <MarkdownPreview
+              markdown={liveNotes[0].text}
+              allBooks={effectiveAllBooks}
+              onOpenWikiBook={handleOpenWikiBook}
+              onUnresolvedWikiLink={handleUnresolvedWikiLink}
+              onSelectTag={(tag) => setSelectedTag(tag)}
+            />
+          </Suspense>
+        </div>
+      )}
+
+      {/* Linked From (Backlinks across library) */}
+      <section aria-label="Linked from" className="pt-2 space-y-2.5 border-t border-[var(--border)]">
+        <div className="flex items-center gap-1.5 text-xs font-bold text-[var(--text2)]">
+          <LinkIcon className="w-3.5 h-3.5 text-[var(--amber)]" />
+          <span>Linked from</span>
+          <span className="font-mono text-[var(--text3)] tabular-nums">({backlinks.length})</span>
+        </div>
+
+        {backlinks.length === 0 ? (
+          <p className="text-xs text-[var(--text3)]">
+            No other books link to [[{book.title}]] yet.
+          </p>
+        ) : (
+          <div className="space-y-2">
+            {backlinks.map((bl) => {
+              const sourceBook = effectiveAllBooks.find((b) => b.id === bl.sourceBookId);
+              return (
+                <button
+                  key={`${bl.sourceBookId}:${bl.noteId}`}
+                  type="button"
+                  onClick={() => {
+                    if (sourceBook && onSelectBook) {
+                      onSelectBook(sourceBook, { initialTab: 'notes', initialNoteId: bl.noteId });
+                    }
+                  }}
+                  className="w-full text-left p-3 rounded-xl bg-[var(--surface)] border border-[var(--border)] hover:border-[var(--amber)]/50 transition-colors cursor-pointer space-y-1 group"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <BookOpen className="w-3.5 h-3.5 text-[var(--amber)] shrink-0" />
+                      <span className="text-xs font-bold text-[var(--text)] group-hover:text-[var(--amber)] truncate">
+                        {bl.sourceBookTitle}
+                      </span>
+                      <span className="text-[11px] text-[var(--text3)] truncate">
+                        · {bl.noteTitle}
+                      </span>
+                    </div>
+                    <ArrowUpRight className="w-3.5 h-3.5 text-[var(--text3)] group-hover:text-[var(--amber)] shrink-0" />
+                  </div>
+                  {bl.snippet && (
+                    <p className="text-xs text-[var(--text2)] line-clamp-2">{bl.snippet}</p>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        )}
+      </section>
     </div>
   );
 });

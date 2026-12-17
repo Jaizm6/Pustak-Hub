@@ -3,9 +3,11 @@ import { User, Layers, Star, CheckCircle2, ChevronRight } from 'lucide-react';
 import { Book } from '../types/book';
 import { useBookCover } from '../utils/fileStore';
 import { coverGradientClasses } from './BookCardGrid';
+import { VirtualizedCollection, getThreeColCardLayout } from './VirtualizedCollection';
 
 interface AuthorSeriesHubsViewProps {
   books: Book[];
+  scrollElementRef?: React.RefObject<HTMLElement | null>;
   onSelectAuthor: (authorName: string) => void;
   onSelectSeries: (seriesName: string) => void;
   onSelectBook: (book: Book) => void;
@@ -31,7 +33,10 @@ const MiniHubCover: React.FC<{
         <img
           src={coverSrc}
           alt={book.title}
+          width={32}
+          height={46}
           loading="lazy"
+          decoding="async"
           referrerPolicy="no-referrer"
           onError={() => setImgError(true)}
           className="w-full h-full object-cover"
@@ -54,8 +59,171 @@ const MiniHubCover: React.FC<{
   );
 };
 
+interface AuthorHubEntry {
+  name: string;
+  books: Book[];
+  completed: number;
+  totalPagesRead: number;
+  avgRating: number;
+}
+
+interface SeriesHubEntry {
+  name: string;
+  books: Book[];
+  completed: number;
+}
+
+const AuthorHubCard: React.FC<{
+  hub: AuthorHubEntry;
+  onSelectAuthor: (name: string) => void;
+  onSelectBook: (book: Book) => void;
+}> = memo(({ hub, onSelectAuthor, onSelectBook }) => {
+  const pct = hub.books.length > 0 ? Math.round((hub.completed / hub.books.length) * 100) : 0;
+  const previewBooks = hub.books.slice(0, 4);
+  const remaining = Math.max(0, hub.books.length - previewBooks.length);
+
+  return (
+    <div className="p-3.5 rounded-[20px] bg-[var(--surface)] border border-[var(--border)] hover:border-[var(--amber)]/45 flex flex-col justify-between gap-2.5 transition-colors h-full">
+      <button
+        type="button"
+        onClick={() => onSelectAuthor(hub.name)}
+        className="flex items-start justify-between gap-2 text-left group cursor-pointer"
+      >
+        <div className="min-w-0">
+          <h3 className="font-serif-title font-semibold text-[15px] text-[var(--text)] group-hover:text-[var(--amber)] transition-colors truncate leading-snug">
+            {hub.name}
+          </h3>
+          <div className="flex items-center gap-1.5 text-[11px] text-[var(--text3)] mt-0.5 tabular-nums truncate">
+            <span>
+              {hub.books.length} {hub.books.length === 1 ? 'book' : 'books'}
+            </span>
+            <span aria-hidden="true">·</span>
+            <span>{hub.totalPagesRead.toLocaleString()}p read</span>
+            {hub.avgRating > 0 && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span className="inline-flex items-center gap-0.5 text-[var(--amber)] font-mono">
+                  <Star className="w-2.5 h-2.5 fill-[var(--amber)]" />
+                  {hub.avgRating.toFixed(1)}
+                </span>
+              </>
+            )}
+          </div>
+        </div>
+
+        <span className="text-[11px] font-mono font-semibold text-[var(--amber)] tabular-nums shrink-0 pt-0.5">
+          {hub.completed}/{hub.books.length}
+        </span>
+      </button>
+
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-1.5 overflow-hidden">
+          {previewBooks.map((b, idx) => (
+            <MiniHubCover key={b.id} book={b} index={idx} onClick={() => onSelectBook(b)} />
+          ))}
+        </div>
+
+        <button
+          type="button"
+          onClick={() => onSelectAuthor(hub.name)}
+          title={`Show all ${hub.books.length} books by ${hub.name}`}
+          className="h-[46px] min-w-[42px] px-2.5 rounded-[9px] bg-[var(--surface2)] hover:bg-[var(--amber)]/15 border border-[var(--border)] hover:border-[var(--amber)]/50 text-[var(--amber)] font-mono font-bold text-xs flex items-center justify-center shrink-0 cursor-pointer transition-colors"
+        >
+          {remaining > 0 ? <span>+{remaining}</span> : <ChevronRight className="w-4 h-4" />}
+        </button>
+      </div>
+
+      <div className="flex items-center gap-2 pt-0.5">
+        <div className="flex-1 h-1 bg-[var(--surface3)] rounded-full overflow-hidden">
+          <div
+            className="h-full bg-[var(--amber)] rounded-full transition-all duration-300"
+            style={{ width: `${pct}%` }}
+          />
+        </div>
+        <span className="text-[10px] font-mono text-[var(--text3)] tabular-nums">{pct}%</span>
+      </div>
+    </div>
+  );
+});
+
+AuthorHubCard.displayName = 'AuthorHubCard';
+
+const SeriesHubCard: React.FC<{
+  hub: SeriesHubEntry;
+  onSelectSeries: (name: string) => void;
+  onSelectBook: (book: Book) => void;
+}> = memo(({ hub, onSelectSeries, onSelectBook }) => {
+  const pct = hub.books.length > 0 ? Math.round((hub.completed / hub.books.length) * 100) : 0;
+  const sortedBooks = useMemo(
+    () => hub.books.slice().sort((a, b) => (a.seriesIndex || 99) - (b.seriesIndex || 99)),
+    [hub.books]
+  );
+  const previewBooks = sortedBooks.slice(0, 4);
+  const remaining = Math.max(0, sortedBooks.length - previewBooks.length);
+
+  return (
+    <div className="p-3.5 rounded-[20px] bg-[var(--surface)] border border-[var(--border)] hover:border-[var(--amber)]/45 flex flex-col justify-between gap-2.5 transition-colors h-full">
+      <button
+        type="button"
+        onClick={() => onSelectSeries(`series:${hub.name}`)}
+        className="flex items-start justify-between gap-2 text-left group cursor-pointer"
+      >
+        <div className="min-w-0">
+          <h3 className="font-serif-title font-semibold text-[15px] text-[var(--text)] group-hover:text-[var(--amber)] transition-colors truncate flex items-center gap-1.5 leading-snug">
+            <Layers className="w-3.5 h-3.5 text-[var(--amber)] shrink-0" />
+            <span className="truncate">{hub.name}</span>
+          </h3>
+          <p className="text-[11px] text-[var(--text3)] mt-0.5 tabular-nums">
+            {hub.books.length} {hub.books.length === 1 ? 'volume' : 'volumes'}
+          </p>
+        </div>
+        <span className="inline-flex items-center gap-1 text-[11px] font-mono font-semibold text-emerald-500 tabular-nums shrink-0 pt-0.5">
+          <CheckCircle2 className="w-3.5 h-3.5" />
+          {hub.completed}/{hub.books.length}
+        </span>
+      </button>
+
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-1.5 overflow-hidden">
+          {previewBooks.map((b, idx) => (
+            <MiniHubCover
+              key={b.id}
+              book={b}
+              index={idx}
+              badge={b.seriesIndex !== undefined ? `#${b.seriesIndex}` : undefined}
+              onClick={() => onSelectBook(b)}
+            />
+          ))}
+        </div>
+
+        <button
+          type="button"
+          onClick={() => onSelectSeries(`series:${hub.name}`)}
+          title={`Show all ${hub.books.length} volumes in ${hub.name}`}
+          className="h-[46px] min-w-[42px] px-2.5 rounded-[9px] bg-[var(--surface2)] hover:bg-[var(--amber)]/15 border border-[var(--border)] hover:border-[var(--amber)]/50 text-[var(--amber)] font-mono font-bold text-xs flex items-center justify-center shrink-0 cursor-pointer transition-colors"
+        >
+          {remaining > 0 ? <span>+{remaining}</span> : <ChevronRight className="w-4 h-4" />}
+        </button>
+      </div>
+
+      <div className="flex items-center gap-2 pt-0.5">
+        <div className="flex-1 h-1 bg-[var(--surface3)] rounded-full overflow-hidden">
+          <div
+            className="h-full bg-emerald-500 rounded-full transition-all duration-300"
+            style={{ width: `${pct}%` }}
+          />
+        </div>
+        <span className="text-[10px] font-mono text-[var(--text3)] tabular-nums">{pct}%</span>
+      </div>
+    </div>
+  );
+});
+
+SeriesHubCard.displayName = 'SeriesHubCard';
+
 export const AuthorSeriesHubsView: React.FC<AuthorSeriesHubsViewProps> = memo(({
   books,
+  scrollElementRef,
   onSelectAuthor,
   onSelectSeries,
   onSelectBook,
@@ -178,107 +346,47 @@ export const AuthorSeriesHubsView: React.FC<AuthorSeriesHubsViewProps> = memo(({
       </div>
 
       {activeTab === 'authors' ? (
-        <>
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-            {visibleAuthors.map((hub) => {
-            const pct =
-              hub.books.length > 0 ? Math.round((hub.completed / hub.books.length) * 100) : 0;
-            const previewBooks = hub.books.slice(0, 4);
-            const remaining = Math.max(0, hub.books.length - previewBooks.length);
-
-            return (
-              <div
-                key={hub.name}
-                className="p-3.5 rounded-[20px] bg-[var(--surface)] border border-[var(--border)] hover:border-[var(--amber)]/45 flex flex-col justify-between gap-2.5 transition-colors"
-              >
-                {/* Header */}
+        authorHubs.length > 60 ? (
+          <VirtualizedCollection
+            items={authorHubs}
+            scrollElementRef={scrollElementRef}
+            mode="grid"
+            estimateRowHeight={158}
+            getLayout={getThreeColCardLayout}
+            getItemKey={(hub) => hub.name}
+            renderItem={(hub) => (
+              <AuthorHubCard
+                hub={hub}
+                onSelectAuthor={onSelectAuthor}
+                onSelectBook={onSelectBook}
+              />
+            )}
+          />
+        ) : (
+          <>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+              {visibleAuthors.map((hub) => (
+                <AuthorHubCard
+                  key={hub.name}
+                  hub={hub}
+                  onSelectAuthor={onSelectAuthor}
+                  onSelectBook={onSelectBook}
+                />
+              ))}
+            </div>
+            {visibleLimit < authorHubs.length && (
+              <div className="flex flex-col items-center pt-4 pb-2">
                 <button
                   type="button"
-                  onClick={() => onSelectAuthor(hub.name)}
-                  className="flex items-start justify-between gap-2 text-left group cursor-pointer"
+                  onClick={() => setVisibleLimit((v) => v + 24)}
+                  className="m3-press px-6 py-2 rounded-full bg-[var(--surface2)] hover:bg-[var(--surface3)] border border-[var(--amber-dim)] text-[var(--amber)] text-xs font-bold cursor-pointer"
                 >
-                  <div className="min-w-0">
-                    <h3 className="font-serif-title font-semibold text-[15px] text-[var(--text)] group-hover:text-[var(--amber)] transition-colors truncate leading-snug">
-                      {hub.name}
-                    </h3>
-                    <div className="flex items-center gap-1.5 text-[11px] text-[var(--text3)] mt-0.5 tabular-nums truncate">
-                      <span>
-                        {hub.books.length} {hub.books.length === 1 ? 'book' : 'books'}
-                      </span>
-                      <span aria-hidden="true">·</span>
-                      <span>{hub.totalPagesRead.toLocaleString()}p read</span>
-                      {hub.avgRating > 0 && (
-                        <>
-                          <span aria-hidden="true">·</span>
-                          <span className="inline-flex items-center gap-0.5 text-[var(--amber)] font-mono">
-                            <Star className="w-2.5 h-2.5 fill-[var(--amber)]" />
-                            {hub.avgRating.toFixed(1)}
-                          </span>
-                        </>
-                      )}
-                    </div>
-                  </div>
-
-                  <span className="text-[11px] font-mono font-semibold text-[var(--amber)] tabular-nums shrink-0 pt-0.5">
-                    {hub.completed}/{hub.books.length}
-                  </span>
+                  Show More Authors ({authorHubs.length - visibleLimit} remaining)
                 </button>
-
-                {/* Cover Strip + Right-Side View All Trigger */}
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-1.5 overflow-hidden">
-                    {previewBooks.map((b, idx) => (
-                      <MiniHubCover
-                        key={b.id}
-                        book={b}
-                        index={idx}
-                        onClick={() => onSelectBook(b)}
-                      />
-                    ))}
-                  </div>
-
-                  <button
-                    type="button"
-                    onClick={() => onSelectAuthor(hub.name)}
-                    title={`Show all ${hub.books.length} books by ${hub.name}`}
-                    className="h-[46px] min-w-[42px] px-2.5 rounded-[9px] bg-[var(--surface2)] hover:bg-[var(--amber)]/15 border border-[var(--border)] hover:border-[var(--amber)]/50 text-[var(--amber)] font-mono font-bold text-xs flex items-center justify-center shrink-0 cursor-pointer transition-colors"
-                  >
-                    {remaining > 0 ? (
-                      <span>+{remaining}</span>
-                    ) : (
-                      <ChevronRight className="w-4 h-4" />
-                    )}
-                  </button>
-                </div>
-
-                {/* Slim Completion Line */}
-                <div className="flex items-center gap-2 pt-0.5">
-                  <div className="flex-1 h-1 bg-[var(--surface3)] rounded-full overflow-hidden">
-                    <div
-                      className="h-full bg-[var(--amber)] rounded-full transition-all duration-300"
-                      style={{ width: `${pct}%` }}
-                    />
-                  </div>
-                  <span className="text-[10px] font-mono text-[var(--text3)] tabular-nums">
-                    {pct}%
-                  </span>
-                </div>
               </div>
-            );
-            })}
-          </div>
-          {visibleLimit < authorHubs.length && (
-            <div className="flex flex-col items-center pt-4 pb-2">
-              <button
-                type="button"
-                onClick={() => setVisibleLimit((v) => v + 24)}
-                className="m3-press px-6 py-2 rounded-full bg-[var(--surface2)] hover:bg-[var(--surface3)] border border-[var(--amber-dim)] text-[var(--amber)] text-xs font-bold cursor-pointer"
-              >
-                Show More Authors ({authorHubs.length - visibleLimit} remaining)
-              </button>
-            </div>
-          )}
-        </>
+            )}
+          </>
+        )
       ) : seriesHubs.length === 0 ? (
         <div className="p-10 rounded-[22px] bg-[var(--surface)] border border-[var(--border)] text-center space-y-2">
           <div className="w-12 h-12 rounded-2xl bg-[var(--surface2)] flex items-center justify-center mx-auto">
@@ -292,84 +400,33 @@ export const AuthorSeriesHubsView: React.FC<AuthorSeriesHubsViewProps> = memo(({
             here.
           </p>
         </div>
+      ) : seriesHubs.length > 60 ? (
+        <VirtualizedCollection
+          items={seriesHubs}
+          scrollElementRef={scrollElementRef}
+          mode="grid"
+          estimateRowHeight={158}
+          getLayout={getThreeColCardLayout}
+          getItemKey={(hub) => hub.name}
+          renderItem={(hub) => (
+            <SeriesHubCard
+              hub={hub}
+              onSelectSeries={onSelectSeries}
+              onSelectBook={onSelectBook}
+            />
+          )}
+        />
       ) : (
         <>
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-            {visibleSeries.map((hub) => {
-            const pct =
-              hub.books.length > 0 ? Math.round((hub.completed / hub.books.length) * 100) : 0;
-            const sortedBooks = hub.books
-              .slice()
-              .sort((a, b) => (a.seriesIndex || 99) - (b.seriesIndex || 99));
-            const previewBooks = sortedBooks.slice(0, 4);
-            const remaining = Math.max(0, sortedBooks.length - previewBooks.length);
-
-            return (
-              <div
+            {visibleSeries.map((hub) => (
+              <SeriesHubCard
                 key={hub.name}
-                className="p-3.5 rounded-[20px] bg-[var(--surface)] border border-[var(--border)] hover:border-[var(--amber)]/45 flex flex-col justify-between gap-2.5 transition-colors"
-              >
-                <button
-                  type="button"
-                  onClick={() => onSelectSeries(`series:${hub.name}`)}
-                  className="flex items-start justify-between gap-2 text-left group cursor-pointer"
-                >
-                  <div className="min-w-0">
-                    <h3 className="font-serif-title font-semibold text-[15px] text-[var(--text)] group-hover:text-[var(--amber)] transition-colors truncate flex items-center gap-1.5 leading-snug">
-                      <Layers className="w-3.5 h-3.5 text-[var(--amber)] shrink-0" />
-                      <span className="truncate">{hub.name}</span>
-                    </h3>
-                    <p className="text-[11px] text-[var(--text3)] mt-0.5 tabular-nums">
-                      {hub.books.length} {hub.books.length === 1 ? 'volume' : 'volumes'}
-                    </p>
-                  </div>
-                  <span className="inline-flex items-center gap-1 text-[11px] font-mono font-semibold text-emerald-500 tabular-nums shrink-0 pt-0.5">
-                    <CheckCircle2 className="w-3.5 h-3.5" />
-                    {hub.completed}/{hub.books.length}
-                  </span>
-                </button>
-
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-1.5 overflow-hidden">
-                    {previewBooks.map((b, idx) => (
-                      <MiniHubCover
-                        key={b.id}
-                        book={b}
-                        index={idx}
-                        badge={b.seriesIndex !== undefined ? `#${b.seriesIndex}` : undefined}
-                        onClick={() => onSelectBook(b)}
-                      />
-                    ))}
-                  </div>
-
-                  <button
-                    type="button"
-                    onClick={() => onSelectSeries(`series:${hub.name}`)}
-                    title={`Show all ${hub.books.length} volumes in ${hub.name}`}
-                    className="h-[46px] min-w-[42px] px-2.5 rounded-[9px] bg-[var(--surface2)] hover:bg-[var(--amber)]/15 border border-[var(--border)] hover:border-[var(--amber)]/50 text-[var(--amber)] font-mono font-bold text-xs flex items-center justify-center shrink-0 cursor-pointer transition-colors"
-                  >
-                    {remaining > 0 ? (
-                      <span>+{remaining}</span>
-                    ) : (
-                      <ChevronRight className="w-4 h-4" />
-                    )}
-                  </button>
-                </div>
-
-                <div className="flex items-center gap-2 pt-0.5">
-                  <div className="flex-1 h-1 bg-[var(--surface3)] rounded-full overflow-hidden">
-                    <div
-                      className="h-full bg-emerald-500 rounded-full transition-all duration-300"
-                      style={{ width: `${pct}%` }}
-                    />
-                  </div>
-                  <span className="text-[10px] font-mono text-[var(--text3)] tabular-nums">
-                    {pct}%
-                  </span>
-                </div>
-              </div>
-            );
-          })}
+                hub={hub}
+                onSelectSeries={onSelectSeries}
+                onSelectBook={onSelectBook}
+              />
+            ))}
           </div>
           {visibleLimit < seriesHubs.length && (
             <div className="flex flex-col items-center pt-4 pb-2">

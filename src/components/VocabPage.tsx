@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef, useCallback, memo } from 'react';
 import {
   ArrowLeft,
   Search,
@@ -17,6 +17,74 @@ import {
 } from 'lucide-react';
 import { VocabWord } from '../types/book';
 import { uid } from '../utils/storage';
+import { VirtualizedCollection, getTwoColCardLayout } from './VirtualizedCollection';
+
+const VocabWordCard: React.FC<{
+  item: VocabWord;
+  index: number;
+  onStudyCard: (index: number) => void;
+  onPronounce: (word: string) => void;
+  onDelete: (id: string) => void;
+}> = memo(({ item, index, onStudyCard, onPronounce, onDelete }) => (
+  <div className="m3-list-item-enter p-3.5 rounded-[20px] bg-[var(--surface)] border border-[var(--border)] hover:border-[var(--amber)]/45 flex items-start justify-between gap-3 text-xs transition-colors h-full">
+    <div className="space-y-1.5 min-w-0 flex-1">
+      <div className="flex items-center gap-2 flex-wrap">
+        <button
+          type="button"
+          onClick={() => onStudyCard(index)}
+          title="Study in Flashcards"
+          className="font-serif-title font-semibold text-base text-[var(--amber)] hover:underline cursor-pointer text-left"
+        >
+          {item.word}
+        </button>
+        {item.phonetic && (
+          <span className="text-[11px] text-[var(--text3)] font-mono">{item.phonetic}</span>
+        )}
+        {item.partOfSpeech && (
+          <span className="text-[11px] text-[var(--text3)] font-mono">
+            · {item.partOfSpeech}
+          </span>
+        )}
+        <button
+          type="button"
+          onClick={() => onPronounce(item.word)}
+          title="Pronounce"
+          className="p-1 rounded-full text-[var(--text3)] hover:text-[var(--amber)] hover:bg-[var(--surface2)] cursor-pointer"
+        >
+          <Volume2 className="w-3.5 h-3.5" />
+        </button>
+      </div>
+
+      <p className="text-[var(--text)] font-medium leading-relaxed text-xs sm:text-sm">
+        {item.definition}
+      </p>
+
+      {item.contextSentence && (
+        <p className="text-[11px] text-[var(--text2)] italic bg-[var(--surface2)]/75 p-2 rounded-xl">
+          “{item.contextSentence}”
+        </p>
+      )}
+
+      {item.bookTitle && (
+        <div className="text-[10px] text-[var(--text3)] flex items-center gap-1 pt-0.5">
+          <BookOpen className="w-3 h-3 text-[var(--amber)]" />
+          <span className="truncate">{item.bookTitle}</span>
+        </div>
+      )}
+    </div>
+
+    <button
+      type="button"
+      onClick={() => onDelete(item.id)}
+      title="Delete word"
+      className="m3-press w-8 h-8 rounded-full text-[var(--text3)] hover:text-red-500 hover:bg-red-500/10 flex items-center justify-center cursor-pointer shrink-0"
+    >
+      <Trash2 className="w-3.5 h-3.5" />
+    </button>
+  </div>
+));
+
+VocabWordCard.displayName = 'VocabWordCard';
 
 interface VocabPageProps {
   onBack: () => void;
@@ -24,6 +92,7 @@ interface VocabPageProps {
   onUpdateVocab: (words: VocabWord[]) => void;
   showToast: (msg: string) => void;
   initialTab?: 'flashcards' | 'list';
+  isActive?: boolean;
 }
 
 export const VocabPage: React.FC<VocabPageProps> = ({
@@ -32,12 +101,14 @@ export const VocabPage: React.FC<VocabPageProps> = ({
   onUpdateVocab,
   showToast,
   initialTab = 'flashcards',
+  isActive = true,
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [activeTab, setActiveTab] = useState<'flashcards' | 'list'>(initialTab);
   const [flashcardIndex, setFlashcardIndex] = useState(0);
   const [isFlipped, setIsFlipped] = useState(false);
   const [shuffleSeed, setShuffleSeed] = useState<number>(0);
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null);
 
   const [isAddingWord, setIsAddingWord] = useState(false);
   const [newWord, setNewWord] = useState('');
@@ -72,6 +143,7 @@ export const VocabPage: React.FC<VocabPageProps> = ({
   }, [filteredWords.length, flashcardIndex]);
 
   useEffect(() => {
+    if (!isActive) return;
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
       if (e.key === 'Escape') {
@@ -92,9 +164,9 @@ export const VocabPage: React.FC<VocabPageProps> = ({
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [activeTab, filteredWords.length, onBack]);
+  }, [isActive, activeTab, filteredWords.length, onBack]);
 
-  const handlePronounce = (word: string) => {
+  const handlePronounce = useCallback((word: string) => {
     if ('speechSynthesis' in window) {
       window.speechSynthesis.cancel();
       const utterance = new SpeechSynthesisUtterance(word);
@@ -103,17 +175,23 @@ export const VocabPage: React.FC<VocabPageProps> = ({
     } else {
       showToast('Speech synthesis not available in this browser');
     }
-  };
+  }, [showToast]);
 
   // Tombstone-safe word deletion
-  const handleDeleteWord = (id: string) => {
+  const handleDeleteWord = useCallback((id: string) => {
     const nowMs = Date.now();
     const updated = vocabWords.map((w) =>
       w.id === id ? { ...w, deletedAt: nowMs, updatedAt: nowMs } : w
     );
     onUpdateVocab(updated);
     showToast('Word removed from vocabulary vault');
-  };
+  }, [vocabWords, onUpdateVocab, showToast]);
+
+  const handleStudyCard = useCallback((idx: number) => {
+    setFlashcardIndex(idx);
+    setIsFlipped(false);
+    setActiveTab('flashcards');
+  }, []);
 
   const handleSaveNewWord = (e: React.FormEvent) => {
     e.preventDefault();
@@ -174,7 +252,10 @@ export const VocabPage: React.FC<VocabPageProps> = ({
     filteredWords.length > 0 ? Math.round(((flashcardIndex + 1) / filteredWords.length) * 100) : 0;
 
   return (
-    <div className="absolute inset-0 z-[25] bg-[var(--bg)] flex flex-col overflow-y-auto overscroll-contain select-none m3-animate-in">
+    <div
+      ref={scrollContainerRef}
+      className="absolute inset-0 z-[25] bg-[var(--bg)] flex flex-col overflow-y-auto overscroll-contain select-none m3-animate-in"
+    >
       {/* Compact M3 Top App Bar */}
       <header className="sticky top-0 z-40 h-14 bg-[var(--surface)]/92 backdrop-blur-md border-b border-[var(--border)] px-3 sm:px-6 flex items-center justify-between gap-3 shrink-0">
         <div className="flex items-center gap-2.5 min-w-0">
@@ -504,73 +585,24 @@ export const VocabPage: React.FC<VocabPageProps> = ({
             </div>
           </div>
         ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3 m3-animate-in">
-            {filteredWords.map((item, idx) => (
-              <div
-                key={item.id}
-                className="p-3.5 rounded-[20px] bg-[var(--surface)] border border-[var(--border)] hover:border-[var(--amber)]/45 flex items-start justify-between gap-3 text-xs transition-colors"
-              >
-                <div className="space-y-1.5 min-w-0 flex-1">
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setFlashcardIndex(idx);
-                        setIsFlipped(false);
-                        setActiveTab('flashcards');
-                      }}
-                      title="Study in Flashcards"
-                      className="font-serif-title font-semibold text-base text-[var(--amber)] hover:underline cursor-pointer text-left"
-                    >
-                      {item.word}
-                    </button>
-                    {item.phonetic && (
-                      <span className="text-[11px] text-[var(--text3)] font-mono">{item.phonetic}</span>
-                    )}
-                    {item.partOfSpeech && (
-                      <span className="text-[11px] text-[var(--text3)] font-mono">
-                        · {item.partOfSpeech}
-                      </span>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => handlePronounce(item.word)}
-                      title="Pronounce"
-                      className="p-1 rounded-full text-[var(--text3)] hover:text-[var(--amber)] hover:bg-[var(--surface2)] cursor-pointer"
-                    >
-                      <Volume2 className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-
-                  <p className="text-[var(--text)] font-medium leading-relaxed text-xs sm:text-sm">
-                    {item.definition}
-                  </p>
-
-                  {item.contextSentence && (
-                    <p className="text-[11px] text-[var(--text2)] italic bg-[var(--surface2)]/75 p-2 rounded-xl">
-                      “{item.contextSentence}”
-                    </p>
-                  )}
-
-                  {item.bookTitle && (
-                    <div className="text-[10px] text-[var(--text3)] flex items-center gap-1 pt-0.5">
-                      <BookOpen className="w-3 h-3 text-[var(--amber)]" />
-                      <span className="truncate">{item.bookTitle}</span>
-                    </div>
-                  )}
-                </div>
-
-                <button
-                  type="button"
-                  onClick={() => handleDeleteWord(item.id)}
-                  title="Delete word"
-                  className="w-8 h-8 rounded-full text-[var(--text3)] hover:text-red-500 hover:bg-red-500/10 flex items-center justify-center cursor-pointer shrink-0"
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                </button>
-              </div>
-            ))}
-          </div>
+          <VirtualizedCollection
+            items={filteredWords}
+            scrollElementRef={scrollContainerRef}
+            mode="grid"
+            estimateRowHeight={144}
+            getLayout={getTwoColCardLayout}
+            unvirtualizedClassName="grid grid-cols-1 md:grid-cols-2 gap-3 m3-animate-in"
+            getItemKey={(item) => item.id}
+            renderItem={(item, idx) => (
+              <VocabWordCard
+                item={item}
+                index={idx}
+                onStudyCard={handleStudyCard}
+                onPronounce={handlePronounce}
+                onDelete={handleDeleteWord}
+              />
+            )}
+          />
         )}
       </div>
     </div>

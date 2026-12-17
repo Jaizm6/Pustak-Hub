@@ -1,4 +1,5 @@
 import { BackupSnapshotRecord, PustakSyncPayload } from '../types/sync';
+import { parseJsonOffThread, stringifyJsonOffThread } from './jsonWorker';
 
 export interface EncryptedBackupEnvelope {
   format: 'pustak-aes-256-gcm-v1';
@@ -38,7 +39,7 @@ function base64ToBytes(b64: string): Uint8Array {
 
 export async function computePayloadHash(payload: PustakSyncPayload): Promise<string> {
   // Hash canonical library content (exclude volatile payload.updatedAt so identical state has identical hash)
-  const canonical = JSON.stringify({
+  const canonical = await stringifyJsonOffThread({
     books: payload.books,
     shelves: payload.shelves,
     vocabWords: payload.vocabWords,
@@ -119,7 +120,7 @@ export async function encryptBackupString(plaintext: string, password: string): 
 }
 
 export async function decryptBackupString(rawJson: string, password: string): Promise<string> {
-  const parsed = JSON.parse(rawJson) as Partial<EncryptedBackupEnvelope>;
+  const parsed = await parseJsonOffThread<Partial<EncryptedBackupEnvelope>>(rawJson);
   if (parsed?.format !== 'pustak-aes-256-gcm-v1' || !parsed.salt || !parsed.iv || !parsed.ciphertext) {
     return rawJson;
   }

@@ -44,6 +44,7 @@ import { coverGradientClasses } from './BookCardGrid';
 import { M3ExpressiveLoader } from './M3Shapes';
 import { OpenBookMenu } from './OpenBookMenu';
 import type { ShowToastFn } from './UpdateProgressSheet';
+import { getLiveBookNotes, migrateBookLegacyNotes } from '../utils/bookNotes';
 import { TrackTabPanel } from './bookDetail/TrackTabPanel';
 import { NotesTabPanel } from './bookDetail/NotesTabPanel';
 import { QuotesTabPanel } from './bookDetail/QuotesTabPanel';
@@ -61,11 +62,13 @@ export interface BookDetailPageProps {
   onDeleteBook: (id: string) => void;
   onEditBook?: (book: Book, options?: { focusSection?: 'links' }) => void;
   onSelectRelatedBook?: (book: Book) => void;
+  onSelectBook?: (book: Book, options?: { initialTab?: BookDetailTab; initialNoteId?: string }) => void;
   onFilterByAuthor?: (author: string) => void;
   onFilterBySeries?: (series: string) => void;
   showToast: ShowToastFn;
   shelves?: Shelf[];
   initialTab?: BookDetailTab;
+  initialNoteId?: string | null;
 }
 
 const STATUS_LABELS: Record<BookStatus, string> = {
@@ -84,11 +87,13 @@ export const BookDetailPage: React.FC<BookDetailPageProps> = ({
   onDeleteBook,
   onEditBook,
   onSelectRelatedBook,
+  onSelectBook,
   onFilterByAuthor,
   onFilterBySeries,
   showToast,
   shelves = [],
   initialTab,
+  initialNoteId = null,
 }) => {
   const [activeTab, setActiveTab] = useState<BookDetailTab>(
     () => initialTab ?? loadBookDetailSessionTab()
@@ -128,6 +133,14 @@ export const BookDetailPage: React.FC<BookDetailPageProps> = ({
       return next;
     });
   }, []);
+
+  useEffect(() => {
+    if (initialTab) {
+      handleSelectTab(initialTab);
+    } else if (initialNoteId) {
+      handleSelectTab('notes');
+    }
+  }, [initialTab, initialNoteId, handleSelectTab]);
 
   useEffect(() => {
     setIsConfirmingDelete(false);
@@ -321,6 +334,22 @@ export const BookDetailPage: React.FC<BookDetailPageProps> = ({
     });
     return ids.size;
   }, [book.highlights, book.quotes]);
+
+  const notesCount = useMemo(
+    () => getLiveBookNotes(migrateBookLegacyNotes(book).book.noteItems).length,
+    [book]
+  );
+
+  const handleNavigateBook = useCallback(
+    (targetBook: Book, opts?: { initialTab?: BookDetailTab; initialNoteId?: string }) => {
+      if (onSelectBook) {
+        onSelectBook(targetBook, opts);
+      } else {
+        onSelectRelatedBook?.(targetBook);
+      }
+    },
+    [onSelectBook, onSelectRelatedBook]
+  );
 
   // Memoized handlers so React.memo tab panels never re-render when switching tabs
   const handleStatusChange = useCallback(
@@ -824,6 +853,11 @@ export const BookDetailPage: React.FC<BookDetailPageProps> = ({
                   }`}
                 >
                   <span>{tab.label}</span>
+                  {tab.id === 'notes' && notesCount > 0 && (
+                    <span className="text-[10px] font-mono tabular-nums opacity-75">
+                      {notesCount}
+                    </span>
+                  )}
                   {tab.id === 'quotes' && quotesCount > 0 && (
                     <span className="text-[10px] font-mono tabular-nums opacity-75">
                       {quotesCount}
@@ -874,7 +908,10 @@ export const BookDetailPage: React.FC<BookDetailPageProps> = ({
             {visitedTabs.has('notes') && (
               <NotesTabPanel
                 book={book}
+                allBooks={allBooks}
+                initialNoteId={initialNoteId}
                 onUpdateBook={onUpdateBook}
+                onSelectBook={handleNavigateBook}
                 showToast={showToast}
               />
             )}

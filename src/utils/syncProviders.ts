@@ -7,6 +7,7 @@ import {
 } from '../types/sync';
 import { mergePustakData } from './syncMerge';
 import { apiUrl } from './apiBase';
+import { parseJsonOffThread, stringifyJsonOffThread } from './jsonWorker';
 import {
   computePayloadHash,
   decryptBackupString,
@@ -123,13 +124,16 @@ function countLiveBooks(books: unknown[]): number {
   return books.filter((b) => b && typeof b === 'object' && !(b as { deletedAt?: unknown }).deletedAt).length;
 }
 
-function parseRemotePayload(rawText: string, providerName: string): RemoteFetchOutcome {
+async function parseRemotePayloadAsync(
+  rawText: string,
+  providerName: string
+): Promise<RemoteFetchOutcome> {
   if (!rawText || !rawText.trim()) {
     return { status: 'ERROR', reason: `${providerName}: remote sync file is empty or unreadable.` };
   }
   let parsed: unknown;
   try {
-    parsed = JSON.parse(rawText);
+    parsed = await parseJsonOffThread<unknown>(rawText);
   } catch {
     return { status: 'ERROR', reason: `${providerName}: remote sync file contains invalid JSON.` };
   }
@@ -624,7 +628,7 @@ export async function syncWithProvider(
           } else {
             try {
               const plainText = await decryptBackupString(downloadedText, gdrivePassphrase);
-              const parsed = parseRemotePayload(plainText, providerName);
+              const parsed = await parseRemotePayloadAsync(plainText, providerName);
               remoteOutcome =
                 parsed.status === 'FOUND'
                   ? { status: 'FOUND', payload: parsed.payload, rawText: downloadedText }
@@ -634,7 +638,7 @@ export async function syncWithProvider(
             }
           }
         } else {
-          remoteOutcome = parseRemotePayload(downloadedText, providerName);
+          remoteOutcome = await parseRemotePayloadAsync(downloadedText, providerName);
         }
       }
     } catch (err: unknown) {
@@ -656,7 +660,7 @@ export async function syncWithProvider(
       } else if (dl.status === 'ERROR') {
         remoteOutcome = { status: 'ERROR', reason: dl.reason };
       } else {
-        remoteOutcome = parseRemotePayload(dl.text, providerName);
+        remoteOutcome = await parseRemotePayloadAsync(dl.text, providerName);
       }
     } catch (err: unknown) {
       remoteOutcome = {
@@ -697,7 +701,7 @@ export async function syncWithProvider(
           reason: `${providerName}: download failed (HTTP ${getRes.status}).`,
         };
       } else {
-        remoteOutcome = parseRemotePayload(getRes.text, providerName);
+        remoteOutcome = await parseRemotePayloadAsync(getRes.text, providerName);
       }
     } catch (err: unknown) {
       remoteOutcome = {
@@ -725,12 +729,14 @@ export async function syncWithProvider(
           const fileHandle = await localDirHandle.getFileHandle('pustak-sync-state.json');
           const file = await fileHandle.getFile();
           const text = await file.text();
-          remoteOutcome = parseRemotePayload(text, providerName);
+          remoteOutcome = await parseRemotePayloadAsync(text, providerName);
         }
       } else {
         const mirrorStr = localStorage.getItem('pustak_local_sync_mirror_v1');
         remoteOutcome =
-          mirrorStr === null ? { status: 'NOT_FOUND' } : parseRemotePayload(mirrorStr, providerName);
+          mirrorStr === null
+            ? { status: 'NOT_FOUND' }
+            : await parseRemotePayloadAsync(mirrorStr, providerName);
       }
     } catch (err: unknown) {
       if ((err as { name?: string })?.name === 'NotFoundError') {
@@ -773,7 +779,7 @@ export async function syncWithProvider(
           reason: `${providerName}: download failed (HTTP ${getRes.status}).`,
         };
       } else {
-        remoteOutcome = parseRemotePayload(getRes.text, providerName);
+        remoteOutcome = await parseRemotePayloadAsync(getRes.text, providerName);
       }
     } catch (err: unknown) {
       remoteOutcome = {
@@ -850,8 +856,9 @@ export async function syncWithProvider(
       if (!gdrivePassphrase || gdrivePassphrase.length < 4) {
         throw new Error('SYNC_PASSPHRASE_REQUIRED');
       }
+      const serializedMerged = await stringifyJsonOffThread(mergedPayload);
       const encryptedBody = await encryptBackupString(
-        JSON.stringify(mergedPayload),
+        serializedMerged,
         gdrivePassphrase
       );
       const uploadedId = await gdriveUploadFile(
@@ -865,7 +872,8 @@ export async function syncWithProvider(
         credentials: { ...prev.credentials, gdriveSyncFileId: uploadedId },
       }));
     } else if (providerId === 'dropbox') {
-      await dropboxUpload(dropboxToken, dropboxSyncPath, JSON.stringify(mergedPayload));
+      const serializedMerged = await stringifyJsonOffThread(mergedPayload);
+      await dropboxUpload(dropboxToken, dropboxSyncPath, serializedMerged);
     } else if (providerId === 'webdav' || providerId === 'mega') {
       const mkcolRes = await remoteStorageRequest(
         `${webdavBase}/${webdavFolderPrefix}`,
@@ -875,21 +883,23 @@ export async function syncWithProvider(
       if (!mkcolRes.ok && ![301, 405, 409].includes(mkcolRes.status)) {
         throw new Error(`${providerName}: folder creation failed (HTTP ${mkcolRes.status}).`);
       }
+      const serializedMerged = await stringifyJsonOffThread(mergedPayload);
       const putRes = await remoteStorageRequest(
         webdavTargetUrl,
         'PUT',
         { ...webdavAuthHeader, 'Content-Type': 'application/json' },
-        JSON.stringify(mergedPayload)
+        serializedMerged
       );
       if (!putRes.ok) {
         throw new Error(`${providerName}: upload returned HTTP ${putRes.status}.`);
       }
     } else if (providerId === 'local_folder') {
       if (localDirHandle) {
+        const serializedPretty = await stringifyJsonOffThread(mergedPayload, 2);
         const wrote = await writeFileToDirectoryHandle(
           localDirHandle,
           'pustak-sync-state.json',
-          JSON.stringify(mergedPayload, null, 2)
+          serializedPretty
         );
         if (!wrote) {
           throw new Error(`${providerName}: failed to write sync file to folder.`);
@@ -898,7 +908,7 @@ export async function syncWithProvider(
         await remoteStorageFallbackSync(mergedPayload, options?.pullOnly);
       }
     } else if (providerId === 's3') {
-      const bodyStr = JSON.stringify(mergedPayload);
+      const bodyStr = await stringifyJsonOffThread(mergedPayload);
       const putSigned = await signS3Request(
         'PUT',
         s3Endpoint,
@@ -960,7 +970,7 @@ export async function backupToProvider(
     return { skippedUnchanged: true };
   }
 
-  const plainJson = JSON.stringify(payload, null, 2);
+  const plainJson = await stringifyJsonOffThread(payload, 2);
   const syncPassphrase = (loadSyncRules().syncPassphrase || '').trim();
   const effectivePassword =
     backupRules.encryptWithPassword && backupRules.encryptionPassword
@@ -1163,7 +1173,7 @@ export async function restoreFromProvider(
     ? await decryptBackupString(rawText, effectivePass)
     : rawText;
 
-  const parsed = JSON.parse(decodedText) as PustakSyncPayload;
+  const parsed = await parseJsonOffThread<PustakSyncPayload>(decodedText);
   if (!parsed || !Array.isArray(parsed.books)) {
     throw new Error('Cloud file is not a valid Pustak Hub backup.');
   }
