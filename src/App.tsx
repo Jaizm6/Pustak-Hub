@@ -24,9 +24,11 @@ import {
   getIdbLibraryLoadFailure,
   getLatestSafetySnapshot,
   restoreFromLatestSafetySnapshot,
+  createPreChangeSafetySnapshot,
+  runLockedLibraryReplace,
   type SafetySnapshotSummary,
 } from './utils/storage';
-import { deleteBookFile } from './utils/fileStore';
+import { deleteBookAssets, deleteBookFile } from './utils/fileStore';
 import { isManualCover } from './utils/coverMaintenance';
 import { cleanupCachedReaderFiles } from './utils/externalOpener';
 import { Book, ReadingGoal, ThemeMode, VocabWord, Shelf, ShelfListItem } from './types/book';
@@ -59,6 +61,7 @@ import {
 } from './utils/linkSheetStore';
 import { M3ShapeBadge, M3ExpressiveLoader } from './components/M3Shapes';
 import type { ScreenView } from './components/SettingsModal';
+import type { QuickImportCommitPayload } from './components/AddBookModal';
 import { AuthProvider } from './context/AuthContext';
 import { Toast } from './components/Toast';
 import {
@@ -82,7 +85,7 @@ import {
   recordFirstBookOpenIfPending,
   setActiveScreenName,
 } from './utils/diagnosticsCapture';
-import { registerSensitiveDiagnosticTerms } from './utils/logger';
+import { logger, registerSensitiveDiagnosticTerms } from './utils/logger';
 import { runLightStartupHealthCheck } from './utils/diagnosticsHealth';
 import { applyPerformanceModeToDom, loadPerformanceMode } from './utils/performanceMode';
 import type { HealthReportLine } from './utils/libraryHealthCheck';
@@ -198,7 +201,7 @@ function PustakHubAppContent() {
 
   // Modals state
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
-  const [addModalInitialTab, setAddModalInitialTab] = useState<'manual' | 'ingest'>('manual');
+  const [addModalInitialTab, setAddModalInitialTab] = useState<'manual' | 'ingest' | 'lookup' | 'ai'>('lookup');
   const [addModalInitialFiles, setAddModalInitialFiles] = useState<File[]>([]);
   const [addModalFocusSection, setAddModalFocusSection] = useState<'links' | null>(null);
   const [editingBook, setEditingBook] = useState<Book | null>(null);
@@ -1490,6 +1493,88 @@ function PustakHubAppContent() {
     setBooks((prev) => dedupeBooksById([...stamped, ...prev]));
   };
 
+  const handleCommitQuickImport = useCallback(
+    async (payload: QuickImportCommitPayload) => {
+      const prevState = latestLibraryStateRef.current;
+      const prevBooks = prevState.books.slice();
+      const prevShelves = prevState.shelves.slice();
+
+      try {
+        await createPreChangeSafetySnapshot('quick_book_import');
+      } catch {
+        // Best effort snapshot; do not block import if quota tight
+      }
+
+      const nowIso = new Date().toISOString();
+      const stamped = payload.addedBooks.map((b) => ensureBookTimestamp(b, nowIso));
+      const curatedShelfId = payload.curatedShelf?.id;
+      const linkedExistingSet = new Set(payload.linkedExistingBookIds || []);
+
+      const updatedExistingBooks =
+        curatedShelfId && linkedExistingSet.size > 0
+          ? prevBooks.map((b) => {
+              if (!linkedExistingSet.has(b.id)) return b;
+              const existingShelves = b.shelves || [];
+              if (existingShelves.includes(curatedShelfId)) return b;
+              return { ...b, shelves: [...existingShelves, curatedShelfId], updatedAt: nowIso };
+            })
+          : prevBooks;
+
+      const nextBooks = dedupeBooksById([...stamped, ...updatedExistingBooks]);
+      const nextShelves = payload.curatedShelf ? [...prevShelves, payload.curatedShelf] : prevShelves;
+
+      setBooks(nextBooks);
+      if (payload.curatedShelf) {
+        setShelves(nextShelves);
+      }
+
+      logger.info(
+        'ui',
+        'BOOK_IMPORT_OK',
+        `Imported ${stamped.length} book(s), skipped ${payload.skippedDuplicates} duplicate(s), ${payload.errorsCount} error(s)`,
+        {
+          addedCount: stamped.length,
+          skippedDuplicates: payload.skippedDuplicates,
+          errorsCount: payload.errorsCount,
+          coversLocalCount: payload.coversLocalCount,
+          hasCuratedList: Boolean(payload.curatedShelf),
+          durationMs: payload.durationMs,
+        }
+      );
+
+      const summary = `Added ${stamped.length}, skipped ${payload.skippedDuplicates} duplicates, ${payload.errorsCount} errors`;
+      showToast(summary, {
+        durationMs: 9000,
+        actionLabel: 'Undo',
+        onAction: () => {
+          const addedIds = stamped.map((b) => b.id);
+          void runLockedLibraryReplace('undo_quick_book_import', () => ({
+            books: prevBooks,
+            shelves: prevShelves,
+            vocabWords: prevState.customVocabWords,
+            readingGoal: prevState.readingGoal,
+            theme: prevState.theme,
+          }))
+            .then(() => {
+              setBooks(prevBooks);
+              setShelves(prevShelves);
+              void Promise.all(addedIds.map((id) => deleteBookAssets(id)));
+              logger.info('ui', 'BOOK_IMPORT_UNDO', 'Undid quick book import batch', {
+                revertedCount: addedIds.length,
+              });
+              showToast(`Undid import of ${addedIds.length} book${addedIds.length === 1 ? '' : 's'}`);
+            })
+            .catch(() => {
+              setBooks(prevBooks);
+              setShelves(prevShelves);
+              showToast('Import undone');
+            });
+        },
+      });
+    },
+    [showToast]
+  );
+
   const handleSelectBook = useCallback(
     (book: Book, options?: { initialTab?: BookDetailTab; initialNoteId?: string | null }) => {
       markBookOpenStart();
@@ -1577,7 +1662,7 @@ function PustakHubAppContent() {
   const handleOpenAddManual = useCallback(() => {
     setEditingBook(null);
     setAddModalFocusSection(null);
-    setAddModalInitialTab('manual');
+    setAddModalInitialTab('lookup');
     setAddModalInitialFiles([]);
     setIsAddModalOpen(true);
   }, []);
@@ -2787,11 +2872,13 @@ function PustakHubAppContent() {
               }}
               onSaveBook={handleSaveBook}
               onImportBooks={handleImportBooks}
+              onCommitQuickImport={handleCommitQuickImport}
               editingBook={editingBook}
               initialTab={addModalInitialTab}
               initialFiles={addModalInitialFiles}
               initialFocusSection={addModalFocusSection}
               shelves={activeShelves}
+              libraryBooks={books}
               showToast={showToast}
             />
           </Suspense>

@@ -781,6 +781,320 @@ app.post('/api/proxy/remote-storage', largeJsonParser, async (req, res) => {
   }
 });
 
+// Strict allowlisted proxy for Open Library & Google Books public APIs and covers only
+const BOOK_PROXY_TIMEOUT_MS = 8_000;
+const BOOK_API_MAX_BYTES = 1 * 1024 * 1024;
+const BOOK_COVER_MAX_BYTES = 3 * 1024 * 1024;
+const BOOK_PROXY_USER_AGENT = 'PustakHub/1.0 (Personal Library Metadata Lookup)';
+const ALLOWED_RASTER_IMAGE_TYPES = new Set([
+  'image/jpeg',
+  'image/jpg',
+  'image/png',
+  'image/webp',
+  'image/gif',
+]);
+
+function isAllowlistedBookApiUrl(rawUrl: string): URL | null {
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== 'https:') return null;
+    if (parsed.port && parsed.port !== '443') return null;
+    if (parsed.username || parsed.password) return null;
+    const host = parsed.hostname.toLowerCase();
+    if (host === 'www.googleapis.com') {
+      return parsed.pathname.startsWith('/books/v1/') ? parsed : null;
+    }
+    if (host === 'openlibrary.org') {
+      const p = parsed.pathname;
+      if (
+        p === '/search.json' ||
+        p === '/api/books' ||
+        p.startsWith('/isbn/') ||
+        p.startsWith('/works/') ||
+        p.startsWith('/books/')
+      ) {
+        return parsed;
+      }
+      return null;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function isAllowlistedBookCoverUrl(rawUrl: string): URL | null {
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== 'https:') return null;
+    if (parsed.port && parsed.port !== '443') return null;
+    if (parsed.username || parsed.password) return null;
+    const host = parsed.hostname.toLowerCase();
+    if (host === 'covers.openlibrary.org') {
+      return parsed.pathname.startsWith('/b/') ? parsed : null;
+    }
+    if (host === 'books.google.com') {
+      return parsed.pathname === '/books/content' || parsed.pathname === '/books/publisher/content'
+        ? parsed
+        : null;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function fetchPinnedBookAsset(params: {
+  url: URL;
+  address: string;
+  family: 4 | 6;
+  maxBytes: number;
+  accept: string;
+}): Promise<{
+  status: number;
+  headers: Record<string, string | string[] | undefined>;
+  body: Buffer;
+}> {
+  return new Promise((resolve, reject) => {
+    const controller = new AbortController();
+    let settled = false;
+    const done = (fn: () => void) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timeoutId);
+      fn();
+    };
+
+    const timeoutId = setTimeout(() => {
+      controller.abort();
+      done(() => reject(new RemoteProxyError('TIMEOUT')));
+    }, BOOK_PROXY_TIMEOUT_MS);
+
+    const req = https.request(
+      {
+        protocol: 'https:',
+        hostname: params.url.hostname,
+        port: 443,
+        path: `${params.url.pathname}${params.url.search}`,
+        method: 'GET',
+        headers: {
+          Accept: params.accept,
+          'User-Agent': BOOK_PROXY_USER_AGENT,
+        },
+        signal: controller.signal,
+        servername: net.isIP(params.url.hostname) ? undefined : params.url.hostname,
+        rejectUnauthorized: true,
+        lookup: (_host, options, callback) => {
+          if (options && (options as { all?: boolean }).all) {
+            (
+              callback as unknown as (
+                err: NodeJS.ErrnoException | null,
+                addresses: Array<{ address: string; family: number }>
+              ) => void
+            )(null, [{ address: params.address, family: params.family }]);
+            return;
+          }
+          callback(null, params.address, params.family);
+        },
+      },
+      (upstreamRes) => {
+        const statusCode = upstreamRes.statusCode ?? 502;
+        if (statusCode >= 300 && statusCode < 400) {
+          upstreamRes.destroy();
+          done(() =>
+            resolve({
+              status: statusCode,
+              headers: upstreamRes.headers,
+              body: Buffer.alloc(0),
+            })
+          );
+          return;
+        }
+
+        const contentLengthHeader = upstreamRes.headers['content-length'];
+        if (contentLengthHeader) {
+          const declaredBytes = Number(contentLengthHeader);
+          if (Number.isFinite(declaredBytes) && declaredBytes > params.maxBytes) {
+            upstreamRes.destroy();
+            req.destroy();
+            done(() => reject(new RemoteProxyError('RESPONSE_TOO_LARGE')));
+            return;
+          }
+        }
+
+        const chunks: Buffer[] = [];
+        let totalBytes = 0;
+
+        upstreamRes.on('data', (chunk: Buffer | string) => {
+          const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+          totalBytes += buf.length;
+          if (totalBytes > params.maxBytes) {
+            upstreamRes.destroy();
+            req.destroy();
+            done(() => reject(new RemoteProxyError('RESPONSE_TOO_LARGE')));
+            return;
+          }
+          chunks.push(buf);
+        });
+
+        upstreamRes.on('end', () => {
+          done(() =>
+            resolve({
+              status: statusCode,
+              headers: upstreamRes.headers,
+              body: Buffer.concat(chunks, totalBytes),
+            })
+          );
+        });
+
+        upstreamRes.on('error', () => {
+          done(() => reject(new RemoteProxyError(controller.signal.aborted ? 'TIMEOUT' : 'UPSTREAM_FAILED')));
+        });
+      }
+    );
+
+    req.on('error', () => {
+      done(() => reject(new RemoteProxyError(controller.signal.aborted ? 'TIMEOUT' : 'UPSTREAM_FAILED')));
+    });
+
+    req.end();
+  });
+}
+
+async function fetchAllowlistedWithValidatedRedirects(
+  rawUrl: string,
+  allowlistCheck: (candidate: string) => URL | null,
+  maxBytes: number,
+  accept: string
+): Promise<{ status: number; contentType: string; body: Buffer }> {
+  let currentUrl = rawUrl;
+  for (let hop = 0; hop <= 2; hop += 1) {
+    const allowed = allowlistCheck(currentUrl);
+    if (!allowed) {
+      throw new RemoteProxyError(hop === 0 ? 'BLOCKED_ADDRESS' : 'REDIRECT_BLOCKED');
+    }
+    const resolved = await resolvePublicRemoteTarget(allowed.toString());
+    const res = await fetchPinnedBookAsset({
+      url: resolved.url,
+      address: resolved.address,
+      family: resolved.family,
+      maxBytes,
+      accept,
+    });
+    if (res.status >= 300 && res.status < 400) {
+      const locationHeader = res.headers['location'];
+      const nextLoc = Array.isArray(locationHeader) ? locationHeader[0] : locationHeader;
+      if (!nextLoc || hop === 2) {
+        throw new RemoteProxyError('REDIRECT_BLOCKED');
+      }
+      currentUrl = new URL(nextLoc, allowed).toString();
+      continue;
+    }
+    const rawCt = res.headers['content-type'];
+    const ct = (Array.isArray(rawCt) ? rawCt[0] : rawCt || '').split(';')[0].trim().toLowerCase();
+    return { status: res.status, contentType: ct, body: res.body };
+  }
+  throw new RemoteProxyError('REDIRECT_BLOCKED');
+}
+
+app.post('/api/proxy/book-api', geminiJsonParser, async (req, res) => {
+  try {
+    if (!req.body || typeof req.body !== 'object' || Array.isArray(req.body)) {
+      return res.status(400).json({ error: 'Invalid request body.' });
+    }
+    const url = str(req.body.url, 1200, true);
+    if (!url) {
+      return res.status(400).json({ error: 'Valid HTTPS URL is required.' });
+    }
+    if (!isAllowlistedBookApiUrl(url)) {
+      return res.status(403).json({
+        error: 'Only Open Library and Google Books HTTPS endpoints are allowed.',
+      });
+    }
+
+    const upstream = await fetchAllowlistedWithValidatedRedirects(
+      url,
+      isAllowlistedBookApiUrl,
+      BOOK_API_MAX_BYTES,
+      'application/json'
+    );
+
+    if (upstream.status === 429) {
+      return res.status(429).json({ error: 'Book catalog rate limit reached. Try again shortly.' });
+    }
+    if (upstream.status < 200 || upstream.status >= 300) {
+      return res.status(502).json({ error: 'Book catalog lookup failed.' });
+    }
+    if (
+      upstream.contentType &&
+      !upstream.contentType.includes('json') &&
+      !upstream.contentType.includes('javascript')
+    ) {
+      return res.status(502).json({ error: 'Unexpected non-JSON response from book catalog.' });
+    }
+
+    let parsedJson: unknown;
+    try {
+      parsedJson = JSON.parse(upstream.body.toString('utf8'));
+    } catch {
+      return res.status(502).json({ error: 'Invalid JSON returned by book catalog.' });
+    }
+    return res.status(200).json({ ok: true, data: parsedJson });
+  } catch (err: unknown) {
+    if (err instanceof RemoteProxyError) {
+      const mapped = REMOTE_PROXY_ERROR_RESPONSES[err.code];
+      return res.status(mapped.status).json({ error: mapped.message });
+    }
+    logServerError('Book API Proxy Error', err);
+    return res.status(500).json({ error: 'Book lookup proxy failed.' });
+  }
+});
+
+app.post('/api/proxy/book-cover', geminiJsonParser, async (req, res) => {
+  try {
+    if (!req.body || typeof req.body !== 'object' || Array.isArray(req.body)) {
+      return res.status(400).json({ error: 'Invalid request body.' });
+    }
+    const url = str(req.body.url, 1200, true);
+    if (!url) {
+      return res.status(400).json({ error: 'Valid HTTPS cover URL is required.' });
+    }
+    if (!isAllowlistedBookCoverUrl(url)) {
+      return res.status(403).json({
+        error: 'Only Open Library and Google Books cover URLs can be proxied.',
+      });
+    }
+
+    const upstream = await fetchAllowlistedWithValidatedRedirects(
+      url,
+      isAllowlistedBookCoverUrl,
+      BOOK_COVER_MAX_BYTES,
+      'image/*'
+    );
+
+    if (upstream.status < 200 || upstream.status >= 300) {
+      return res.status(502).json({ error: 'Cover image unavailable.' });
+    }
+    if (!ALLOWED_RASTER_IMAGE_TYPES.has(upstream.contentType) || upstream.body.length < 100) {
+      return res.status(502).json({ error: 'Invalid cover image response.' });
+    }
+
+    const normalizedMime = upstream.contentType === 'image/jpg' ? 'image/jpeg' : upstream.contentType;
+    return res.status(200).json({
+      ok: true,
+      contentType: normalizedMime,
+      dataUrl: `data:${normalizedMime};base64,${upstream.body.toString('base64')}`,
+    });
+  } catch (err: unknown) {
+    if (err instanceof RemoteProxyError) {
+      const mapped = REMOTE_PROXY_ERROR_RESPONSES[err.code];
+      return res.status(mapped.status).json({ error: mapped.message });
+    }
+    logServerError('Book Cover Proxy Error', err);
+    return res.status(500).json({ error: 'Cover proxy failed.' });
+  }
+});
+
 // Vite server middleware setup in dev mode or static serve in production
 async function startServer() {
   const PORT = Number(process.env.PORT || 3000);
