@@ -1,4 +1,4 @@
-import { Book, BookHighlight, BookNote, Quote, ReadingGoal, Shelf, ShelfListItem, VocabWord } from '../types/book';
+import { Book, BookHighlight, BookNote, ProgressLogEntry, Quote, ReadingGoal, Shelf, ShelfListItem, VocabWord } from '../types/book';
 import { CURRENT_SYNC_PAYLOAD_VERSION, PustakSyncPayload, SyncConflictRecord } from '../types/sync';
 import { mergeBookSources, normalizeBookSource } from './bookSources';
 import { mergeBookNoteItems } from './bookNotes';
@@ -7,6 +7,38 @@ import { generateUuidV4, runLockedLibraryReplace } from './storage';
 
 const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
 const CONFLICT_WINDOW_MS = 5 * 60 * 1000;
+const MAX_PROGRESS_LOG = 30;
+const DANGEROUS_MERGE_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+function preserveUnknownFields<T extends object>(winner: T, loser: T): T {
+  const winnerRec = winner as Record<string, unknown>;
+  const loserRec = loser as Record<string, unknown>;
+  let extras: Record<string, unknown> | null = null;
+  for (const key of Object.keys(loserRec)) {
+    if (DANGEROUS_MERGE_KEYS.has(key)) continue;
+    if (!(key in winnerRec) || winnerRec[key] === undefined) {
+      if (!extras) extras = {};
+      extras[key] = loserRec[key];
+    }
+  }
+  return extras ? ({ ...extras, ...winner } as T) : winner;
+}
+
+function mergeProgressLogs(
+  localLog?: ProgressLogEntry[],
+  remoteLog?: ProgressLogEntry[]
+): ProgressLogEntry[] | undefined {
+  if (!Array.isArray(localLog) && !Array.isArray(remoteLog)) return undefined;
+  const byKey = new Map<string, ProgressLogEntry>();
+  for (const entry of [...(localLog || []), ...(remoteLog || [])]) {
+    if (!entry || typeof entry !== 'object') continue;
+    const key = `${entry.at}|${entry.from}|${entry.to}|${entry.status}`;
+    if (!byKey.has(key)) byKey.set(key, entry);
+  }
+  return Array.from(byKey.values())
+    .sort((a, b) => (a.at || 0) - (b.at || 0))
+    .slice(-MAX_PROGRESS_LOG);
+}
 
 export function toTimestampMs(value?: number | string | null): number {
   if (typeof value === 'number' && Number.isFinite(value) && value > 0) {
@@ -350,29 +382,60 @@ export function mergeBooksSilent(
       }
       const mergedSources = mergeBookSources(localBook.sources, remoteBook.sources);
       const mergedNoteItems = mergeBookNoteItems(localBook.noteItems, remoteBook.noteItems);
+      const mergedQuotes =
+        Array.isArray(localBook.quotes) || Array.isArray(remoteBook.quotes)
+          ? mergeEntityList(localBook.quotes || [], remoteBook.quotes || [])
+          : undefined;
+      const mergedHighlights =
+        Array.isArray(localBook.highlights) || Array.isArray(remoteBook.highlights)
+          ? mergeEntityList(localBook.highlights || [], remoteBook.highlights || [])
+          : undefined;
+      const mergedProgressLog = mergeProgressLogs(localBook.progressLog, remoteBook.progressLog);
+      const baseWinner = preserveUnknownFields(winner, loser);
       map.set(winner.id, {
-        ...winner,
+        ...baseWinner,
         ...(mergedSources !== undefined ? { sources: mergedSources } : {}),
         ...(mergedNoteItems !== undefined ? { noteItems: mergedNoteItems } : {}),
+        ...(mergedQuotes !== undefined ? { quotes: mergedQuotes } : {}),
+        ...(mergedHighlights !== undefined ? { highlights: mergedHighlights } : {}),
+        ...(mergedProgressLog !== undefined ? { progressLog: mergedProgressLog } : {}),
       });
       continue;
     }
 
     const mergedSources = mergeBookSources(localBook.sources, remoteBook.sources);
     const mergedNoteItems = mergeBookNoteItems(localBook.noteItems, remoteBook.noteItems);
-    const winningBook =
-      remoteMs > localMs
-        ? remoteBook
-        : remoteMs === localMs && remoteBook.deletedAt && !localBook.deletedAt
-          ? remoteBook
-          : localBook;
-    if (mergedSources === undefined && mergedNoteItems === undefined) {
-      map.set(winningBook.id, winningBook);
+    const mergedQuotes =
+      Array.isArray(localBook.quotes) || Array.isArray(remoteBook.quotes)
+        ? mergeEntityList(localBook.quotes || [], remoteBook.quotes || [])
+        : undefined;
+    const mergedHighlights =
+      Array.isArray(localBook.highlights) || Array.isArray(remoteBook.highlights)
+        ? mergeEntityList(localBook.highlights || [], remoteBook.highlights || [])
+        : undefined;
+    const mergedProgressLog = mergeProgressLogs(localBook.progressLog, remoteBook.progressLog);
+    const remoteWins =
+      remoteMs > localMs ||
+      (remoteMs === localMs && Boolean(remoteBook.deletedAt) && !localBook.deletedAt);
+    const winningBook = remoteWins ? remoteBook : localBook;
+    const losingBook = remoteWins ? localBook : remoteBook;
+    const baseWinner = preserveUnknownFields(winningBook, losingBook);
+    if (
+      mergedSources === undefined &&
+      mergedNoteItems === undefined &&
+      mergedQuotes === undefined &&
+      mergedHighlights === undefined &&
+      mergedProgressLog === undefined
+    ) {
+      map.set(winningBook.id, baseWinner);
     } else {
       map.set(winningBook.id, {
-        ...winningBook,
+        ...baseWinner,
         ...(mergedSources !== undefined ? { sources: mergedSources } : {}),
         ...(mergedNoteItems !== undefined ? { noteItems: mergedNoteItems } : {}),
+        ...(mergedQuotes !== undefined ? { quotes: mergedQuotes } : {}),
+        ...(mergedHighlights !== undefined ? { highlights: mergedHighlights } : {}),
+        ...(mergedProgressLog !== undefined ? { progressLog: mergedProgressLog } : {}),
       });
     }
   }
@@ -388,7 +451,9 @@ export function mergeReadingGoals(local: ReadingGoal, remote?: ReadingGoal): Rea
   if (!remote) return local;
   const localMs = toTimestampMs(local.updatedAt);
   const remoteMs = toTimestampMs(remote.updatedAt);
-  return remoteMs > localMs ? remote : local;
+  return remoteMs > localMs
+    ? preserveUnknownFields(remote, local)
+    : preserveUnknownFields(local, remote);
 }
 
 export function mergePustakData(

@@ -15,7 +15,14 @@ const __dirname = path.dirname(__filename);
 const GEMINI_MODEL = process.env.GEMINI_MODEL || 'gemini-3.8-flash';
 const REMOTE_PROXY_TIMEOUT_MS = 15_000;
 const REMOTE_PROXY_MAX_BYTES = 5 * 1024 * 1024;
-const BLOCKED_PROXY_HEADERS = new Set(['host', 'cookie']);
+const BLOCKED_PROXY_HEADERS = new Set([
+  'host',
+  'cookie',
+  'connection',
+  'content-length',
+  'transfer-encoding',
+  'upgrade',
+]);
 
 // NOTE: Shared APP_TOKEN (paired with client VITE_APP_TOKEN) only deters casual abuse,
 // because any value embedded in a web or APK build can be extracted by inspecting the bundle.
@@ -808,7 +815,10 @@ function sendPinnedHttpsRequest(params: {
 // Proxy for WebDAV / Nextcloud & S3-compatible requests (SSRF-guarded)
 app.post('/api/proxy/remote-storage', largeJsonParser, async (req, res) => {
   try {
-    const { url, method = 'GET', headers = {}, body } = req.body || {};
+    if (!req.body || typeof req.body !== 'object' || Array.isArray(req.body)) {
+      return res.status(400).json({ error: 'Invalid request body.' });
+    }
+    const { url, method = 'GET', headers = {}, body } = req.body;
     if (typeof url !== 'string') {
       return res.status(400).json({ error: 'Target URL is required.' });
     }

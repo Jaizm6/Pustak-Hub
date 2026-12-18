@@ -60,3 +60,6 @@ All variables below default to empty/off in code—leave them unset for local de
 - **`VITE_GOOGLE_WEB_CLIENT_ID`** — Optional override for the Google OAuth Web Client ID used by browser sign-in and Android `serverClientId`. Example: `1234567890-abcdef.apps.googleusercontent.com`
 - **`VITE_GOOGLE_ANDROID_CLIENT_ID`** — Optional override for the Google OAuth Android Client ID. Example: `1234567890-ghijkl.apps.googleusercontent.com`
 
+## 8. Final Audit State
+- Single Capacitor config (`capacitor.config.json`, `com.jaiz.pustakhub`, `Pustak Hub`, HTTPS scheme, cleartext off).
+- CI (`android-apk.yml`) runs `verify` (secret scan, `tsc --noEmit`, `vitest`, `vite build`, built-asset secret scan) before building and signing the APK.

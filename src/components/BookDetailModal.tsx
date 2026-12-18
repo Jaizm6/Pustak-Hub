@@ -26,6 +26,18 @@ import {
 import { Book, BookStatus, Quote, Shelf } from '../types/book';
 import { AI_SERVER_REQUIRED_MESSAGE, apiHeaders, apiUrl, isAiServerUnavailable } from '../utils/apiBase';
 import { compressImage, compressCoverUrl, isHttpsCoverUrl, uid } from '../utils/storage';
+
+function isSafeHttpHref(raw?: string | null): string | null {
+  if (!raw || typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!/^https?:\/\//i.test(trimmed)) return null;
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:' ? parsed.toString() : null;
+  } catch {
+    return null;
+  }
+}
 import {
   useBookCover,
   setBookCover,
@@ -698,23 +710,23 @@ export const BookDetailModal: React.FC<BookDetailModalProps> = ({
 
               {/* Quick Cloud Links */}
               <div className="flex flex-col gap-1.5 text-[11px] pt-1">
-                {book.tgLink && (
+                {isSafeHttpHref(book.tgLink) && (
                   <a
-                    href={book.tgLink}
+                    href={isSafeHttpHref(book.tgLink)!}
                     target="_blank"
                     rel="noopener noreferrer"
                     className="w-full py-1 px-2 rounded-md bg-sky-500/10 hover:bg-sky-500/20 text-sky-300 border border-sky-500/30 flex items-center justify-between transition-colors cursor-pointer"
                   >
                     <span className="flex items-center gap-1 truncate font-medium">
-                      <span>✈️ Telegram Link</span>
+                      <span>External Book Link</span>
                     </span>
                     <ExternalLink className="w-3 h-3 shrink-0" />
                   </a>
                 )}
 
-                {book.gdriveUrl && (
+                {isSafeHttpHref(book.gdriveUrl) && (
                   <a
-                    href={book.gdriveUrl}
+                    href={isSafeHttpHref(book.gdriveUrl)!}
                     target="_blank"
                     rel="noopener noreferrer"
                     className="w-full py-1 px-2 rounded-md bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 flex items-center justify-between transition-colors cursor-pointer"

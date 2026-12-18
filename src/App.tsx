@@ -1085,7 +1085,11 @@ function PustakHubAppContent() {
     if (currentFilter === shelfId) {
       setCurrentFilter('all');
     }
-    showToast('Moved Curated List to 30-day Bin');
+    showToast('Moved Curated List to 30-day Bin', {
+      durationMs: 7000,
+      actionLabel: 'Undo',
+      onAction: () => handleRestoreShelf(shelfId),
+    });
   };
 
   const handleRestoreShelf = (shelfId: string) => {
@@ -1109,6 +1113,7 @@ function PustakHubAppContent() {
   });
 
   const handleDeleteShelfForever = (shelfId: string) => {
+    void createPreChangeSafetySnapshot('delete_shelf_forever').catch(() => {});
     const nowMs = Date.now();
     setShelves((prev) => {
       const next = prev.map((s) => (s.id === shelfId ? purgeShelfRecord(s, nowMs) : s));
@@ -1872,7 +1877,11 @@ function PustakHubAppContent() {
       )
     );
     if (selectedBook?.id === id) setSelectedBook(null);
-    showToast('Moved book to 30-day Bin');
+    showToast('Moved book to 30-day Bin', {
+      durationMs: 7000,
+      actionLabel: 'Undo',
+      onAction: () => handleRestoreBook(id),
+    });
   };
 
   const handleRestoreBook = (id: string) => {
@@ -1926,6 +1935,7 @@ function PustakHubAppContent() {
   });
 
   const handleDeleteBookForever = (id: string) => {
+    void createPreChangeSafetySnapshot('delete_book_forever').catch(() => {});
     const nowMs = Date.now();
     deleteBookFile(id);
     setBooks((prev) => prev.map((b) => (b.id === id ? purgeBookRecord(b, nowMs) : b)));
@@ -1933,6 +1943,7 @@ function PustakHubAppContent() {
   };
 
   const handleEmptyBin = () => {
+    void createPreChangeSafetySnapshot('empty_bin').catch(() => {});
     const nowMs = Date.now();
     trashedBooks.forEach((b) => deleteBookFile(b.id));
     setBooks((prev) =>

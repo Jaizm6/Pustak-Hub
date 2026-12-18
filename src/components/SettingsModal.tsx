@@ -865,12 +865,68 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     const file = e.target.files?.[0];
     if (!file) return;
 
+    const stripDangerousKeys = (value: unknown, depth = 0): unknown => {
+      if (depth > 8 || value === null || value === undefined) return value;
+      if (typeof value === 'string') return value.length > 50_000 ? value.slice(0, 50_000) : value;
+      if (typeof value === 'number' || typeof value === 'boolean') return value;
+      if (Array.isArray(value)) return value.slice(0, 5000).map((item) => stripDangerousKeys(item, depth + 1));
+      if (typeof value === 'object') {
+        const clean: Record<string, unknown> = {};
+        for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+          if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
+          clean[k] = stripDangerousKeys(v, depth + 1);
+        }
+        return clean;
+      }
+      return undefined;
+    };
+
+    const isSafeHttpOrEmpty = (raw: unknown): string | undefined => {
+      if (typeof raw !== 'string') return undefined;
+      const t = raw.trim();
+      if (!t) return undefined;
+      try {
+        const u = new URL(t);
+        return u.protocol === 'http:' || u.protocol === 'https:' ? u.toString() : undefined;
+      } catch {
+        return undefined;
+      }
+    };
+
     const reader = new FileReader();
     reader.onload = async (ev) => {
       try {
-        const parsed = await parseJsonOffThread<unknown>(ev.target?.result as string);
+        const rawText = typeof ev.target?.result === 'string' ? ev.target.result : '';
+        if (!rawText || rawText.length > 25 * 1024 * 1024) {
+          throw new Error('Backup file is empty or exceeds size limit.');
+        }
+        const parsed = await parseJsonOffThread<unknown>(rawText);
         if (!Array.isArray(parsed)) throw new Error('Invalid backup file structure.');
-        const cleaned = await ingestBookAssets(parsed);
+        const sanitized = parsed
+          .slice(0, 5000)
+          .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object' && !Array.isArray(item)))
+          .map((item) => {
+            const clean = stripDangerousKeys(item) as Record<string, unknown>;
+            if (typeof clean.title !== 'string' || !clean.title.trim()) return null;
+            if (clean.coverUrl !== undefined && clean.coverUrl !== null) {
+              const cover = String(clean.coverUrl).trim();
+              const isSafeDataImage = /^data:image\/(webp|jpeg|jpg|png|gif);base64,/i.test(cover);
+              clean.coverUrl = isSafeDataImage ? cover : isSafeHttpOrEmpty(cover) ?? null;
+            }
+            if (clean.fileUrl !== undefined && clean.fileUrl !== null) {
+              clean.fileUrl = isSafeHttpOrEmpty(clean.fileUrl) ?? null;
+            }
+            if (clean.gdriveUrl !== undefined) {
+              clean.gdriveUrl = isSafeHttpOrEmpty(clean.gdriveUrl);
+            }
+            if (clean.tgLink !== undefined) {
+              clean.tgLink = isSafeHttpOrEmpty(clean.tgLink);
+            }
+            return clean as unknown as Book;
+          })
+          .filter((b): b is Book => b !== null);
+        if (sanitized.length === 0) throw new Error('No valid books found in backup file.');
+        const cleaned = await ingestBookAssets(sanitized);
         onImportBooks(cleaned, { replaceAll: true });
         showToast(`Imported ${cleaned.length} books successfully!`);
         onClose();
