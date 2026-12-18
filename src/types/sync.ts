@@ -106,8 +106,10 @@ export interface SyncConflictRecord {
   copyBookId: string;
 }
 
+export const CURRENT_SYNC_PAYLOAD_VERSION = 2 as const;
+
 export interface PustakSyncPayload {
-  version: 1;
+  version: 1 | 2;
   updatedAt: string;
   deviceId: string;
   books: Book[];

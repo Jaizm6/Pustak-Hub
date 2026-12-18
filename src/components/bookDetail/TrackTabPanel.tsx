@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import type { Book, BookStatus, Shelf } from '../../types/book';
 import { getBookProgressPercent } from '../../utils/bookProgress';
+import { getShelfColorStyle } from '../../utils/curatedLists';
 import {
   getBookExternalLinks,
   isAllowedExternalUrl,
@@ -47,6 +48,7 @@ export interface TrackTabPanelProps {
   onStatusChange: (status: BookStatus) => void;
   onToggleFavorite: () => void;
   onToggleShelf: (shelfId: string) => void;
+  onOpenCuratedList?: (shelfId: string) => void;
   onOpenProgress: (book: Book) => void;
   onAddLink: () => void;
   onEditLink?: (source: { id: string; title: string; url: string }) => void;
@@ -62,6 +64,7 @@ export const TrackTabPanel: React.FC<TrackTabPanelProps> = memo(({
   onStatusChange,
   onToggleFavorite,
   onToggleShelf,
+  onOpenCuratedList,
   onOpenProgress,
   onAddLink,
   onEditLink,
@@ -108,13 +111,19 @@ export const TrackTabPanel: React.FC<TrackTabPanelProps> = memo(({
     book.totalPages > 0 ? Math.max(0, book.totalPages - (book.pagesRead || 0)) : null;
   const isDone = book.status === 'completed';
 
-  const assignedShelves = useMemo(
-    () => shelves.filter((s) => !s.deletedAt && !s.rule && (book.shelves || []).includes(s.id)),
-    [shelves, book.shelves]
-  );
   const customShelves = useMemo(
-    () => shelves.filter((s) => !s.deletedAt && !s.rule && !s.isSmart),
+    () => shelves.filter((s) => !s.deletedAt && !s.purgedAt && !s.rule && !s.isSmart),
     [shelves]
+  );
+
+  const isBookInCustomShelf = (shelf: Shelf) =>
+    (book.shelves || []).includes(shelf.id) ||
+    (Array.isArray(shelf.items) &&
+      shelf.items.some((it) => !it.deletedAt && !it.purgedAt && it.bookId === book.id));
+
+  const assignedShelves = useMemo(
+    () => customShelves.filter((s) => isBookInCustomShelf(s)),
+    [customShelves, book.shelves, book.id]
   );
 
   const externalLinks = useMemo(
@@ -208,11 +217,51 @@ export const TrackTabPanel: React.FC<TrackTabPanelProps> = memo(({
           })}
         </div>
 
+        {/* Curated Lists Chips (always visible when book belongs to lists) */}
+        {(assignedShelves.length > 0 || customShelves.length > 0) && (
+          <div
+            data-testid="book-curated-list-chips"
+            className="flex items-center flex-wrap gap-1.5 pt-0.5"
+          >
+            {assignedShelves.map((shelf) => {
+              const colorStyle = getShelfColorStyle(shelf.color);
+              return (
+                <button
+                  key={shelf.id}
+                  type="button"
+                  onClick={() => {
+                    if (onOpenCuratedList) {
+                      onOpenCuratedList(shelf.id);
+                    } else {
+                      setIsShelvesOpen(true);
+                    }
+                  }}
+                  title={`Open "${shelf.name}" list`}
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-xs font-medium cursor-pointer transition-opacity hover:opacity-90 ${colorStyle.chipClass}`}
+                >
+                  <span>{shelf.icon || '📚'}</span>
+                  <span className="truncate max-w-[180px]">{shelf.name}</span>
+                </button>
+              );
+            })}
+            {customShelves.length > 0 && !isShelvesOpen && (
+              <button
+                type="button"
+                onClick={() => setIsShelvesOpen(true)}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-dashed border-[var(--border2)] text-xs font-medium text-[var(--text3)] hover:text-[var(--amber)] hover:border-[var(--amber)]/50 cursor-pointer"
+              >
+                <Plus className="w-3 h-3" />
+                <span>{assignedShelves.length > 0 ? 'Lists' : 'Add to list'}</span>
+              </button>
+            )}
+          </div>
+        )}
+
         {/* Collapsible Collections Picker */}
         {isShelvesOpen && (
           <div className="stitch-card p-3.5 space-y-2.5">
             <div className="flex items-center justify-between text-xs">
-              <span className="font-semibold text-[var(--text2)]">Assign to Collections</span>
+              <span className="font-semibold text-[var(--text2)]">Assign to Curated Lists</span>
               <button
                 type="button"
                 onClick={() => setIsShelvesOpen(false)}
@@ -223,12 +272,12 @@ export const TrackTabPanel: React.FC<TrackTabPanelProps> = memo(({
             </div>
             {customShelves.length === 0 ? (
               <p className="text-xs text-[var(--text3)]">
-                Create custom collections from the sidebar or Curated Lists view.
+                Create custom curated lists from the Curated page.
               </p>
             ) : (
               <div className="flex items-center flex-wrap gap-1.5">
                 {customShelves.map((shelf) => {
-                  const active = (book.shelves || []).includes(shelf.id);
+                  const active = isBookInCustomShelf(shelf);
                   return (
                     <button
                       key={shelf.id}
@@ -239,6 +288,7 @@ export const TrackTabPanel: React.FC<TrackTabPanelProps> = memo(({
                       }`}
                     >
                       {active && <Check className="w-3 h-3" />}
+                      <span>{shelf.icon || '📚'}</span>
                       <span>{shelf.name}</span>
                     </button>
                   );

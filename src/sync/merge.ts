@@ -1,6 +1,7 @@
-import type { BookNote, BookSource } from '../types/book';
+import type { BookNote, BookSource, ShelfListItem } from '../types/book';
 import { mergeBookSources } from '../utils/bookSources';
 import { mergeBookNoteItems } from '../utils/bookNotes';
+import { mergeShelfListItems } from '../utils/curatedLists';
 
 export const CLOCK_NOISE_MS = 2000;
 
@@ -218,21 +219,36 @@ export function mergeItems<T extends SyncableItem>(
         )
       : undefined;
 
+    const hasNestedShelfItems =
+      Array.isArray((localItem as { items?: unknown }).items) ||
+      Array.isArray((remoteItem as { items?: unknown }).items);
+    const mergedShelfItems = hasNestedShelfItems
+      ? mergeShelfListItems(
+          (localItem as { items?: ShelfListItem[] }).items,
+          (remoteItem as { items?: ShelfListItem[] }).items
+        )
+      : undefined;
+
     const withMergedNested = (item: T): T => {
-      if (mergedSources === undefined && mergedNotes === undefined) return deepClone(item);
+      if (mergedSources === undefined && mergedNotes === undefined && mergedShelfItems === undefined) {
+        return deepClone(item);
+      }
       return {
         ...deepClone(item),
         ...(mergedSources !== undefined ? { sources: deepClone(mergedSources) } : {}),
         ...(mergedNotes !== undefined ? { noteItems: deepClone(mergedNotes) } : {}),
+        ...(mergedShelfItems !== undefined ? { items: deepClone(mergedShelfItems) } : {}),
       } as T;
     };
 
-    const hasMergedNested = mergedSources !== undefined || mergedNotes !== undefined;
+    const hasMergedNested =
+      mergedSources !== undefined || mergedNotes !== undefined || mergedShelfItems !== undefined;
     const nestedLocalNorm = () =>
       JSON.stringify(
         canonicalize({
           ...(mergedSources !== undefined ? { sources: (localItem as { sources?: unknown }).sources ?? [] } : {}),
           ...(mergedNotes !== undefined ? { noteItems: (localItem as { noteItems?: unknown }).noteItems ?? [] } : {}),
+          ...(mergedShelfItems !== undefined ? { items: (localItem as { items?: unknown }).items ?? [] } : {}),
         })
       );
     const nestedRemoteNorm = () =>
@@ -240,6 +256,7 @@ export function mergeItems<T extends SyncableItem>(
         canonicalize({
           ...(mergedSources !== undefined ? { sources: (remoteItem as { sources?: unknown }).sources ?? [] } : {}),
           ...(mergedNotes !== undefined ? { noteItems: (remoteItem as { noteItems?: unknown }).noteItems ?? [] } : {}),
+          ...(mergedShelfItems !== undefined ? { items: (remoteItem as { items?: unknown }).items ?? [] } : {}),
         })
       );
     const nestedMergedNorm = () =>
@@ -247,6 +264,7 @@ export function mergeItems<T extends SyncableItem>(
         canonicalize({
           ...(mergedSources !== undefined ? { sources: mergedSources } : {}),
           ...(mergedNotes !== undefined ? { noteItems: mergedNotes } : {}),
+          ...(mergedShelfItems !== undefined ? { items: mergedShelfItems } : {}),
         })
       );
 
@@ -278,11 +296,12 @@ export function mergeItems<T extends SyncableItem>(
         toUploadRemote.push(winner);
       }
 
-      // Check if non-source/non-noteItem fields also conflicted
+      // Check if non-source/non-noteItem/non-items fields also conflicted
       const stripNestedAndMeta = (item: T) => {
-        const { updatedAt: _u, sources: _s, noteItems: _n, ...rest } = item as T & {
+        const { updatedAt: _u, sources: _s, noteItems: _n, items: _i, ...rest } = item as T & {
           sources?: unknown;
           noteItems?: unknown;
+          items?: unknown;
         };
         return canonicalize(rest);
       };

@@ -29,8 +29,14 @@ import {
 import { deleteBookFile } from './utils/fileStore';
 import { isManualCover } from './utils/coverMaintenance';
 import { cleanupCachedReaderFiles } from './utils/externalOpener';
-import { Book, ReadingGoal, ThemeMode, VocabWord, Shelf } from './types/book';
+import { Book, ReadingGoal, ThemeMode, VocabWord, Shelf, ShelfListItem } from './types/book';
 import { normalizeGenre } from './utils/genres';
+import {
+  createBookFromPlaceholderItem,
+  duplicateCuratedShelf,
+  reorderCustomShelvesOrder,
+  sortCuratedShelves,
+} from './utils/curatedLists';
 import { Sidebar } from './components/Sidebar';
 import { Topbar, LibraryViewMode } from './components/Topbar';
 import { FilterPanel } from './components/FilterPanel';
@@ -632,7 +638,10 @@ function PustakHubAppContent() {
     () => dedupeBooksById(books.filter((b) => Boolean(b.deletedAt) && !b.purgedAt)),
     [books]
   );
-  const activeShelves = useMemo(() => shelves.filter((s) => !s.deletedAt), [shelves]);
+  const activeShelves = useMemo(
+    () => sortCuratedShelves(shelves.filter((s) => !s.deletedAt && !s.purgedAt)),
+    [shelves]
+  );
   const trashedShelves = useMemo(() => shelves.filter((s) => Boolean(s.deletedAt) && !s.purgedAt), [shelves]);
 
   // Handle on-demand "Fetch cover" action for covers missing locally (e.g. synced from another device)
@@ -707,30 +716,206 @@ function PustakHubAppContent() {
 
   const handleAddShelf = useCallback((name: string, icon: string = '📚', description?: string) => {
     if (!name.trim()) return;
-    const nowIso = new Date().toISOString();
+    const now = Date.now();
+    const nowIso = new Date(now).toISOString();
     const newShelf: Shelf = {
       id: `shelf:custom_${uid()}`,
       name: name.trim(),
       icon,
       description,
-      createdAt: Date.now(),
+      items: [],
+      createdAt: now,
       updatedAt: nowIso,
       deletedAt: null,
+      purgedAt: null,
     };
     setShelves((prev) => [...prev, newShelf]);
     showToast(`Created Curated List "${newShelf.name}" ${icon}`);
   }, [showToast]);
 
-  const handleToggleBookInShelf = useCallback((bookId: string, shelfId: string) => {
+  const handleCreateCuratedShelf = useCallback((newShelf: Shelf, linkedBookIds: string[]) => {
     const nowIso = new Date().toISOString();
+    setShelves((prev) => [...prev, newShelf]);
+    if (linkedBookIds.length > 0) {
+      const idSet = new Set(linkedBookIds);
+      setBooks((prev) =>
+        prev.map((b) => {
+          if (!idSet.has(b.id)) return b;
+          const existing = b.shelves || [];
+          if (existing.includes(newShelf.id)) return b;
+          return { ...b, shelves: [...existing, newShelf.id], updatedAt: nowIso };
+        })
+      );
+    }
+    showToast(`Created Curated List "${newShelf.name}" ${newShelf.icon || '📚'}`);
+  }, [showToast]);
+
+  const handleAppendItemsToShelf = useCallback((shelfId: string, itemsToAppend: ShelfListItem[], linkedBookIds: string[]) => {
+    const now = Date.now();
+    const nowIso = new Date(now).toISOString();
+    setShelves((prev) =>
+      prev.map((s) => {
+        if (s.id !== shelfId) return s;
+        const currentItems = Array.isArray(s.items) ? s.items : [];
+        return {
+          ...s,
+          items: [...currentItems, ...itemsToAppend],
+          updatedAt: nowIso,
+        };
+      })
+    );
+    if (linkedBookIds.length > 0) {
+      const idSet = new Set(linkedBookIds);
+      setBooks((prev) =>
+        prev.map((b) => {
+          if (!idSet.has(b.id)) return b;
+          const existing = b.shelves || [];
+          if (existing.includes(shelfId)) return b;
+          return { ...b, shelves: [...existing, shelfId], updatedAt: nowIso };
+        })
+      );
+    }
+    showToast(`Added ${itemsToAppend.length} ${itemsToAppend.length === 1 ? 'item' : 'items'} to list`);
+  }, [showToast]);
+
+  const handleReorderShelves = useCallback((fromShelfId: string, toShelfId: string) => {
+    setShelves((prev) => reorderCustomShelvesOrder(prev, fromShelfId, toShelfId));
+  }, []);
+
+  const handleDuplicateShelf = useCallback((sourceShelf: Shelf) => {
+    const currentBooks = latestBooksRef.current;
+    const { duplicatedShelf, linkedBookIds } = duplicateCuratedShelf(
+      sourceShelf,
+      currentBooks,
+      `shelf:custom_${uid()}`
+    );
+    const nowIso = new Date().toISOString();
+    setShelves((prev) => [...prev, duplicatedShelf]);
+    if (linkedBookIds.length > 0) {
+      const idSet = new Set(linkedBookIds);
+      setBooks((prev) =>
+        prev.map((b) => {
+          if (!idSet.has(b.id)) return b;
+          const existing = b.shelves || [];
+          if (existing.includes(duplicatedShelf.id)) return b;
+          return { ...b, shelves: [...existing, duplicatedShelf.id], updatedAt: nowIso };
+        })
+      );
+    }
+    showToast(`Duplicated "${sourceShelf.name}"`);
+  }, [showToast]);
+
+  const handleConvertPlaceholderToBook = useCallback((shelf: Shelf, item: ShelfListItem) => {
+    const newBookId = uid();
+    const { newBook, updatedShelf } = createBookFromPlaceholderItem(shelf, item, newBookId);
+    setBooks((prev) => [newBook, ...prev]);
+    setShelves((prev) => prev.map((s) => (s.id === updatedShelf.id ? updatedShelf : s)));
+    showToast(`Added "${newBook.title}" to Library (To Read)`);
+
+    if (!loadStrictOfflineMode() && (typeof navigator === 'undefined' || navigator.onLine !== false)) {
+      void (async () => {
+        try {
+          const { fetchVerifiedBookMetadata } = await import('./utils/googleBooks');
+          const meta = await fetchVerifiedBookMetadata(newBook.title, newBook.author || '');
+          if (!meta) return;
+          const nowIso = new Date().toISOString();
+          setBooks((prev) =>
+            prev.map((b) => {
+              if (b.id !== newBookId) return b;
+              const updates: Partial<Book> = {};
+              if (meta.coverUrl && !b.coverUrl) {
+                updates.coverUrl = meta.coverUrl;
+                updates.coverSource = 'online';
+              }
+              if (meta.totalPages && (!b.totalPages || b.totalPages <= 0)) {
+                updates.totalPages = meta.totalPages;
+              }
+              if (meta.publishedYear && !b.publishedYear) {
+                updates.publishedYear = meta.publishedYear;
+              }
+              if (meta.synopsis && !b.synopsis) {
+                updates.synopsis = meta.synopsis;
+              }
+              if (meta.isbn && !b.isbn) {
+                updates.isbn = meta.isbn;
+              }
+              return Object.keys(updates).length > 0 ? { ...b, ...updates, updatedAt: nowIso } : b;
+            })
+          );
+        } catch {
+          // Non-blocking background enrichment
+        }
+      })();
+    }
+  }, [showToast]);
+
+  const handleToggleBookInShelf = useCallback((bookId: string, shelfId: string) => {
+    const now = Date.now();
+    const nowIso = new Date(now).toISOString();
+    const targetBook = latestBooksRef.current.find((b) => b.id === bookId);
+    const targetShelf = latestLibraryStateRef.current.shelves.find((s) => s.id === shelfId);
+    const currentlyInBookShelves = Boolean(targetBook?.shelves?.includes(shelfId));
+    const currentlyInShelfItems = Boolean(
+      targetShelf?.items?.some((it) => it.bookId === bookId && !it.deletedAt && !it.purgedAt)
+    );
+    const willBeAdded = !(currentlyInBookShelves || currentlyInShelfItems);
+
     setBooks((prev) =>
       prev.map((b) => {
         if (b.id !== bookId) return b;
         const current = b.shelves || [];
-        const next = current.includes(shelfId)
-          ? current.filter((s) => s !== shelfId)
-          : [...current, shelfId];
+        const next = willBeAdded
+          ? current.includes(shelfId)
+            ? current
+            : [...current, shelfId]
+          : current.filter((s) => s !== shelfId);
         return { ...b, shelves: next, updatedAt: nowIso };
+      })
+    );
+
+    setShelves((prev) =>
+      prev.map((s) => {
+        if (s.id !== shelfId || s.rule || s.isSmart) return s;
+        const items = Array.isArray(s.items) ? s.items : [];
+        if (willBeAdded) {
+          const existingIdx = items.findIndex((it) => it.bookId === bookId);
+          if (existingIdx >= 0) {
+            const existing = items[existingIdx];
+            if (!existing.deletedAt && !existing.purgedAt) return s;
+            const restored = items.map((it, i) =>
+              i === existingIdx ? { ...it, deletedAt: null, purgedAt: null, updatedAt: now } : it
+            );
+            return { ...s, items: restored, updatedAt: nowIso };
+          }
+          const activeCount = items.filter((it) => !it.deletedAt && !it.purgedAt).length;
+          return {
+            ...s,
+            items: [
+              ...items,
+              {
+                id: uid(),
+                order: activeCount,
+                bookId,
+                createdAt: now,
+                updatedAt: now,
+                deletedAt: null,
+                purgedAt: null,
+              },
+            ],
+            updatedAt: nowIso,
+          };
+        }
+        const hasLiveEntry = items.some((it) => it.bookId === bookId && !it.deletedAt && !it.purgedAt);
+        if (!hasLiveEntry) return s;
+        return {
+          ...s,
+          items: items.map((it) =>
+            it.bookId === bookId && !it.deletedAt && !it.purgedAt
+              ? { ...it, deletedAt: now, updatedAt: now }
+              : it
+          ),
+          updatedAt: nowIso,
+        };
       })
     );
   }, []);
@@ -2340,6 +2525,11 @@ function PustakHubAppContent() {
                     onToggleBookInShelf={handleToggleBookInShelf}
                     onSelectBook={handleSelectBook}
                     onApplyFilterInLibrary={handleSelectFilter}
+                    onCreateCuratedShelf={handleCreateCuratedShelf}
+                    onAppendItemsToShelf={handleAppendItemsToShelf}
+                    onReorderShelves={handleReorderShelves}
+                    onDuplicateShelf={handleDuplicateShelf}
+                    onConvertPlaceholderToBook={handleConvertPlaceholderToBook}
                     showToast={showToast}
                     isActive={isActive}
                   />
@@ -2531,6 +2721,11 @@ function PustakHubAppContent() {
               onUpdateBook={handleSaveBook}
               onDeleteBook={handleDeleteBook}
               shelves={activeShelves}
+              onToggleBookInShelf={handleToggleBookInShelf}
+              onOpenCuratedList={(shelfId) => {
+                handleCloseBookDetail();
+                handleOpenCurated(shelfId);
+              }}
               onEditBook={handleEditBook}
               onSelectRelatedBook={(rel) => handleSelectBook(rel)}
               onSelectBook={(b, opts) => handleSelectBook(b, opts)}

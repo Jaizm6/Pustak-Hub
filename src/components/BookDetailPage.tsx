@@ -65,6 +65,8 @@ export interface BookDetailPageProps {
   onSelectBook?: (book: Book, options?: { initialTab?: BookDetailTab; initialNoteId?: string }) => void;
   onFilterByAuthor?: (author: string) => void;
   onFilterBySeries?: (series: string) => void;
+  onToggleBookInShelf?: (bookId: string, shelfId: string) => void;
+  onOpenCuratedList?: (shelfId: string) => void;
   showToast: ShowToastFn;
   shelves?: Shelf[];
   initialTab?: BookDetailTab;
@@ -90,6 +92,8 @@ export const BookDetailPage: React.FC<BookDetailPageProps> = ({
   onSelectBook,
   onFilterByAuthor,
   onFilterBySeries,
+  onToggleBookInShelf,
+  onOpenCuratedList,
   showToast,
   shelves = [],
   initialTab,
@@ -234,8 +238,18 @@ export const BookDetailPage: React.FC<BookDetailPageProps> = ({
   const isDone = book.status === 'completed';
 
   const assignedShelves = useMemo(
-    () => shelves.filter((s) => !s.deletedAt && !s.rule && (book.shelves || []).includes(s.id)),
-    [shelves, book.shelves]
+    () =>
+      shelves.filter(
+        (s) =>
+          !s.deletedAt &&
+          !s.purgedAt &&
+          !s.rule &&
+          !s.isSmart &&
+          ((book.shelves || []).includes(s.id) ||
+            (Array.isArray(s.items) &&
+              s.items.some((it) => !it.deletedAt && !it.purgedAt && it.bookId === book.id)))
+      ),
+    [shelves, book.shelves, book.id]
   );
 
   // Single-line header metadata: genre · year · pages · format
@@ -385,19 +399,30 @@ export const BookDetailPage: React.FC<BookDetailPageProps> = ({
   const handleToggleShelf = useCallback(
     (shelfId: string) => {
       const current = bookRef.current;
-      const list = current.shelves || [];
-      const next = list.includes(shelfId)
-        ? list.filter((s) => s !== shelfId)
-        : [...list, shelfId];
-      onUpdateBook({ ...current, shelves: next });
       const shelfObj = shelves.find((s) => s.id === shelfId);
+      const isInShelf =
+        (current.shelves || []).includes(shelfId) ||
+        Boolean(
+          shelfObj &&
+            Array.isArray(shelfObj.items) &&
+            shelfObj.items.some((it) => !it.deletedAt && !it.purgedAt && it.bookId === current.id)
+        );
+      if (onToggleBookInShelf) {
+        onToggleBookInShelf(current.id, shelfId);
+      } else {
+        const list = current.shelves || [];
+        const next = list.includes(shelfId)
+          ? list.filter((s) => s !== shelfId)
+          : [...list, shelfId];
+        onUpdateBook({ ...current, shelves: next });
+      }
       showToast(
-        next.includes(shelfId)
-          ? `Added to "${shelfObj?.name || 'Collection'}"`
-          : `Removed from "${shelfObj?.name || 'Collection'}"`
+        !isInShelf
+          ? `Added to "${shelfObj?.name || 'List'}"`
+          : `Removed from "${shelfObj?.name || 'List'}"`
       );
     },
-    [onUpdateBook, shelves, showToast]
+    [onToggleBookInShelf, onUpdateBook, shelves, showToast]
   );
 
   const handleSetRating = useCallback(
@@ -886,6 +911,7 @@ export const BookDetailPage: React.FC<BookDetailPageProps> = ({
                 onStatusChange={handleStatusChange}
                 onToggleFavorite={handleToggleFavorite}
                 onToggleShelf={handleToggleShelf}
+                onOpenCuratedList={onOpenCuratedList}
                 onOpenProgress={handleBookDetailPageProgressClick}
                 onAddLink={handleAddLinkAction}
                 onEditLink={handleEditLinkAction}

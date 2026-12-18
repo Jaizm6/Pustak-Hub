@@ -105,7 +105,7 @@ async function fetchWithTimeout(
   }
 }
 
-function isValidSyncPayload(value: unknown): value is PustakSyncPayload {
+export function isValidSyncPayload(value: unknown): value is PustakSyncPayload {
   if (!value || typeof value !== 'object') return false;
   const v = value as Record<string, unknown>;
   return (

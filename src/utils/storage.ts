@@ -1,6 +1,7 @@
 import { Book, ReadingGoal, ThemeMode, Shelf, BookStatus, VocabWord } from '../types/book';
 import { mergeBookSources } from './bookSources';
 import { getLegacyNoteIdForBook, mergeBookNoteItems, migrateBooksNotesOnce } from './bookNotes';
+import { mergeShelfListItems } from './curatedLists';
 import {
   getBookCover,
   getBookText,
@@ -182,12 +183,28 @@ function mergeListsByNewerId<T extends LifecycleItem>(stored: T[], incoming: T[]
       const winner = incomingPurged >= existingPurged ? item : existing;
       const deletedAt = toTimestampMs(winner.deletedAt) || purgedAt;
       const updatedAt = Math.max(getMaxLifecycleTs(existing), getMaxLifecycleTs(item), purgedAt);
-      map.set(item.id, { ...winner, deletedAt, purgedAt, updatedAt });
+      const hasNestedItems = 'items' in existing || 'items' in item;
+      map.set(item.id, {
+        ...winner,
+        ...(hasNestedItems ? { items: undefined } : {}),
+        deletedAt,
+        purgedAt,
+        updatedAt,
+      });
       continue;
     }
     const existingTs = getMaxLifecycleTs(existing);
     const incomingTs = getMaxLifecycleTs(item);
-    if (incomingTs >= existingTs) {
+    const winner = incomingTs >= existingTs ? item : existing;
+    const existingItems = (existing as unknown as Shelf).items;
+    const incomingItems = (item as unknown as Shelf).items;
+    if (Array.isArray(existingItems) || Array.isArray(incomingItems)) {
+      const mergedItems = mergeShelfListItems(existingItems, incomingItems);
+      map.set(item.id, {
+        ...winner,
+        ...(mergedItems !== undefined ? { items: mergedItems } : {}),
+      });
+    } else if (incomingTs >= existingTs) {
       map.set(item.id, item);
     }
   }

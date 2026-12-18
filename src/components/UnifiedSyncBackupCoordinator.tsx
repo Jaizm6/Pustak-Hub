@@ -89,7 +89,7 @@ export const UnifiedSyncBackupCoordinator: React.FC<CoordinatorProps> = ({
   const buildPayload = useCallback((): PustakSyncPayload => {
     const s = latestStateRef.current;
     return {
-      version: 1,
+      version: 2,
       updatedAt: new Date().toISOString(),
       deviceId: getOrCreateDeviceId(),
       books: s.books.map((b) => stripHeavyAssetsForSync(ensureBookTimestamp(b))),

@@ -1,7 +1,8 @@
-import { Book, BookHighlight, BookNote, Quote, ReadingGoal, Shelf, VocabWord } from '../types/book';
-import { PustakSyncPayload, SyncConflictRecord } from '../types/sync';
+import { Book, BookHighlight, BookNote, Quote, ReadingGoal, Shelf, ShelfListItem, VocabWord } from '../types/book';
+import { CURRENT_SYNC_PAYLOAD_VERSION, PustakSyncPayload, SyncConflictRecord } from '../types/sync';
 import { mergeBookSources, normalizeBookSource } from './bookSources';
 import { mergeBookNoteItems } from './bookNotes';
+import { mergeCuratedShelves, normalizeShelfListItem } from './curatedLists';
 import { generateUuidV4, runLockedLibraryReplace } from './storage';
 
 const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
@@ -194,12 +195,16 @@ export function ensureShelfTimestamp(shelf: Shelf, fallbackMs?: number | string)
   const deletedMs = toTimestampMs(shelf.deletedAt) || purgedMs;
   const nextDeletedAt = deletedMs > 0 ? deletedMs : null;
   const nextPurgedAt = purgedMs > 0 ? purgedMs : null;
+  const items = mapPreservingArray<ShelfListItem>(shelf.items, (it) =>
+    normalizeShelfListItem(it, updatedAt)
+  );
   if (
     shelf.id &&
     typeof shelf.id === 'string' &&
     shelf.updatedAt === updatedAt &&
     (shelf.deletedAt ?? null) === nextDeletedAt &&
-    (shelf.purgedAt ?? null) === nextPurgedAt
+    (shelf.purgedAt ?? null) === nextPurgedAt &&
+    items === shelf.items
   ) {
     return shelf;
   }
@@ -209,6 +214,7 @@ export function ensureShelfTimestamp(shelf: Shelf, fallbackMs?: number | string)
     updatedAt,
     deletedAt: nextDeletedAt,
     purgedAt: nextPurgedAt,
+    ...(items !== undefined ? { items } : {}),
   };
 }
 
@@ -393,7 +399,7 @@ export function mergePustakData(
     local.books || [],
     remote.books || []
   );
-  const mergedShelves = mergeEntityList(
+  const mergedShelves = mergeCuratedShelves(
     (local.shelves || []).map((s) => ensureShelfTimestamp(s)),
     (remote.shelves || []).map((s) => ensureShelfTimestamp(s))
   );
@@ -412,7 +418,9 @@ export function mergePustakData(
   const remotePayloadMs = toTimestampMs(remote.updatedAt);
 
   return {
-    version: 1,
+    ...(remote as unknown as Record<string, unknown>),
+    ...(local as unknown as Record<string, unknown>),
+    version: CURRENT_SYNC_PAYLOAD_VERSION,
     updatedAt: new Date(Math.max(Date.now(), localPayloadMs, remotePayloadMs)).toISOString(),
     deviceId: local.deviceId,
     books: mergedBooks,
@@ -433,7 +441,7 @@ export async function applyMergedPayloadSafely(
   let finalMerged!: PustakSyncPayload;
   const saved = await runLockedLibraryReplace(reason, (currentStored) => {
     const storedPayload: PustakSyncPayload = {
-      version: 1,
+      version: CURRENT_SYNC_PAYLOAD_VERSION,
       updatedAt: inMemoryLocal?.updatedAt || new Date(0).toISOString(),
       deviceId: inMemoryLocal?.deviceId || incomingMerged.deviceId || 'local',
       books: currentStored.books,
@@ -445,7 +453,7 @@ export async function applyMergedPayloadSafely(
     };
     const currentLocal = inMemoryLocal
       ? mergePustakData(storedPayload, {
-          version: 1,
+          version: CURRENT_SYNC_PAYLOAD_VERSION,
           updatedAt: inMemoryLocal.updatedAt || storedPayload.updatedAt,
           deviceId: storedPayload.deviceId,
           books: inMemoryLocal.books ?? currentStored.books,

@@ -139,11 +139,38 @@ export interface Book {
   pdfDriveUrl?: string;
 }
 
+export type ShelfColorToken =
+  | 'amber'
+  | 'sage'
+  | 'sky'
+  | 'rose'
+  | 'purple'
+  | 'emerald'
+  | 'slate';
+
+export interface ShelfListItem {
+  id: string;
+  order: number;
+  bookId?: string;
+  placeholderTitle?: string;
+  placeholderAuthor?: string;
+  note?: string;
+  createdAt: number;
+  updatedAt: number;
+  deletedAt?: number | null;
+  purgedAt?: number | null;
+}
+
 export interface Shelf {
   id: string;
   name: string;
   icon?: string;
+  color?: ShelfColorToken | string;
   description?: string;
+  sourceNote?: string;
+  sourceUrl?: string;
+  order?: number;
+  items?: ShelfListItem[];
   isSmart?: boolean;
   rule?: 'quick' | 'top' | 'tomes' | 'backlog';
   createdAt?: number;
