@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { toProgressScale } from '../utils/uiAudit';
 import {
   X,
   BookOpen,
@@ -384,7 +385,7 @@ export const BookDetailModal: React.FC<BookDetailModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-0 sm:p-4 pb-16 md:pb-4 bg-black/80 backdrop-blur-sm overflow-y-auto">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-0 sm:p-4 pb-16 md:pb-4 bg-black/85 overflow-y-auto">
       <div className="bg-[var(--surface)] border border-[var(--border)] sm:rounded-2xl w-full h-full sm:h-[95vh] max-w-5xl flex flex-col shadow-2xl overflow-hidden animate-in fade-in duration-200">
         {/* Header */}
         <div className="p-4 sm:p-5 border-b border-[var(--border)] flex items-start justify-between gap-4">
@@ -472,7 +473,7 @@ export const BookDetailModal: React.FC<BookDetailModalProps> = ({
               <button
                 key={tab.id}
                 onClick={() => setActiveTab(tab.id as any)}
-                className={`px-3 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap transition-all cursor-pointer ${
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap transition-[transform,opacity] cursor-pointer ${
                   activeTab === tab.id
                     ? 'bg-[var(--amber)] text-[var(--bg)] shadow-xs'
                     : 'text-[var(--text2)] hover:bg-[var(--surface2)] hover:text-[var(--text)]'
@@ -926,10 +927,10 @@ export const BookDetailModal: React.FC<BookDetailModalProps> = ({
 
                   <div className="w-full h-3 bg-[var(--surface3)] rounded-full overflow-hidden">
                     <div
-                      className={`h-full rounded-full transition-all duration-300 ${
+                      className={`h-full w-full origin-left rounded-full transition-transform duration-300 ${
                         isDone ? 'bg-[var(--amber)]' : 'bg-[var(--sage)]'
                       }`}
-                      style={{ width: `${percent}%` }}
+                      style={{ transform: `scaleX(${toProgressScale(percent)})` }}
                     />
                   </div>
 
@@ -1147,7 +1148,7 @@ export const BookDetailModal: React.FC<BookDetailModalProps> = ({
                         key={btn.id}
                         onClick={() => handleAiAction(btn.id)}
                         disabled={isAiLoading}
-                        className="px-2.5 py-1 bg-[var(--surface3)] hover:bg-[var(--amber-dim)] hover:text-white border border-[var(--border2)] rounded-full text-[11px] text-[var(--text2)] transition-all cursor-pointer disabled:opacity-50"
+                        className="px-2.5 py-1 bg-[var(--surface3)] hover:bg-[var(--amber-dim)] hover:text-white border border-[var(--border2)] rounded-full text-[11px] text-[var(--text2)] transition-[transform,opacity] cursor-pointer disabled:opacity-50"
                       >
                         {btn.label}
                       </button>

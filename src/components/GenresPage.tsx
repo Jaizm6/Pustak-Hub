@@ -473,7 +473,7 @@ export const GenresPage: React.FC<GenresPageProps> = ({
       )}
 
       {/* Compact M3 Sticky Top App Bar */}
-      <header className="sticky top-0 z-30 h-14 bg-[var(--surface)]/92 backdrop-blur-md border-b border-[var(--border)] px-3 sm:px-6 flex items-center justify-between gap-3 shrink-0">
+      <header className="sticky top-0 z-30 h-14 bg-[var(--surface)] border-b border-[var(--border)] px-3 sm:px-6 flex items-center justify-between gap-3 shrink-0">
         <div className="flex items-center gap-2.5 min-w-0">
           <button
             type="button"

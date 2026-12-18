@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { toProgressScale } from '../utils/uiAudit';
 import {
   ArrowLeft,
   X,
@@ -450,10 +451,10 @@ export const BookPreviewModal: React.FC<BookPreviewModalProps> = ({
 
             <div className="w-full h-2 rounded-full bg-[var(--surface2)] overflow-hidden">
               <div
-                className={`h-full rounded-full transition-all duration-200 ${
+                className={`h-full w-full origin-left rounded-full transition-transform duration-200 ${
                   book.status === 'completed' ? 'bg-[var(--amber)]' : 'bg-emerald-400'
                 }`}
-                style={{ width: `${percent}%` }}
+                style={{ transform: `scaleX(${toProgressScale(percent)})` }}
               />
             </div>
 

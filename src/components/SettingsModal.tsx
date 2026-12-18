@@ -369,7 +369,7 @@ function MiniWorkspacePreview({
       className="flex flex-col items-start gap-1.5 group w-full text-left cursor-pointer"
     >
       <div
-        className={`w-full rounded-[18px] border-2 overflow-hidden transition-all shadow-2xs ${
+        className={`w-full rounded-[18px] border-2 overflow-hidden transition-[transform,opacity] shadow-2xs ${
           active
             ? 'border-emerald-500 ring-2 ring-emerald-500/20'
             : 'border-[var(--border)] opacity-90 group-hover:opacity-100'
@@ -1293,7 +1293,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   return (
     <div className="fixed inset-0 z-50 bg-[var(--bg)] text-[var(--text)] flex flex-col select-none">
       {/* Unified Clean Top Bar (JivanOS Single-Row Back + Title) */}
-      <header className="shrink-0 h-14 px-3 sm:px-5 bg-[var(--surface)]/95 backdrop-blur-md border-b border-[var(--border)] flex items-center justify-between gap-3">
+      <header className="shrink-0 h-14 px-3 sm:px-5 bg-[var(--surface)] border-b border-[var(--border)] flex items-center justify-between gap-3">
         <div className="flex items-center gap-2.5 min-w-0">
           <button
             type="button"
@@ -1449,7 +1449,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                                 onAppLogoChange?.(opt.id);
                                 showToast(`Switched app logo to ${opt.name}`);
                               }}
-                              className={`m3-press p-2.5 rounded-[18px] border flex items-center gap-2.5 text-left transition-all cursor-pointer ${
+                              className={`m3-press p-2.5 rounded-[18px] border flex items-center gap-2.5 text-left transition-[transform,opacity] cursor-pointer ${
                                 isSelected
                                   ? 'bg-[var(--surface2)] shadow-xs'
                                   : 'bg-[var(--bg)]/60 border-[var(--border)] hover:bg-[var(--surface2)]'
@@ -1536,7 +1536,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                               } catch {}
                               showToast(`Switched app font to ${f.name}`);
                             }}
-                            className={`m3-press p-3 rounded-[16px] border text-left transition-all cursor-pointer flex items-center justify-between gap-2 ${
+                            className={`m3-press p-3 rounded-[16px] border text-left transition-[transform,opacity] cursor-pointer flex items-center justify-between gap-2 ${
                               isFontSelected
                                 ? 'bg-[var(--surface2)] border-emerald-500 ring-1 ring-emerald-500/25'
                                 : 'bg-[var(--bg)]/60 border-[var(--border)] hover:bg-[var(--surface2)]'
@@ -1842,25 +1842,25 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         </div>
                         <div className="w-full h-2.5 bg-[var(--bg)] rounded-full overflow-hidden flex">
                           <div
-                            className="h-full bg-emerald-500 transition-all duration-500"
+                            className="h-full bg-emerald-500"
                             style={{
                               width: `${(reportMetrics.completedCount / Math.max(1, reportMetrics.total)) * 100}%`,
                             }}
                           />
                           <div
-                            className="h-full bg-[var(--amber)] transition-all duration-500"
+                            className="h-full bg-[var(--amber)]"
                             style={{
                               width: `${(reportMetrics.readingCount / Math.max(1, reportMetrics.total)) * 100}%`,
                             }}
                           />
                           <div
-                            className="h-full bg-sky-500 transition-all duration-500"
+                            className="h-full bg-sky-500"
                             style={{
                               width: `${(reportMetrics.plannedCount / Math.max(1, reportMetrics.total)) * 100}%`,
                             }}
                           />
                           <div
-                            className="h-full bg-neutral-500 transition-all duration-500"
+                            className="h-full bg-neutral-500"
                             style={{
                               width: `${(reportMetrics.pausedCount / Math.max(1, reportMetrics.total)) * 100}%`,
                             }}

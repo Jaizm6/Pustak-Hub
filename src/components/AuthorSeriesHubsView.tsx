@@ -1,4 +1,5 @@
 import React, { useMemo, useState, memo } from 'react';
+import { toProgressScale } from '../utils/uiAudit';
 import { User, Layers, Star, CheckCircle2, ChevronRight } from 'lucide-react';
 import { Book } from '../types/book';
 import { useBookCover } from '../utils/fileStore';
@@ -136,8 +137,8 @@ const AuthorHubCard: React.FC<{
       <div className="flex items-center gap-2 pt-0.5">
         <div className="flex-1 h-1 bg-[var(--surface3)] rounded-full overflow-hidden">
           <div
-            className="h-full bg-[var(--amber)] rounded-full transition-all duration-300"
-            style={{ width: `${pct}%` }}
+            className="h-full w-full origin-left bg-[var(--amber)] rounded-full transition-transform duration-300"
+            style={{ transform: `scaleX(${toProgressScale(pct)})` }}
           />
         </div>
         <span className="text-[10px] font-mono text-[var(--text3)] tabular-nums">{pct}%</span>
@@ -209,8 +210,8 @@ const SeriesHubCard: React.FC<{
       <div className="flex items-center gap-2 pt-0.5">
         <div className="flex-1 h-1 bg-[var(--surface3)] rounded-full overflow-hidden">
           <div
-            className="h-full bg-emerald-500 rounded-full transition-all duration-300"
-            style={{ width: `${pct}%` }}
+            className="h-full w-full origin-left bg-emerald-500 rounded-full transition-transform duration-300"
+            style={{ transform: `scaleX(${toProgressScale(pct)})` }}
           />
         </div>
         <span className="text-[10px] font-mono text-[var(--text3)] tabular-nums">{pct}%</span>

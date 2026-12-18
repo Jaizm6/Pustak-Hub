@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { toProgressScale } from '../utils/uiAudit';
 import {
   ArrowLeft,
   Check,
@@ -448,13 +449,13 @@ export const ImportPreviewPanel: React.FC<ImportPreviewPanelProps> = ({
             </div>
             <div className="h-1.5 rounded-full bg-[var(--surface)] overflow-hidden">
               <div
-                className="h-full bg-[var(--amber)] transition-all duration-200"
+                className="h-full w-full origin-left bg-[var(--amber)] transition-transform duration-200"
                 style={{
-                  width: `${
+                  transform: `scaleX(${toProgressScale(
                     commitProgress.total > 0
                       ? Math.min(100, Math.round((commitProgress.done / commitProgress.total) * 100))
                       : 100
-                  }%`,
+                  )})`,
                 }}
               />
             </div>

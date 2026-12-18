@@ -1936,7 +1936,7 @@ export const AddBookModal: React.FC<AddBookModalProps> = ({
               onDragOver={handleDrag}
               onDrop={handleDrop}
               onClick={() => dropFileInputRef.current?.click()}
-              className={`p-6 sm:p-8 rounded-2xl border-2 border-dashed flex flex-col items-center justify-center text-center transition-all cursor-pointer ${
+              className={`p-6 sm:p-8 rounded-2xl border-2 border-dashed flex flex-col items-center justify-center text-center transition-transform cursor-pointer ${
                 dragActive
                   ? 'border-[var(--amber)] bg-[var(--amber)]/10 scale-[1.01]'
                   : 'border-[var(--border)] hover:border-[var(--amber)] bg-[var(--surface2)] hover:bg-[var(--surface3)]'

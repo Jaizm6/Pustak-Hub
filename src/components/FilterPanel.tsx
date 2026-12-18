@@ -37,7 +37,7 @@ export const FilterPanel: React.FC<FilterPanelProps> = ({
 }) => {
   const allGenreOptions = Array.from(new Set([...availableGenres, ...GLOBAL_GENRES])).sort();
   return (
-    <div className="m3-animate-in bg-[var(--surface2)]/90 backdrop-blur-sm border-b border-[var(--border)] px-3 sm:px-6 py-2.5 text-xs select-none">
+    <div className="m3-animate-in bg-[var(--surface2)] border-b border-[var(--border)] px-3 sm:px-6 py-2.5 text-xs select-none">
       <div className="flex flex-wrap items-center justify-between gap-2">
         {/* Filters Controls Grid */}
         <div className="flex flex-wrap items-center gap-2 flex-1 min-w-0">

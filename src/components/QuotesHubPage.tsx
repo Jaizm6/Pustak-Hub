@@ -614,7 +614,7 @@ export const QuotesHubPage: React.FC<QuotesHubPageProps> = ({
       )}
 
       {/* Top App Bar */}
-      <header className="h-14 px-3 sm:px-6 bg-[var(--surface)]/92 backdrop-blur-md border-b border-[var(--border)] flex items-center justify-between gap-3 shrink-0 z-30">
+      <header className="h-14 px-3 sm:px-6 bg-[var(--surface)] border-b border-[var(--border)] flex items-center justify-between gap-3 shrink-0 z-30">
         <div className="flex items-center gap-2.5 min-w-0">
           <button
             type="button"

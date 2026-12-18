@@ -219,7 +219,7 @@ export const QuoteCardModal: React.FC<QuoteCardModalProps> = ({
             <button
               key={style}
               onClick={() => setCardStyle(style)}
-              className={`px-3 py-1 rounded-lg font-medium transition-all whitespace-nowrap cursor-pointer ${
+              className={`px-3 py-1 rounded-lg font-medium transition-[transform,opacity] whitespace-nowrap cursor-pointer ${
                 cardStyle === style
                   ? 'bg-[var(--amber)] text-[var(--bg)] font-bold shadow-xs'
                   : 'bg-[var(--surface3)] text-[var(--text2)] hover:text-[var(--text)]'
@@ -234,7 +234,7 @@ export const QuoteCardModal: React.FC<QuoteCardModalProps> = ({
         <div className="flex-1 overflow-y-auto p-6 sm:p-8 flex items-center justify-center bg-black/40">
           <div
             ref={cardRef}
-            className={`w-full max-w-lg rounded-2xl p-6 sm:p-8 border shadow-2xl relative overflow-hidden transition-all duration-300 ${currentTheme.bgClass} ${currentTheme.borderClass}`}
+            className={`w-full max-w-lg rounded-2xl p-6 sm:p-8 border shadow-2xl relative overflow-hidden transition-[transform,opacity] duration-300 ${currentTheme.bgClass} ${currentTheme.borderClass}`}
             style={{ fontFamily: currentTheme.fontFamily }}
           >
             {/* Giant decorative quotation mark */}

@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo, useRef, useCallback, memo } from 'react';
+import { toProgressScale } from '../utils/uiAudit';
 import {
   ArrowLeft,
   Search,
@@ -257,7 +258,7 @@ export const VocabPage: React.FC<VocabPageProps> = ({
       className="absolute inset-0 z-[25] bg-[var(--bg)] flex flex-col overflow-y-auto overscroll-contain select-none m3-animate-in"
     >
       {/* Compact M3 Top App Bar */}
-      <header className="sticky top-0 z-40 h-14 bg-[var(--surface)]/92 backdrop-blur-md border-b border-[var(--border)] px-3 sm:px-6 flex items-center justify-between gap-3 shrink-0">
+      <header className="sticky top-0 z-40 h-14 bg-[var(--surface)] border-b border-[var(--border)] px-3 sm:px-6 flex items-center justify-between gap-3 shrink-0">
         <div className="flex items-center gap-2.5 min-w-0">
           <button
             type="button"
@@ -456,8 +457,8 @@ export const VocabPage: React.FC<VocabPageProps> = ({
                 </div>
                 <div className="w-full h-1.5 bg-[var(--surface3)] rounded-full overflow-hidden">
                   <div
-                    className="h-full bg-[var(--amber)] rounded-full transition-all duration-300"
-                    style={{ width: `${deckPercent}%` }}
+                    className="h-full w-full origin-left bg-[var(--amber)] rounded-full transition-transform duration-300"
+                    style={{ transform: `scaleX(${toProgressScale(deckPercent)})` }}
                   />
                 </div>
               </div>

@@ -1,4 +1,5 @@
 import React, { useState, useMemo } from 'react';
+import { toProgressScale } from '../utils/uiAudit';
 import { ArrowLeft, X, Flame, Clock, BookOpen, Layers, BarChart3, TrendingUp, Award, Calendar, ChevronRight } from 'lucide-react';
 import { Book } from '../types/book';
 
@@ -98,7 +99,7 @@ export const ReadingInsightsModal: React.FC<ReadingInsightsModalProps> = ({
         <div className="px-6 py-2.5 bg-[var(--surface2)] border-b border-[var(--border)] flex items-center gap-2">
           <button
             onClick={() => setActiveTab('analytics')}
-            className={`px-3.5 py-1.5 rounded-xl text-xs font-semibold transition-all cursor-pointer ${
+            className={`px-3.5 py-1.5 rounded-xl text-xs font-semibold transition-[transform,opacity] cursor-pointer ${
               activeTab === 'analytics'
                 ? 'bg-[var(--amber)] text-[var(--bg)] shadow-xs'
                 : 'text-[var(--text2)] hover:text-[var(--text)]'
@@ -108,7 +109,7 @@ export const ReadingInsightsModal: React.FC<ReadingInsightsModalProps> = ({
           </button>
           <button
             onClick={() => setActiveTab('series')}
-            className={`px-3.5 py-1.5 rounded-xl text-xs font-semibold transition-all flex items-center gap-1.5 cursor-pointer ${
+            className={`px-3.5 py-1.5 rounded-xl text-xs font-semibold transition-[transform,opacity] flex items-center gap-1.5 cursor-pointer ${
               activeTab === 'series'
                 ? 'bg-[var(--amber)] text-[var(--bg)] shadow-xs'
                 : 'text-[var(--text2)] hover:text-[var(--text)]'
@@ -192,8 +193,8 @@ export const ReadingInsightsModal: React.FC<ReadingInsightsModalProps> = ({
                         </span>
                         <div className="w-full bg-[var(--surface3)] rounded-lg overflow-hidden flex items-end h-20">
                           <div
-                            className="w-full bg-gradient-to-t from-[var(--amber)] to-[var(--amber-light)] rounded-lg transition-all duration-300 group-hover:opacity-90"
-                            style={{ height: `${heightPercent}%` }}
+                            className="w-full h-full origin-bottom bg-gradient-to-t from-[var(--amber)] to-[var(--amber-light)] rounded-lg transition-[transform,opacity] duration-300 group-hover:opacity-90"
+                            style={{ transform: `scaleY(${toProgressScale(heightPercent)})` }}
                           />
                         </div>
                         <span className="text-[11px] font-medium text-[var(--text2)]">{item.day}</span>

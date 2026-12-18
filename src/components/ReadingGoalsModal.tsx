@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { toProgressScale } from '../utils/uiAudit';
 import { ArrowLeft, X, Award, BookOpen, FileText } from 'lucide-react';
 import { ReadingGoal } from '../types/book';
 import { M3ShapeBadge } from './M3Shapes';
@@ -88,8 +89,8 @@ export const ReadingGoalsModal: React.FC<ReadingGoalsModalProps> = ({
 
             <div className="relative w-full h-3 bg-[var(--surface3)] rounded-full overflow-hidden flex items-center">
               <div
-                className="h-full bg-[var(--amber)] rounded-full transition-all duration-500 ease-[cubic-bezier(0.2,0,0,1)]"
-                style={{ width: `${booksPercent}%` }}
+                className="h-full w-full origin-left bg-[var(--amber)] rounded-full transition-transform duration-500 ease-[cubic-bezier(0.2,0,0,1)]"
+                style={{ transform: `scaleX(${toProgressScale(booksPercent)})` }}
               />
               {booksPercent < 98 && (
                 <span className="absolute right-1 w-1.5 h-1.5 rounded-full bg-[var(--amber)]/50" />
@@ -111,8 +112,8 @@ export const ReadingGoalsModal: React.FC<ReadingGoalsModalProps> = ({
 
             <div className="relative w-full h-3 bg-[var(--surface3)] rounded-full overflow-hidden flex items-center">
               <div
-                className="h-full bg-[var(--amber)] rounded-full transition-all duration-500 ease-[cubic-bezier(0.2,0,0,1)]"
-                style={{ width: `${pagesPercent}%` }}
+                className="h-full w-full origin-left bg-[var(--amber)] rounded-full transition-transform duration-500 ease-[cubic-bezier(0.2,0,0,1)]"
+                style={{ transform: `scaleX(${toProgressScale(pagesPercent)})` }}
               />
               {pagesPercent < 98 && (
                 <span className="absolute right-1 w-1.5 h-1.5 rounded-full bg-[var(--amber)]/50" />
