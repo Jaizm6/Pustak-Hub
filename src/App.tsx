@@ -28,9 +28,18 @@ import {
   runLockedLibraryReplace,
   type SafetySnapshotSummary,
 } from './utils/storage';
+import { Capacitor } from '@capacitor/core';
 import { deleteBookAssets, deleteBookFile } from './utils/fileStore';
 import { isManualCover } from './utils/coverMaintenance';
-import { cleanupCachedReaderFiles } from './utils/externalOpener';
+import { cleanupCachedReaderFiles, openExternalUrl } from './utils/externalOpener';
+import {
+  dismissUpdateBuild,
+  getSelfUpdateEntry,
+  loadDismissedUpdateBuild,
+  loadUpdateCache,
+  runUpdateCheck,
+  type UpdateCheckSnapshot,
+} from './utils/updateChecker';
 import { Book, ReadingGoal, ThemeMode, VocabWord, Shelf, ShelfListItem } from './types/book';
 import { normalizeGenre } from './utils/genres';
 import {
@@ -375,6 +384,33 @@ function PustakHubAppContent() {
   const [recoverySnapshot, setRecoverySnapshot] = useState<SafetySnapshotSummary | null>(null);
   const [isConfirmingSnapshotRestore, setIsConfirmingSnapshotRestore] = useState(false);
   const [isRestoringSnapshot, setIsRestoringSnapshot] = useState(false);
+  const [updateSnapshot, setUpdateSnapshot] = useState<UpdateCheckSnapshot | null>(() =>
+    loadUpdateCache()
+  );
+  const [isCheckingUpdates, setIsCheckingUpdates] = useState(false);
+  const [updateStatusMessage, setUpdateStatusMessage] = useState<string | null>(null);
+  const [dismissedUpdateBuild, setDismissedUpdateBuild] = useState<number | null>(() =>
+    loadDismissedUpdateBuild()
+  );
+
+  const handleCheckUpdatesNow = useCallback(async () => {
+    if (!Capacitor.isNativePlatform()) return;
+    setIsCheckingUpdates(true);
+    setUpdateStatusMessage(null);
+    try {
+      const res = await runUpdateCheck({ force: true });
+      if (res.snapshot) {
+        setUpdateSnapshot(res.snapshot);
+      }
+      if (res.skippedReason === 'manual_throttle') {
+        setUpdateStatusMessage('Please wait a minute before checking again.');
+      } else if (res.skippedReason === 'offline') {
+        setUpdateStatusMessage('Offline — connect to the internet to check for updates.');
+      }
+    } finally {
+      setIsCheckingUpdates(false);
+    }
+  }, []);
 
   // Silent light startup health check + safety snapshot lookup if IDB failed to load
   useEffect(() => {
@@ -399,6 +435,58 @@ function PustakHubAppContent() {
       active = false;
     };
   }, []);
+
+  // Silent idle-deferred Android update check (zero network calls on web / AI Studio)
+  useEffect(() => {
+    if (!Capacitor.isNativePlatform()) return;
+    let cancelled = false;
+    let timeoutId: ReturnType<typeof setTimeout> | null = null;
+    let idleId: number | null = null;
+
+    const triggerSilentCheck = () => {
+      if (cancelled) return;
+      void runUpdateCheck({ force: false })
+        .then((res) => {
+          if (!cancelled && res.snapshot) {
+            setUpdateSnapshot(res.snapshot);
+          }
+        })
+        .catch(() => {});
+    };
+
+    const win = window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+    if (typeof win.requestIdleCallback === 'function') {
+      idleId = win.requestIdleCallback(triggerSilentCheck, { timeout: 5000 });
+    } else {
+      timeoutId = setTimeout(triggerSilentCheck, 3500);
+    }
+
+    return () => {
+      cancelled = true;
+      if (idleId !== null && typeof win.cancelIdleCallback === 'function') {
+        win.cancelIdleCallback(idleId);
+      }
+      if (timeoutId !== null) {
+        clearTimeout(timeoutId);
+      }
+    };
+  }, []);
+
+  const selfUpdateEntry = useMemo(
+    () => getSelfUpdateEntry(updateSnapshot),
+    [updateSnapshot]
+  );
+  const hasAppUpdate = Boolean(
+    Capacitor.isNativePlatform() && selfUpdateEntry?.updateAvailable
+  );
+  const showHomeUpdateBanner = Boolean(
+    hasAppUpdate &&
+      selfUpdateEntry?.latestVersionCode &&
+      selfUpdateEntry.latestVersionCode !== dismissedUpdateBuild
+  );
 
   // Register book titles & authors so unexpected error messages are redacted before logging
   useEffect(() => {
@@ -2265,6 +2353,7 @@ function PustakHubAppContent() {
           onToggleSidebar={handleToggleSidebar}
           canGoBack={canGoBackTopbar}
           onBack={handleGoBackTopbar}
+          hasAppUpdate={hasAppUpdate}
         />
 
         {/* Collapsible Filter Panel */}
@@ -2416,6 +2505,56 @@ function PustakHubAppContent() {
               </div>
             );
           })()}
+
+          {/* Optional Dismissible Android App Update Banner */}
+          {showHomeUpdateBanner && selfUpdateEntry && (
+            <div className="mb-3 px-3.5 py-2.5 rounded-2xl bg-[var(--surface2)] border border-[var(--amber)]/35 flex items-center justify-between gap-2.5 text-xs">
+              <div className="min-w-0">
+                <p className="font-semibold text-[var(--text)] truncate">
+                  Update available: v{selfUpdateEntry.latestVersionName}
+                  {selfUpdateEntry.latestVersionCode ? ` (build ${selfUpdateEntry.latestVersionCode})` : ''}
+                </p>
+                <p className="text-[11px] text-[var(--text3)] truncate">
+                  Open Updates to review notes and SHA-256 checksum.
+                </p>
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                {selfUpdateEntry.downloadUrl && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void openExternalUrl(selfUpdateEntry.downloadUrl!).then((ok) => {
+                        if (!ok) showToast('Could not open download link');
+                      });
+                    }}
+                    className="m3-press px-2.5 py-1 rounded-lg bg-[var(--amber)] text-[var(--bg)] font-semibold cursor-pointer"
+                  >
+                    Update
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => handleOpenSettings('updates')}
+                  className="m3-press px-2.5 py-1 rounded-lg bg-[var(--surface)] border border-[var(--border)] text-[var(--text)] font-medium cursor-pointer"
+                >
+                  Details
+                </button>
+                <button
+                  type="button"
+                  aria-label="Dismiss update banner"
+                  onClick={() => {
+                    if (selfUpdateEntry.latestVersionCode) {
+                      dismissUpdateBuild(selfUpdateEntry.latestVersionCode);
+                      setDismissedUpdateBuild(selfUpdateEntry.latestVersionCode);
+                    }
+                  }}
+                  className="m3-press p-1 rounded-lg text-[var(--text3)] hover:text-[var(--text)] hover:bg-[var(--surface)] cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+          )}
 
           {/* Clean Horizontal Status Filter Bar & 4-Mode Library Layout Switcher (Shelves 1st, Poster 2nd, List, Hubs) */}
           <div className="mb-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -3100,6 +3239,11 @@ function PustakHubAppContent() {
               onToggleSwipeDrawer={setSwipeDrawerEnabled}
               syncBanner={syncBanner}
               onApplyMergedPayload={handleApplyMergedPayload}
+              updateSnapshot={updateSnapshot}
+              isCheckingUpdates={isCheckingUpdates}
+              updateStatusMessage={updateStatusMessage}
+              onCheckUpdatesNow={handleCheckUpdatesNow}
+              hasAppUpdate={hasAppUpdate}
             />
           </ErrorBoundary>
         )}

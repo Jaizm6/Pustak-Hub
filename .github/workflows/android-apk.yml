@@ -70,6 +70,7 @@ jobs:
       app_name: ${{ steps.version.outputs.app_name }}
       app_id: ${{ steps.version.outputs.app_id }}
       changelog: ${{ steps.version.outputs.changelog }}
+      short_notes: ${{ steps.version.outputs.short_notes }}
       apk_size: ${{ steps.sign.outputs.apk_size }}
       apk_sha256: ${{ steps.sign.outputs.apk_sha256 }}
 
@@ -149,6 +150,13 @@ jobs:
             git log -n 15 --no-merges --pretty=format:"- %s (\`%h\`)" || echo "- Automated build \`${GITHUB_SHA}\`"
             echo ""
             echo "__CHANGELOG_EOF__"
+          } >> "$GITHUB_OUTPUT"
+
+          {
+            echo "short_notes<<__SHORT_NOTES_EOF__"
+            git log -n 5 --no-merges --pretty=format:"- %s" | cut -c1-600 || echo "- Automated build"
+            echo ""
+            echo "__SHORT_NOTES_EOF__"
           } >> "$GITHUB_OUTPUT"
 
           echo "Resolved appName=${APP_NAME} (${APP_ID}), versionCode=${VERSION_CODE}, versionName=${VERSION_NAME}"
@@ -330,18 +338,37 @@ public class MainActivity extends BridgeActivity implements ModifiedMainActivity
           APK_SIZE: ${{ needs.build.outputs.apk_size }}
           APK_SHA256: ${{ needs.build.outputs.apk_sha256 }}
           CHANGELOG_LINES: ${{ needs.build.outputs.changelog }}
+          SHORT_NOTES: ${{ needs.build.outputs.short_notes }}
           COMMIT_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
-          TAG="v${VERSION_NAME}"
-          TITLE="${APP_NAME} v${VERSION_NAME}"
+          TAG="latest-apk"
+          TITLE="${APP_NAME} v${VERSION_NAME} (Build ${VERSION_CODE})"
           APK_PATH="release-apk/${APK_NAME}"
+          VERSION_JSON="release-apk/version.json"
           SHORT_SHA="${COMMIT_SHA:0:7}"
           NOTES_FILE=$(mktemp)
           trap 'rm -f "$NOTES_FILE"' EXIT
 
+          # Generate version.json (plain-text notes capped at 600 chars)
+          node -e '
+            const fs = require("fs");
+            const rawNotes = (process.env.SHORT_NOTES || "").replace(/<[^>]*>/g, "").replace(/\r\n/g, "\n").trim();
+            const notes = rawNotes.length > 600 ? rawNotes.slice(0, 599).trimEnd() + "…" : rawNotes;
+            const payload = {
+              appId: process.env.APP_ID,
+              versionName: process.env.VERSION_NAME,
+              versionCode: Number(process.env.VERSION_CODE),
+              apkFile: process.env.APK_NAME,
+              sha256: process.env.APK_SHA256,
+              builtAt: new Date().toISOString(),
+              notes,
+            };
+            fs.writeFileSync("release-apk/version.json", JSON.stringify(payload, null, 2) + "\n", "utf8");
+          '
+
           cat > "$NOTES_FILE" <<EOF
-          ## ${APP_NAME} — Android Release \`v${VERSION_NAME}\`
+          ## ${APP_NAME} — Android Release \`v${VERSION_NAME}\` (Build \`${VERSION_CODE}\`)
 
           | Detail | Value |
           | :--- | :--- |
@@ -353,19 +380,28 @@ public class MainActivity extends BridgeActivity implements ModifiedMainActivity
           | **SHA-256** | \`${APK_SHA256}\` |
           | **Commit** | \`${SHORT_SHA}\` |
 
+          ### What Changed
+          ${SHORT_NOTES}
+
           ### Changelog (Recent Changes)
           ${CHANGELOG_LINES}
 
           See [\`CHANGELOG.md\`](https://github.com/${GITHUB_REPOSITORY}/blob/main/CHANGELOG.md) for full release history and [\`README_BUILD.md\`](https://github.com/${GITHUB_REPOSITORY}/blob/main/README_BUILD.md) for install instructions.
           EOF
 
+          # Keep the fixed `latest-apk` release updated in place with both the APK and version.json
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release upload "$TAG" "$APK_PATH" --clobber --repo "$GITHUB_REPOSITORY"
+            OLD_APKS=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name | select(endswith(".apk"))' || true)
+            if [ -n "$OLD_APKS" ]; then
+              while IFS= read -r old_asset; do
+                if [ -n "$old_asset" ] && [ "$old_asset" != "$APK_NAME" ]; then
+                  gh release delete-asset "$TAG" "$old_asset" --yes --repo "$GITHUB_REPOSITORY" || true
+                fi
+              done <<< "$OLD_APKS"
+            fi
+            gh release upload "$TAG" "$APK_PATH" "$VERSION_JSON" --clobber --repo "$GITHUB_REPOSITORY"
             gh release edit "$TAG" --prerelease=false --latest --title "$TITLE" --notes-file "$NOTES_FILE" --repo "$GITHUB_REPOSITORY"
           else
-            gh release create "$TAG" "$APK_PATH" --latest --target "$COMMIT_SHA" --title "$TITLE" --notes-file "$NOTES_FILE" --repo "$GITHUB_REPOSITORY"
+            gh release create "$TAG" "$APK_PATH" "$VERSION_JSON" --latest --target "$COMMIT_SHA" --title "$TITLE" --notes-file "$NOTES_FILE" --repo "$GITHUB_REPOSITORY"
           fi
 
-          # Remove legacy pre-release tag so Releases shows clean versioned builds directly
-          gh release delete "latest-apk" --yes --cleanup-tag --repo "$GITHUB_REPOSITORY" 2>/dev/null || true
-          gh api -X DELETE "repos/${GITHUB_REPOSITORY}/git/refs/tags/latest-apk" 2>/dev/null || true

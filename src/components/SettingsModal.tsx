@@ -73,7 +73,9 @@ import {
 import { parseJsonOffThread, stringifyJsonOffThread } from '../utils/jsonWorker';
 
 import { DiagnosticsPanel } from './DiagnosticsPanel';
+import { UpdatesPanel } from './UpdatesPanel';
 import { getDiagnosticsStats } from '../utils/logger';
+import type { UpdateCheckSnapshot } from '../utils/updateChecker';
 
 export type ScreenView =
   | 'main'
@@ -85,7 +87,8 @@ export type ScreenView =
   | 'storage'
   | 'behaviour'
   | 'importer'
-  | 'diagnostics';
+  | 'diagnostics'
+  | 'updates';
 
 interface SettingsModalProps {
   isOpen: boolean;
@@ -109,6 +112,11 @@ interface SettingsModalProps {
   onToggleSwipeDrawer?: (enabled: boolean) => void;
   syncBanner?: SyncStatusBannerState;
   onApplyMergedPayload?: (payload: PustakSyncPayload) => void | Promise<void>;
+  updateSnapshot?: UpdateCheckSnapshot | null;
+  isCheckingUpdates?: boolean;
+  updateStatusMessage?: string | null;
+  onCheckUpdatesNow?: () => void;
+  hasAppUpdate?: boolean;
 }
 
 interface SettingsRowDef {
@@ -119,6 +127,7 @@ interface SettingsRowDef {
   icon: React.FC<{ className?: string }>;
   circleBg: string;
   rightValue?: string;
+  showDot?: boolean;
 }
 
 interface PalettePreviewSpec {
@@ -472,6 +481,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onToggleSwipeDrawer,
   syncBanner = { status: 'idle', lastMessage: 'Ready' },
   onApplyMergedPayload,
+  updateSnapshot = null,
+  isCheckingUpdates = false,
+  updateStatusMessage = null,
+  onCheckUpdatesNow,
+  hasAppUpdate = false,
 }) => {
   const activeLogo = useAppLogo();
   const [currentScreen, setCurrentScreen] = useState<ScreenView>(initialScreen);
@@ -757,6 +771,20 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         })(),
       },
       {
+        id: 'updates',
+        group: 'advanced',
+        title: 'Updates',
+        keywords: 'update updates release apk version github jivan jivanlekh jivanos download',
+        icon: Download,
+        circleBg: 'bg-amber-500',
+        rightValue: hasAppUpdate
+          ? 'Update available'
+          : updateSnapshot?.installed?.versionName
+            ? `v${updateSnapshot.installed.versionName}`
+            : undefined,
+        showDot: hasAppUpdate,
+      },
+      {
         id: 'about',
         group: 'advanced',
         title: 'About Pustak Hub',
@@ -776,6 +804,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       syncBanner.lastSyncedAt,
       syncBanner.lastMessage,
       storageMetrics.kb,
+      hasAppUpdate,
+      updateSnapshot?.installed?.versionName,
     ]
   );
 
@@ -1215,6 +1245,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     importer: 'Import & export library',
     storage: 'Storage & cover cache',
     diagnostics: 'Diagnostics',
+    updates: 'Updates',
     about: 'About Pustak Hub',
   };
 
@@ -1231,9 +1262,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           >
             <div className="flex items-center gap-3 min-w-0 flex-1">
               <span
-                className={`w-8 h-8 rounded-full ${row.circleBg} text-white flex items-center justify-center shrink-0 shadow-2xs`}
+                className={`relative w-8 h-8 rounded-full ${row.circleBg} text-white flex items-center justify-center shrink-0 shadow-2xs`}
               >
                 <Icon className="w-4 h-4" />
+                {row.showDot && (
+                  <span
+                    aria-label="Update available"
+                    className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-[var(--amber)] ring-2 ring-[var(--surface)]"
+                  />
+                )}
               </span>
               <span className="text-[14.5px] font-medium text-[var(--text)] truncate">
                 {row.title}
@@ -2275,6 +2312,17 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
               {/* SUBSCREEN: DIAGNOSTICS */}
               {currentScreen === 'diagnostics' && <DiagnosticsPanel showToast={showToast} />}
+
+              {/* SUBSCREEN: UPDATES */}
+              {currentScreen === 'updates' && (
+                <UpdatesPanel
+                  snapshot={updateSnapshot}
+                  isChecking={isCheckingUpdates}
+                  statusMessage={updateStatusMessage}
+                  onCheckNow={() => onCheckUpdatesNow?.()}
+                  showToast={showToast}
+                />
+              )}
             </div>
           )}
         </div>

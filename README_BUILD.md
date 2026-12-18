@@ -63,3 +63,9 @@ All variables below default to empty/off in code—leave them unset for local de
 ## 8. Final Audit State
 - Single Capacitor config (`capacitor.config.json`, `com.jaiz.pustakhub`, `Pustak Hub`, HTTPS scheme, cleartext off).
 - CI (`android-apk.yml`) runs `verify` (secret scan, `tsc --noEmit`, `vitest`, `vite build`, built-asset secret scan) before building and signing the APK.
+
+## 9. Updates
+- Every successful CI run updates the fixed **`latest-apk`** GitHub Release in place with the signed APK and **`version.json`** (`appId`, `versionName`, `versionCode`, `apkFile`, `sha256`, `builtAt`, plain-text `notes` from the last 5 commit subjects capped at 600 chars).
+- `versionCode` comes from `github.run_number` so it always increases across builds.
+- The Android app checks the public GitHub Releases API after idle (max once per 6 hours when online; manual **Check now** enforces a 60-second minimum interval), validates `version.json` with `zod`, restricts download URLs strictly to HTTPS on GitHub hosts, and opens the download link in the browser without auto-downloading or auto-installing.
+

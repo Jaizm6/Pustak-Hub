@@ -24,7 +24,7 @@ interface TopbarProps {
   onSearchChange: (q: string) => void;
   viewMode: LibraryViewMode;
   onViewModeChange: (mode: LibraryViewMode) => void;
-  onOpenSettings: (screen?: 'main' | 'sync' | 'theme' | 'report' | 'storage' | 'about') => void;
+  onOpenSettings: (screen?: 'main' | 'sync' | 'theme' | 'report' | 'storage' | 'updates' | 'about') => void;
   onOpenVocab: () => void;
   onOpenQuotesHub?: () => void;
   onOpenIsbnScanner?: () => void;
@@ -36,6 +36,7 @@ interface TopbarProps {
   onToggleSidebar: () => void;
   canGoBack?: boolean;
   onBack?: () => void;
+  hasAppUpdate?: boolean;
 }
 
 export const Topbar: React.FC<TopbarProps> = memo(({
@@ -55,6 +56,7 @@ export const Topbar: React.FC<TopbarProps> = memo(({
   onToggleSidebar,
   canGoBack = false,
   onBack,
+  hasAppUpdate = false,
 }) => {
   const [isSearchExpanded, setIsSearchExpanded] = useState(() => searchQuery.trim().length > 0);
   const searchInputRef = useRef<HTMLInputElement>(null);
@@ -255,9 +257,15 @@ export const Topbar: React.FC<TopbarProps> = memo(({
           aria-label="Open Settings"
           className={`${
             isSearchExpanded ? 'hidden sm:flex' : 'flex'
-          } m3-press w-8 h-8 sm:w-9 sm:h-9 rounded-full text-[var(--text2)] hover:text-[var(--text)] hover:bg-[var(--surface2)]/80 items-center justify-center transition-colors cursor-pointer shrink-0`}
+          } relative m3-press w-8 h-8 sm:w-9 sm:h-9 rounded-full text-[var(--text2)] hover:text-[var(--text)] hover:bg-[var(--surface2)]/80 items-center justify-center transition-colors cursor-pointer shrink-0`}
         >
           <Settings className="w-[17px] h-[17px] sm:w-[18px] sm:h-[18px]" />
+          {hasAppUpdate && (
+            <span
+              aria-label="Update available"
+              className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-[var(--amber)] ring-2 ring-[var(--surface)]"
+            />
+          )}
         </button>
 
         {/* User Account & Cloud Sync Button */}
