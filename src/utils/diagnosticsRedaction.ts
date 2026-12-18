@@ -49,6 +49,10 @@ export const ERROR_FIX_SUGGESTIONS: Record<string, string> = {
     'Check your internet connection, sign-in status, and Sync Rules in Settings → Backup & Sync.',
   SYNC_AUTH_EXPIRED:
     'Your cloud sign-in session expired. Reconnect your account in Settings → Backup & Sync.',
+  GDRIVE_TOKEN_REFRESH_FAIL:
+    'Google Drive could not refresh your sign-in silently. Tap "Reconnect Google" in Settings → Backup & Sync.',
+  GOOGLE_RECONNECT_REQUIRED:
+    'Google Drive session expired. Tap "Reconnect Google" to restore automatic backup.',
   SYNC_PASSPHRASE_REQUIRED:
     'Enter your E2EE sync passphrase in Settings → Backup & Sync to unlock encrypted sync.',
   SYNC_PASSPHRASE_INVALID:

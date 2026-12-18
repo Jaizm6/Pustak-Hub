@@ -11,6 +11,7 @@ import {
   Pin,
   Plus,
   Search,
+  Share2,
   Sparkles,
   Trash2,
   X,
@@ -42,6 +43,10 @@ const MarkdownPreview = lazy(() =>
   import('./MarkdownPreview').then((m) => ({ default: m.MarkdownPreview }))
 );
 
+const ExchangeModal = lazy(() =>
+  import('../ExchangeModal').then((m) => ({ default: m.ExchangeModal }))
+);
+
 export interface NotesTabPanelProps {
   book: Book;
   allBooks?: readonly Book[];
@@ -55,6 +60,7 @@ interface BookNoteRowCardProps {
   note: BookNote;
   onOpenNote: (noteId: string, mode: 'write' | 'preview') => void;
   onTogglePin: (noteId: string) => void;
+  onExportNote: (noteId: string) => void;
   onDeleteNote: (noteId: string) => void;
   onSelectTag: (tag: string) => void;
 }
@@ -63,6 +69,7 @@ const BookNoteRowCard: React.FC<BookNoteRowCardProps> = memo(({
   note,
   onOpenNote,
   onTogglePin,
+  onExportNote,
   onDeleteNote,
   onSelectTag,
 }) => {
@@ -142,6 +149,15 @@ const BookNoteRowCard: React.FC<BookNoteRowCardProps> = memo(({
           </button>
           <button
             type="button"
+            onClick={() => onExportNote(note.id)}
+            title="Export or share note"
+            aria-label="Export or share note"
+            className="w-8 h-8 rounded-lg text-[var(--text3)] hover:bg-[var(--surface2)] hover:text-[var(--amber)] flex items-center justify-center cursor-pointer"
+          >
+            <Share2 className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
             onClick={() => onDeleteNote(note.id)}
             title="Delete note"
             aria-label="Delete note"
@@ -202,6 +218,7 @@ export const NotesTabPanel: React.FC<NotesTabPanelProps> = memo(({
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedTag, setSelectedTag] = useState<string>('all');
   const [isDraftingNotesAi, setIsDraftingNotesAi] = useState(false);
+  const [exportNoteId, setExportNoteId] = useState<string | null>(null);
   const scrollListRef = useRef<HTMLDivElement | null>(null);
   const undoTimerRef = useRef<number | null>(null);
 
@@ -681,6 +698,7 @@ export const NotesTabPanel: React.FC<NotesTabPanelProps> = memo(({
                 note={item}
                 onOpenNote={handleOpenNote}
                 onTogglePin={handleTogglePin}
+                onExportNote={(id) => setExportNoteId(id)}
                 onDeleteNote={handleDeleteNote}
                 onSelectTag={(tag) => setSelectedTag(tag)}
               />
@@ -762,6 +780,20 @@ export const NotesTabPanel: React.FC<NotesTabPanelProps> = memo(({
           </div>
         )}
       </section>
+
+      {exportNoteId && (
+        <Suspense fallback={null}>
+          <ExchangeModal
+            isOpen={Boolean(exportNoteId)}
+            onClose={() => setExportNoteId(null)}
+            title="Export & Share Note"
+            books={effectiveAllBooks}
+            scope={{ kind: 'note', bookId: book.id, noteId: exportNoteId }}
+            allowImport={false}
+            showToast={showToast}
+          />
+        </Suspense>
+      )}
     </div>
   );
 });

@@ -24,6 +24,16 @@ import {
   saveBackupSnapshotsForProvider,
   updateProviderStatus,
 } from './syncStorage';
+import {
+  executeWithGoogleAuthRetry,
+  GOOGLE_RECONNECT_REQUIRED_ERROR,
+} from '../lib/googleOAuth';
+
+function makeHttpStatusError(message: string, status: number): Error & { status: number } {
+  const err = new Error(message) as Error & { status: number };
+  err.status = status;
+  return err;
+}
 
 export interface ProviderDescriptor {
   id: ActiveProviderId;
@@ -216,10 +226,10 @@ async function gdriveFindFile(
     headers: { Authorization: `Bearer ${accessToken}` },
   });
   if (res.status === 401) {
-    throw new Error('Google Drive OAuth session expired. Click Connect to refresh permissions.');
+    throw makeHttpStatusError('Google Drive OAuth session expired (401).', 401);
   }
   if (!res.ok) {
-    throw new Error(`Google Drive list error (${res.status})`);
+    throw makeHttpStatusError(`Google Drive list error (${res.status})`, res.status);
   }
   const json = await res.json();
   return json.files || [];
@@ -239,7 +249,7 @@ async function gdriveDownloadFileWithStatus(
 
 async function gdriveDownloadFile(accessToken: string, fileId: string): Promise<string> {
   const res = await gdriveDownloadFileWithStatus(accessToken, fileId);
-  if (!res.ok) throw new Error(`Google Drive download error (${res.status})`);
+  if (!res.ok) throw makeHttpStatusError(`Google Drive download error (${res.status})`, res.status);
   return res.text;
 }
 
@@ -279,7 +289,7 @@ async function gdriveUploadFile(
   });
   if (!res.ok) {
     const errText = await res.text().catch(() => '');
-    throw new Error(`Google Drive upload error (${res.status}): ${errText.slice(0, 120)}`);
+    throw makeHttpStatusError(`Google Drive upload error (${res.status}): ${errText.slice(0, 120)}`, res.status);
   }
   const data = await res.json();
   return data.id;
@@ -548,7 +558,6 @@ export async function syncWithProvider(
   let remoteOutcome: RemoteFetchOutcome | null = null;
 
   // Provider-specific context retained between verified fetch and gated upload
-  let gdriveToken = '';
   let gdrivePassphrase = '';
   let gdriveSyncFileId: string | undefined;
   let gdriveIsLegacyJsonFile = false;
@@ -570,78 +579,108 @@ export async function syncWithProvider(
   // PHASE 1: FETCH REMOTE (FOUND | NOT_FOUND | ERROR)
   // ==========================================
   if (providerId === 'gdrive') {
-    gdriveToken = status.credentials.gdriveAccessToken || '';
-    if (!gdriveToken) {
-      throw new Error('Google Drive token missing. Connect Google Drive first.');
-    }
     gdrivePassphrase = (options?.syncPassphrase ?? loadSyncRules().syncPassphrase ?? '').trim();
     gdriveSyncFileId = status.credentials.gdriveSyncFileId;
 
     try {
-      let downloadedText: string | null = null;
+      const fetchResult = await executeWithGoogleAuthRetry(async (gdriveToken) => {
+        let downloadedText: string | null = null;
+        let currentFileId = gdriveSyncFileId;
+        let isLegacy = false;
 
-      if (gdriveSyncFileId) {
-        const dl = await gdriveDownloadFileWithStatus(gdriveToken, gdriveSyncFileId);
-        if (dl.ok) {
-          downloadedText = dl.text;
-        } else if (dl.status === 404) {
-          gdriveSyncFileId = undefined;
-        } else {
-          remoteOutcome = {
-            status: 'ERROR',
-            reason: `${providerName}: download failed (HTTP ${dl.status}).`,
-          };
-        }
-      }
-
-      if (downloadedText === null && !gdriveSyncFileId && remoteOutcome === null) {
-        const encFiles = await gdriveFindFile(gdriveToken, 'pushtakhub-sync.enc', true);
-        if (encFiles.length > 0) {
-          gdriveSyncFileId = encFiles[0].id;
-        } else {
-          const legacyFiles = await gdriveFindFile(gdriveToken, 'pustak-sync-state.json', true);
-          if (legacyFiles.length > 0) {
-            gdriveSyncFileId = legacyFiles[0].id;
-            gdriveIsLegacyJsonFile = true;
-          }
-        }
-
-        if (!gdriveSyncFileId) {
-          remoteOutcome = { status: 'NOT_FOUND' };
-        } else {
-          const dl = await gdriveDownloadFileWithStatus(gdriveToken, gdriveSyncFileId);
+        if (currentFileId) {
+          const dl = await gdriveDownloadFileWithStatus(gdriveToken, currentFileId);
           if (dl.ok) {
             downloadedText = dl.text;
+          } else if (dl.status === 401) {
+            throw makeHttpStatusError('Google Drive OAuth session expired (401).', 401);
+          } else if (dl.status === 404) {
+            currentFileId = undefined;
           } else {
-            remoteOutcome = {
-              status: 'ERROR',
-              reason: `${providerName}: download failed (HTTP ${dl.status}).`,
+            return {
+              downloadedText: null,
+              currentFileId,
+              isLegacy,
+              outcome: {
+                status: 'ERROR' as const,
+                reason: `${providerName}: download failed (HTTP ${dl.status}).`,
+              },
             };
           }
         }
+
+        if (downloadedText === null && !currentFileId) {
+          const encFiles = await gdriveFindFile(gdriveToken, 'pushtakhub-sync.enc', true);
+          if (encFiles.length > 0) {
+            currentFileId = encFiles[0].id;
+          } else {
+            const legacyFiles = await gdriveFindFile(gdriveToken, 'pustak-sync-state.json', true);
+            if (legacyFiles.length > 0) {
+              currentFileId = legacyFiles[0].id;
+              isLegacy = true;
+            }
+          }
+
+          if (!currentFileId) {
+            return {
+              downloadedText: null,
+              currentFileId: undefined,
+              isLegacy,
+              outcome: { status: 'NOT_FOUND' as const },
+            };
+          }
+
+          const dl = await gdriveDownloadFileWithStatus(gdriveToken, currentFileId);
+          if (dl.ok) {
+            downloadedText = dl.text;
+          } else if (dl.status === 401) {
+            throw makeHttpStatusError('Google Drive OAuth session expired (401).', 401);
+          } else {
+            return {
+              downloadedText: null,
+              currentFileId,
+              isLegacy,
+              outcome: {
+                status: 'ERROR' as const,
+                reason: `${providerName}: download failed (HTTP ${dl.status}).`,
+              },
+            };
+          }
+        }
+
+        return { downloadedText, currentFileId, isLegacy, outcome: null };
+      });
+
+      gdriveSyncFileId = fetchResult.currentFileId;
+      gdriveIsLegacyJsonFile = fetchResult.isLegacy;
+      if (fetchResult.outcome) {
+        remoteOutcome = fetchResult.outcome;
       }
 
-      if (downloadedText !== null && remoteOutcome === null) {
-        if (isEncryptedEnvelope(downloadedText)) {
+      if (fetchResult.downloadedText !== null && remoteOutcome === null) {
+        if (isEncryptedEnvelope(fetchResult.downloadedText)) {
           if (!gdrivePassphrase || gdrivePassphrase.length < 4) {
             remoteOutcome = { status: 'ERROR', reason: 'SYNC_PASSPHRASE_REQUIRED' };
           } else {
             try {
-              const plainText = await decryptBackupString(downloadedText, gdrivePassphrase);
+              const plainText = await decryptBackupString(fetchResult.downloadedText, gdrivePassphrase);
               const parsed = await parseRemotePayloadAsync(plainText, providerName);
               remoteOutcome =
                 parsed.status === 'FOUND'
-                  ? { status: 'FOUND', payload: parsed.payload, rawText: downloadedText }
+                  ? { status: 'FOUND', payload: parsed.payload, rawText: fetchResult.downloadedText }
                   : parsed;
             } catch {
               remoteOutcome = { status: 'ERROR', reason: 'SYNC_PASSPHRASE_INVALID' };
             }
           }
         } else {
-          remoteOutcome = await parseRemotePayloadAsync(downloadedText, providerName);
+          remoteOutcome = await parseRemotePayloadAsync(fetchResult.downloadedText, providerName);
         }
       }
     } catch (err: unknown) {
+      if (err instanceof Error && err.message === GOOGLE_RECONNECT_REQUIRED_ERROR) {
+        throw err;
+      }
       remoteOutcome = {
         status: 'ERROR',
         reason: `${providerName}: ${getErrorMessage(err, 'failed to reach Google Drive.')}`,
@@ -861,11 +900,13 @@ export async function syncWithProvider(
         serializedMerged,
         gdrivePassphrase
       );
-      const uploadedId = await gdriveUploadFile(
-        gdriveToken,
-        'pushtakhub-sync.enc',
-        encryptedBody,
-        gdriveIsLegacyJsonFile ? undefined : gdriveSyncFileId
+      const uploadedId = await executeWithGoogleAuthRetry((gdriveToken) =>
+        gdriveUploadFile(
+          gdriveToken,
+          'pushtakhub-sync.enc',
+          encryptedBody,
+          gdriveIsLegacyJsonFile ? undefined : gdriveSyncFileId
+        )
       );
       updateProviderStatus('gdrive', (prev) => ({
         ...prev,
@@ -992,9 +1033,9 @@ export async function backupToProvider(
   const providerHistory = existingAll[providerId] || [];
 
   if (providerId === 'gdrive') {
-    const token = status.credentials.gdriveAccessToken;
-    if (!token) throw new Error('Google Drive session missing.');
-    remoteFileId = await gdriveUploadFile(token, filename, serialized);
+    remoteFileId = await executeWithGoogleAuthRetry((token) =>
+      gdriveUploadFile(token, filename, serialized)
+    );
   } else if (providerId === 'dropbox') {
     const token = status.credentials.dropboxToken;
     if (!token) throw new Error('Dropbox token missing.');
@@ -1070,8 +1111,8 @@ export async function backupToProvider(
 
   // Rotate remote snapshots (delete oldest beyond 4)
   for (const old of pruned) {
-    if (providerId === 'gdrive' && old.remoteFileId && status.credentials.gdriveAccessToken) {
-      await gdriveDeleteFile(status.credentials.gdriveAccessToken, old.remoteFileId);
+    if (providerId === 'gdrive' && old.remoteFileId) {
+      await executeWithGoogleAuthRetry((token) => gdriveDeleteFile(token, old.remoteFileId!)).catch(() => {});
     } else if (providerId === 'dropbox' && old.remoteFileId && status.credentials.dropboxToken) {
       await dropboxDelete(status.credentials.dropboxToken, old.remoteFileId);
     } else if (providerId === 'local_folder') {
@@ -1106,20 +1147,19 @@ export async function restoreFromProvider(
   let rawText: string | null = null;
 
   if (providerId === 'gdrive') {
-    const token = status.credentials.gdriveAccessToken;
-    if (!token) throw new Error('Google Drive access token missing.');
-    const encFiles = await gdriveFindFile(token, 'pushtakhub-sync.enc', true);
-    if (encFiles.length > 0) {
-      rawText = await gdriveDownloadFile(token, encFiles[0].id);
-    } else {
+    rawText = await executeWithGoogleAuthRetry(async (token) => {
+      const encFiles = await gdriveFindFile(token, 'pushtakhub-sync.enc', true);
+      if (encFiles.length > 0) {
+        return gdriveDownloadFile(token, encFiles[0].id);
+      }
       const legacyFiles = await gdriveFindFile(token, 'pustak-sync-state.json', true);
       if (legacyFiles.length > 0) {
-        rawText = await gdriveDownloadFile(token, legacyFiles[0].id);
-      } else {
-        const snaps = await gdriveFindFile(token, 'Pustak-backup-', false);
-        if (snaps.length > 0) rawText = await gdriveDownloadFile(token, snaps[0].id);
+        return gdriveDownloadFile(token, legacyFiles[0].id);
       }
-    }
+      const snaps = await gdriveFindFile(token, 'Pustak-backup-', false);
+      if (snaps.length > 0) return gdriveDownloadFile(token, snaps[0].id);
+      return null;
+    });
   } else if (providerId === 'dropbox') {
     const token = status.credentials.dropboxToken;
     if (!token) throw new Error('Dropbox token missing.');

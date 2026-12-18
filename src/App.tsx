@@ -61,6 +61,8 @@ import {
 } from './utils/linkSheetStore';
 import { M3ShapeBadge, M3ExpressiveLoader } from './components/M3Shapes';
 import type { ScreenView } from './components/SettingsModal';
+import type { ExchangeImportCommitResult } from './utils/exchangeFormat';
+import type { ExchangeCommitMeta } from './components/ExchangeModal';
 import type { QuickImportCommitPayload } from './components/AddBookModal';
 import { AuthProvider } from './context/AuthContext';
 import { Toast } from './components/Toast';
@@ -90,6 +92,9 @@ import { runLightStartupHealthCheck } from './utils/diagnosticsHealth';
 import { applyPerformanceModeToDom, loadPerformanceMode } from './utils/performanceMode';
 import type { HealthReportLine } from './utils/libraryHealthCheck';
 import { PustakSyncPayload, SyncStatusBannerState } from './types/sync';
+import { formatSyncStatusSummary } from './utils/backgroundSyncThrottle';
+import { triggerUnifiedSyncNow } from './utils/syncEvents';
+import { loadProviderStatuses, loadSyncRules } from './utils/syncStorage';
 import { bookMatchesQuery, loadStrictOfflineMode } from './utils/librarySearchUtils';
 import {
   purgeExpiredTrash,
@@ -1575,6 +1580,80 @@ function PustakHubAppContent() {
     [showToast]
   );
 
+  const handleCommitExchangeImport = useCallback(
+    async (committed: ExchangeImportCommitResult, meta: ExchangeCommitMeta) => {
+      const prevState = latestLibraryStateRef.current;
+      const prevBooks = prevState.books.slice();
+      const prevShelves = prevState.shelves.slice();
+
+      try {
+        await createPreChangeSafetySnapshot('exchange_import');
+      } catch {
+        // Best-effort snapshot
+      }
+
+      const nowIso = new Date().toISOString();
+      const nextBooks = dedupeBooksById(
+        committed.nextBooks.map((b) => ensureBookTimestamp(b, nowIso))
+      );
+      setBooks(nextBooks);
+      if (committed.addedLists > 0) {
+        setShelves(committed.nextShelves);
+      }
+
+      logger.info(
+        'ui',
+        'EXCHANGE_IMPORT_OK',
+        `Imported ${meta.addedNotes} note(s) and ${meta.addedQuotes} quote(s)`,
+        {
+          addedNotes: meta.addedNotes,
+          addedQuotes: meta.addedQuotes,
+          createdBooks: meta.createdBooks,
+          addedLists: meta.addedLists,
+          skippedCount: meta.skippedCount,
+          durationMs: meta.durationMs,
+        }
+      );
+
+      const parts: string[] = [];
+      if (meta.addedNotes > 0) parts.push(`${meta.addedNotes} note${meta.addedNotes === 1 ? '' : 's'}`);
+      if (meta.addedQuotes > 0) parts.push(`${meta.addedQuotes} quote${meta.addedQuotes === 1 ? '' : 's'}`);
+      if (meta.addedLists > 0) parts.push(`${meta.addedLists} list${meta.addedLists === 1 ? '' : 's'}`);
+      const summary = parts.length > 0
+        ? `Imported ${parts.join(', ')}`
+        : 'No new items imported';
+
+      showToast(summary, {
+        durationMs: 9000,
+        actionLabel: 'Undo',
+        onAction: () => {
+          void runLockedLibraryReplace('undo_exchange_import', () => ({
+            books: prevBooks,
+            shelves: prevShelves,
+            vocabWords: prevState.customVocabWords,
+            readingGoal: prevState.readingGoal,
+            theme: prevState.theme,
+          }))
+            .then(() => {
+              setBooks(prevBooks);
+              setShelves(prevShelves);
+              logger.info('ui', 'EXCHANGE_IMPORT_UNDO', 'Undid exchange import batch', {
+                revertedNotes: meta.addedNotes,
+                revertedQuotes: meta.addedQuotes,
+              });
+              showToast('Notes & quotes import undone');
+            })
+            .catch(() => {
+              setBooks(prevBooks);
+              setShelves(prevShelves);
+              showToast('Import undone');
+            });
+        },
+      });
+    },
+    [showToast]
+  );
+
   const handleSelectBook = useCallback(
     (book: Book, options?: { initialTab?: BookDetailTab; initialNoteId?: string | null }) => {
       markBookOpenStart();
@@ -2284,6 +2363,49 @@ function PustakHubAppContent() {
             />
           )}
 
+          {/* Compact Last Sync Status & Manual Sync Strip (shown only when connected or on error) */}
+          {(() => {
+            const rules = loadSyncRules();
+            const statuses = loadProviderStatuses();
+            const active =
+              rules.activeProvider !== 'none'
+                ? rules.activeProvider
+                : statuses.gdrive?.connected
+                  ? 'gdrive'
+                  : null;
+            if (!active && syncBanner.status !== 'error') return null;
+            const lastAt = active ? statuses[active]?.lastSyncedAt : undefined;
+            const isReconnect = syncBanner.lastMessage === 'Reconnect Google';
+            const summary = formatSyncStatusSummary(syncBanner, lastAt, isReconnect);
+            return (
+              <div className="mb-3 px-3 py-1.5 rounded-xl bg-[var(--surface)] border border-[var(--border)]/70 flex items-center justify-between gap-2 text-[11px]">
+                <span
+                  className={`truncate font-medium ${
+                    summary.tone === 'error'
+                      ? 'text-amber-400'
+                      : summary.tone === 'syncing'
+                        ? 'text-[var(--amber)]'
+                        : 'text-[var(--text3)]'
+                  }`}
+                >
+                  {summary.label}
+                </span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    isReconnect
+                      ? handleOpenSettings('sync')
+                      : triggerUnifiedSyncNow(active || undefined, true)
+                  }
+                  disabled={syncBanner.status === 'syncing'}
+                  className="m3-press px-2.5 py-1 rounded-lg bg-[var(--surface2)] hover:bg-[var(--surface3)] border border-[var(--border)] text-[var(--text)] font-semibold shrink-0 cursor-pointer disabled:opacity-50"
+                >
+                  {isReconnect ? 'Reconnect' : syncBanner.status === 'syncing' ? 'Syncing…' : 'Sync'}
+                </button>
+              </div>
+            );
+          })()}
+
           {/* Clean Horizontal Status Filter Bar & 4-Mode Library Layout Switcher (Shelves 1st, Poster 2nd, List, Hubs) */}
           <div className="mb-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             {/* Segmented Status Filter Tabs */}
@@ -2937,6 +3059,7 @@ function PustakHubAppContent() {
               isOpen={isSettingsOpen}
               onClose={() => setIsSettingsOpen(false)}
               books={activeBooks}
+              shelves={activeShelves}
               onImportBooks={(imported, options) => {
                 const nowIso = new Date().toISOString();
                 const stamped = dedupeBooksById(
@@ -2953,6 +3076,7 @@ function PustakHubAppContent() {
                   }
                 });
               }}
+              onCommitExchangeImport={handleCommitExchangeImport}
               theme={theme}
               onThemeChange={setTheme}
               appLogoId={appLogoId}

@@ -18,7 +18,11 @@ import {
   SyncStatusBannerState,
 } from '../types/sync';
 import { useAuth } from '../context/AuthContext';
-import { signInWithGoogleOAuth, signOutGoogleSession } from '../lib/googleOAuth';
+import {
+  getGoogleNeedsReconnect,
+  signInWithGoogleOAuth,
+  signOutGoogleSession,
+} from '../lib/googleOAuth';
 import {
   formatRelativeTime,
   loadBackupRules,
@@ -65,6 +69,7 @@ export const SyncBackupPanel: React.FC<SyncBackupPanelProps> = ({
   const [isBackupRulesOpen, setIsBackupRulesOpen] = useState(false);
   const [connectingProvider, setConnectingProvider] = useState<ActiveProviderId | null>(null);
   const [showAdvancedS3, setShowAdvancedS3] = useState(false);
+  const [reconnectState, setReconnectState] = useState(() => getGoogleNeedsReconnect());
 
   // Sync Passphrase prompt for E2EE pushtakhub-sync.enc on Google Drive
   const [passphrasePrompt, setPassphrasePrompt] = useState<{
@@ -80,9 +85,9 @@ export const SyncBackupPanel: React.FC<SyncBackupPanelProps> = ({
     error?: string;
   } | null>(null);
 
-  // Sync Google Drive provider credentials when AuthContext session updates
+  // Sync Google Drive provider profile metadata (never accessToken) when AuthContext session updates
   useEffect(() => {
-    if (user?.accessToken) {
+    if (user?.email) {
       updateProviderStatus('gdrive', (prev) => ({
         ...prev,
         connected: true,
@@ -91,11 +96,11 @@ export const SyncBackupPanel: React.FC<SyncBackupPanelProps> = ({
           ...prev.credentials,
           gdriveEmail: user.email,
           gdriveName: user.displayName,
-          gdriveAccessToken: user.accessToken,
           gdriveExpiresAt: user.expiresAt,
         },
       }));
     }
+    setReconnectState(getGoogleNeedsReconnect());
   }, [user]);
 
   useEffect(() => {
@@ -104,6 +109,7 @@ export const SyncBackupPanel: React.FC<SyncBackupPanelProps> = ({
       setBackupRules(loadBackupRules());
       setProviderStatuses(loadProviderStatuses());
       setSnapshotsByProvider(loadBackupSnapshots());
+      setReconnectState(getGoogleNeedsReconnect());
     };
     const onPassphraseNeeded = (e: Event) => {
       const detail = (e as CustomEvent).detail || {};
@@ -117,9 +123,13 @@ export const SyncBackupPanel: React.FC<SyncBackupPanelProps> = ({
     };
 
     window.addEventListener('pustak-sync-config-updated', refresh);
+    window.addEventListener('pustak-google-session-updated', refresh);
+    window.addEventListener('pustak-google-reconnect-needed', refresh);
     window.addEventListener('pustak-sync-passphrase-needed', onPassphraseNeeded);
     return () => {
       window.removeEventListener('pustak-sync-config-updated', refresh);
+      window.removeEventListener('pustak-google-session-updated', refresh);
+      window.removeEventListener('pustak-google-reconnect-needed', refresh);
       window.removeEventListener('pustak-sync-passphrase-needed', onPassphraseNeeded);
     };
   }, []);
@@ -166,15 +176,21 @@ export const SyncBackupPanel: React.FC<SyncBackupPanelProps> = ({
             ...prev.credentials,
             gdriveEmail: session.email,
             gdriveName: session.displayName,
-            gdriveAccessToken: session.accessToken,
             gdriveExpiresAt: session.expiresAt,
           },
         }));
+        const currentRules = loadSyncRules();
+        if (currentRules.activeProvider === 'none') {
+          const nextRules: SyncRules = { ...currentRules, activeProvider: 'gdrive' };
+          saveSyncRules(nextRules);
+          setSyncRules(nextRules);
+        }
         setProviderStatuses(loadProviderStatuses());
+        setReconnectState({ needed: false, reason: null });
         showToast(`Google Drive connected (${session.email}) ✓`);
 
         // Prompt for Sync Passphrase if not yet configured for pushtakhub-sync.enc E2EE
-        if (!syncRules.syncPassphrase || syncRules.syncPassphrase.length < 4) {
+        if (!currentRules.syncPassphrase || currentRules.syncPassphrase.length < 4) {
           setPassphrasePrompt({ value: '', triggerSyncAfter: false });
         }
       } catch (err: any) {
@@ -291,6 +307,28 @@ export const SyncBackupPanel: React.FC<SyncBackupPanelProps> = ({
           {user ? 'Profile' : 'Sign In'}
         </button>
       </div>
+
+      {/* Explicit Reconnect Google prompt (never silent failure) */}
+      {reconnectState.needed && providerStatuses.gdrive?.connected && (
+        <div
+          role="alert"
+          className="px-3.5 py-2.5 bg-amber-500/10 border border-amber-500/35 rounded-2xl flex items-center justify-between gap-2.5"
+        >
+          <div className="min-w-0">
+            <div className="text-xs font-bold text-[var(--text)]">Reconnect Google</div>
+            <div className="text-[10.5px] text-[var(--text2)] leading-snug">
+              Google Drive session expired. Automatic backup is paused until you reconnect.
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => void handleConnectProvider('gdrive')}
+            className="m3-press h-8 px-3 rounded-lg bg-[var(--amber)] text-[var(--amber-contrast)] text-xs font-bold shrink-0 cursor-pointer"
+          >
+            Reconnect
+          </button>
+        </div>
+      )}
 
       {/* TOP AUTO-SYNC & RULES CARD (360px Safe Mobile-First Alignment) */}
       <div className="p-3.5 bg-gradient-to-br from-[var(--surface2)] to-[var(--surface3)] border border-[var(--border)] rounded-2xl space-y-2.5">

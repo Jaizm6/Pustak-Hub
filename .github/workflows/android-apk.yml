@@ -75,6 +75,8 @@ jobs:
       - name: Build web bundle
         env:
           VITE_API_BASE_URL: ${{ vars.API_BASE_URL }}
+          VITE_GOOGLE_WEB_CLIENT_ID: ${{ vars.GOOGLE_WEB_CLIENT_ID }}
+          VITE_GOOGLE_ANDROID_CLIENT_ID: ${{ vars.GOOGLE_ANDROID_CLIENT_ID }}
         run: npm run build
 
       - name: Compute APK metadata and commit changelog
@@ -107,6 +109,53 @@ jobs:
             npx cap add android
           fi
           npx cap sync android
+
+      - name: Configure MainActivity for @capgo/capacitor-social-login
+        run: |
+          node -e '
+            const fs = require("fs");
+            const mainActivityPath = "android/app/src/main/java/com/jaiz/pustakhub/MainActivity.java";
+            if (!fs.existsSync(mainActivityPath)) {
+              console.error("MainActivity.java not found at", mainActivityPath);
+              process.exit(1);
+            }
+            const updated = `package com.jaiz.pustakhub;
+
+import android.content.Intent;
+import android.util.Log;
+import com.getcapacitor.BridgeActivity;
+import com.getcapacitor.Plugin;
+import com.getcapacitor.PluginHandle;
+import ee.forgr.capacitor.social.login.GoogleProvider;
+import ee.forgr.capacitor.social.login.ModifiedMainActivityForSocialLoginPlugin;
+import ee.forgr.capacitor.social.login.SocialLoginPlugin;
+
+public class MainActivity extends BridgeActivity implements ModifiedMainActivityForSocialLoginPlugin {
+    @Override
+    public void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode >= GoogleProvider.REQUEST_AUTHORIZE_GOOGLE_MIN && requestCode < GoogleProvider.REQUEST_AUTHORIZE_GOOGLE_MAX) {
+            PluginHandle pluginHandle = getBridge().getPlugin("SocialLogin");
+            if (pluginHandle == null) {
+                Log.i("Google Activity Result", "SocialLogin login handle is null");
+                return;
+            }
+            Plugin plugin = pluginHandle.getInstance();
+            if (!(plugin instanceof SocialLoginPlugin)) {
+                Log.i("Google Activity Result", "SocialLogin plugin instance is not SocialLoginPlugin");
+                return;
+            }
+            ((SocialLoginPlugin) plugin).handleGoogleLoginIntent(requestCode, data);
+        }
+    }
+
+    @Override
+    public void IHaveModifiedTheMainActivityForTheUseWithSocialLoginPlugin() {}
+}
+`;
+            fs.writeFileSync(mainActivityPath, updated, "utf8");
+            console.log("Updated MainActivity.java for SocialLogin Google OAuth resolution.");
+          '
 
       - name: Generate Android launcher icons (adaptive + round mipmap-*)
         run: |

@@ -1,4 +1,4 @@
-import React, { memo, useEffect, useMemo, useState } from 'react';
+import React, { lazy, memo, Suspense, useEffect, useMemo, useState } from 'react';
 import {
   ChevronDown,
   ChevronUp,
@@ -6,11 +6,16 @@ import {
   MessageSquarePlus,
   Plus,
   Quote as QuoteIcon,
+  Share2,
   Trash2,
 } from 'lucide-react';
 import type { Book, HighlightColor, Quote } from '../../types/book';
 import { uid } from '../../utils/storage';
 import type { ShowToastFn } from '../UpdateProgressSheet';
+
+const ExchangeModal = lazy(() =>
+  import('../ExchangeModal').then((m) => ({ default: m.ExchangeModal }))
+);
 
 const HIGHLIGHT_DOTS: Record<HighlightColor, { label: string; dot: string }> = {
   yellow: { label: 'Key Idea', dot: 'bg-amber-400' },
@@ -42,6 +47,7 @@ export const QuotesTabPanel: React.FC<QuotesTabPanelProps> = memo(({
   const [editingQuoteNoteDraft, setEditingQuoteNoteDraft] = useState('');
   const [editingQuotePageDraft, setEditingQuotePageDraft] = useState('');
   const [expandedQuoteIds, setExpandedQuoteIds] = useState<Set<string>>(new Set());
+  const [exportQuoteId, setExportQuoteId] = useState<string | null>(null);
 
   useEffect(() => {
     setIsAddingQuote(false);
@@ -485,6 +491,16 @@ export const QuotesTabPanel: React.FC<QuotesTabPanelProps> = memo(({
 
                         <button
                           type="button"
+                          onClick={() => setExportQuoteId(entry.id)}
+                          aria-label="Export or share quote"
+                          className="inline-flex items-center gap-1 text-xs font-medium text-[var(--text3)] hover:text-[var(--amber)] cursor-pointer"
+                        >
+                          <Share2 className="w-3.5 h-3.5" />
+                          <span>Share</span>
+                        </button>
+
+                        <button
+                          type="button"
                           onClick={() => handleDeleteQuote(entry.id)}
                           aria-label="Delete quote"
                           className="inline-flex items-center gap-1 text-xs font-medium text-[var(--text3)] hover:text-rose-400 cursor-pointer"
@@ -499,6 +515,20 @@ export const QuotesTabPanel: React.FC<QuotesTabPanelProps> = memo(({
             );
           })}
         </div>
+      )}
+
+      {exportQuoteId && (
+        <Suspense fallback={null}>
+          <ExchangeModal
+            isOpen={Boolean(exportQuoteId)}
+            onClose={() => setExportQuoteId(null)}
+            title="Export & Share Quote"
+            books={[book]}
+            scope={{ kind: 'quote', bookId: book.id, quoteId: exportQuoteId }}
+            allowImport={false}
+            showToast={showToast}
+          />
+        </Suspense>
       )}
     </div>
   );

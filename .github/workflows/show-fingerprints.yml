@@ -64,4 +64,7 @@ jobs:
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
+          echo "${SHA1_LINE}"
+          echo "${SHA256_LINE}"
+
           rm -f "$KEYSTORE_FILE"

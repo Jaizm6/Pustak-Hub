@@ -865,6 +865,12 @@ export async function migrateLibraryToIndexedDBOnce(
         try {
           storagePersisted = await navigator.storage.persist();
           lastKnownStoragePersisted = storagePersisted;
+          logger.info(
+            'storage',
+            'STORAGE_PERSIST_RESULT',
+            `Persistent storage ${storagePersisted ? 'granted' : 'not granted'}`,
+            { persisted: storagePersisted }
+          );
         } catch {}
       }
 
@@ -1005,6 +1011,33 @@ export async function initializeLibraryStorage(
       libraryBackend = 'indexeddb';
       initBroadcastChannel();
       await cleanupExpiredLegacyBackupsIfSafe();
+      // Request persistent storage once on first launch after migration (and log result to Diagnostics)
+      if (
+        typeof navigator !== 'undefined' &&
+        navigator.storage &&
+        typeof navigator.storage.persist === 'function'
+      ) {
+        try {
+          const flags = await libraryDb.idbGetMeta<LibraryMetaFlags>('flags');
+          if (flags?.storagePersisted === undefined) {
+            const persisted = await navigator.storage.persist();
+            lastKnownStoragePersisted = persisted;
+            await libraryDb.idbSetMeta<LibraryMetaFlags>({
+              ...(flags || { key: 'flags' }),
+              key: 'flags',
+              storagePersisted: persisted,
+            });
+            logger.info(
+              'storage',
+              'STORAGE_PERSIST_RESULT',
+              `Persistent storage ${persisted ? 'granted' : 'not granted'}`,
+              { persisted }
+            );
+          } else {
+            lastKnownStoragePersisted = flags.storagePersisted;
+          }
+        } catch {}
+      }
       libraryBooted = true;
       return { backend: 'indexeddb' as const };
     } catch (err) {

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   BookOpen,
@@ -10,6 +10,7 @@ import {
   MoreVertical,
   PauseCircle,
   Search,
+  Share2,
   Sparkles,
   Trash2,
   X,
@@ -49,6 +50,10 @@ import { TrackTabPanel } from './bookDetail/TrackTabPanel';
 import { NotesTabPanel } from './bookDetail/NotesTabPanel';
 import { QuotesTabPanel } from './bookDetail/QuotesTabPanel';
 import { AboutTabPanel, InfoRowItem } from './bookDetail/AboutTabPanel';
+
+const ExchangeModal = lazy(() =>
+  import('./ExchangeModal').then((m) => ({ default: m.ExchangeModal }))
+);
 
 export function handleBookDetailPageProgressClick(book: Book): void {
   openProgressSheet(book);
@@ -120,6 +125,7 @@ export const BookDetailPage: React.FC<BookDetailPageProps> = ({
   const [isMoreMenuOpen, setIsMoreMenuOpen] = useState(false);
   const [isConfirmingDelete, setIsConfirmingDelete] = useState(false);
   const [showStickyTitle, setShowStickyTitle] = useState(false);
+  const [isBookExportOpen, setIsBookExportOpen] = useState(false);
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const moreMenuRef = useRef<HTMLDivElement>(null);
@@ -717,6 +723,18 @@ export const BookDetailPage: React.FC<BookDetailPageProps> = ({
 
               <button
                 type="button"
+                onClick={() => {
+                  setIsMoreMenuOpen(false);
+                  setIsBookExportOpen(true);
+                }}
+                className="w-full px-3 py-2.5 rounded-xl hover:bg-[var(--surface3)] text-[var(--text)] flex items-center gap-2.5 cursor-pointer text-left"
+              >
+                <Share2 className="w-4 h-4 text-[var(--amber)]" />
+                <span>Export &amp; Share Notes</span>
+              </button>
+
+              <button
+                type="button"
                 onClick={handleDownloadBookFile}
                 className="w-full px-3 py-2.5 rounded-xl hover:bg-[var(--surface3)] text-[var(--text)] flex items-center gap-2.5 cursor-pointer text-left"
               >
@@ -1118,6 +1136,20 @@ export const BookDetailPage: React.FC<BookDetailPageProps> = ({
             </div>
           </div>
         </div>
+      )}
+      {isBookExportOpen && (
+        <Suspense fallback={null}>
+          <ExchangeModal
+            isOpen={isBookExportOpen}
+            onClose={() => setIsBookExportOpen(false)}
+            title={`Export & Share · ${book.title}`}
+            books={allBooks.length > 0 ? allBooks : [book]}
+            shelves={shelves}
+            scope={{ kind: 'book', bookId: book.id }}
+            allowImport={false}
+            showToast={showToast}
+          />
+        </Suspense>
       )}
     </div>
   );

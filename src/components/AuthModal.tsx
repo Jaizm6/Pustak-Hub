@@ -29,7 +29,6 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, showToast
           ...prev.credentials,
           gdriveEmail: session.email,
           gdriveName: session.displayName,
-          gdriveAccessToken: session.accessToken,
           gdriveExpiresAt: session.expiresAt,
         },
       }));

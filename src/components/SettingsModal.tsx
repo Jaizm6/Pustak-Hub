@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { lazy, Suspense, useState, useMemo, useEffect } from 'react';
 import {
   X,
   ArrowLeft,
@@ -24,9 +24,19 @@ import {
   RefreshCw,
   Trash2,
   Activity,
+  Share2,
 } from 'lucide-react';
-import { Book, BookStatus, ThemeMode } from '../types/book';
+import { Book, BookStatus, Shelf, ThemeMode } from '../types/book';
+import type { ExchangeImportCommitResult } from '../utils/exchangeFormat';
+import type { ExchangeCommitMeta } from './ExchangeModal';
+
+const ExchangePanel = lazy(() =>
+  import('./ExchangeModal').then((m) => ({ default: m.ExchangePanel }))
+);
 import { PustakSyncPayload, SyncStatusBannerState } from '../types/sync';
+import { formatSyncStatusSummary } from '../utils/backgroundSyncThrottle';
+import { loadProviderStatuses, loadSyncRules } from '../utils/syncStorage';
+import { getGoogleNeedsReconnect } from '../lib/googleOAuth';
 import {
   getLibraryStorageMetrics,
   getLibraryStorageMetricsSync,
@@ -68,6 +78,7 @@ import { getDiagnosticsStats } from '../utils/logger';
 export type ScreenView =
   | 'main'
   | 'sync'
+  | 'export_share'
   | 'theme'
   | 'report'
   | 'about'
@@ -80,7 +91,12 @@ interface SettingsModalProps {
   isOpen: boolean;
   onClose: () => void;
   books: Book[];
+  shelves?: Shelf[];
   onImportBooks: (imported: Book[], options?: { replaceAll?: boolean }) => void;
+  onCommitExchangeImport?: (
+    result: ExchangeImportCommitResult,
+    meta: ExchangeCommitMeta
+  ) => Promise<void> | void;
   theme: ThemeMode;
   onThemeChange: (theme: ThemeMode) => void;
   appLogoId?: AppLogoId;
@@ -441,7 +457,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   isOpen,
   onClose,
   books,
+  shelves = [],
   onImportBooks,
+  onCommitExchangeImport,
   theme,
   onThemeChange,
   appLogoId = DEFAULT_APP_LOGO_ID,
@@ -690,7 +708,23 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         keywords: 'sync google drive dropbox e2ee auto backup cloud account snapshots',
         icon: RefreshCw,
         circleBg: 'bg-sky-500',
-        rightValue: syncBanner.status === 'syncing' ? 'Syncing…' : 'Ready',
+        rightValue: (() => {
+          const rules = loadSyncRules();
+          const statuses = loadProviderStatuses();
+          const active = rules.activeProvider !== 'none' ? rules.activeProvider : statuses.gdrive?.connected ? 'gdrive' : null;
+          const lastSynced = active ? statuses[active]?.lastSyncedAt : undefined;
+          const needsReconnect = active === 'gdrive' && getGoogleNeedsReconnect().needed;
+          return formatSyncStatusSummary(syncBanner, lastSynced, needsReconnect).label;
+        })(),
+      },
+      {
+        id: 'export_share',
+        group: 'data',
+        title: 'Export and share',
+        keywords: 'export share markdown zip json jivanlekh obsidian notes quotes front matter',
+        icon: Share2,
+        circleBg: 'bg-amber-500',
+        rightValue: '.md / .zip / .json',
       },
       {
         id: 'importer',
@@ -739,6 +773,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       strictOfflineMode,
       swipeDrawerEnabled,
       syncBanner.status,
+      syncBanner.lastSyncedAt,
+      syncBanner.lastMessage,
       storageMetrics.kb,
     ]
   );
@@ -1119,6 +1155,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     report: 'Reading reports & analytics',
     behaviour: 'Behaviour, gestures & privacy',
     sync: 'Backup & sync',
+    export_share: 'Export & share notes',
     importer: 'Import & export library',
     storage: 'Storage & cover cache',
     diagnostics: 'Diagnostics',
@@ -2155,6 +2192,29 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     />
                   </SettingsCard>
                 </>
+              )}
+
+              {/* SUBSCREEN: EXPORT AND SHARE */}
+              {currentScreen === 'export_share' && (
+                <SettingsCard caption="Portable Markdown, ZIP & JSON Exchange">
+                  <div className="p-4">
+                    <Suspense
+                      fallback={
+                        <div className="py-8 text-center text-xs text-[var(--text3)]">
+                          Loading export &amp; share tools…
+                        </div>
+                      }
+                    >
+                      <ExchangePanel
+                        books={books}
+                        shelves={shelves}
+                        scope={{ kind: 'all' }}
+                        onCommitImport={onCommitExchangeImport}
+                        showToast={showToast}
+                      />
+                    </Suspense>
+                  </div>
+                </SettingsCard>
               )}
 
               {/* SUBSCREEN: DIAGNOSTICS */}

@@ -21,6 +21,17 @@ import {
   ensureShelfTimestamp,
   ensureVocabTimestamp,
 } from '../utils/syncMerge';
+import {
+  BACKGROUND_SYNC_MIN_INTERVAL_MS,
+  formatShortRelativeSyncTime,
+  shouldRunBackgroundSync,
+} from '../utils/backgroundSyncThrottle';
+import {
+  getGoogleNeedsReconnect,
+  GOOGLE_RECONNECT_REQUIRED_ERROR,
+  isNativeCapacitorAndroid,
+  signInWithGoogleOAuth,
+} from '../lib/googleOAuth';
 import { logger } from '../utils/logger';
 
 interface CoordinatorProps {
@@ -74,6 +85,7 @@ export const UnifiedSyncBackupCoordinator: React.FC<CoordinatorProps> = ({
   const isFirstMountRef = useRef(true);
   const isSyncingRef = useRef(false);
   const isBackingUpRef = useRef(false);
+  const dataChangedSinceLastSyncRef = useRef(false);
   const debounceTimerRef = useRef<number | null>(null);
   const suppressNextDebounceRef = useRef(false);
   const [pendingAction, setPendingAction] = useState<
@@ -81,10 +93,44 @@ export const UnifiedSyncBackupCoordinator: React.FC<CoordinatorProps> = ({
     | { kind: 'missing_remote'; provider: ActiveProviderId }
     | null
   >(null);
+  const [reconnectNeeded, setReconnectNeeded] = useState<boolean>(
+    () => getGoogleNeedsReconnect().needed
+  );
+  const [reconnecting, setReconnecting] = useState(false);
   const [showRemovedNotice, setShowRemovedNotice] = useState<boolean>(() => {
     cleanupRemovedProviderConfig();
     return hasPendingRemovedProviderNotice();
   });
+
+  // Seed Home/Settings sync status from last saved provider timestamp on mount
+  useEffect(() => {
+    const rules = loadSyncRules();
+    const statuses = loadProviderStatuses();
+    const active = rules.activeProvider !== 'none' ? rules.activeProvider : statuses.gdrive?.connected ? 'gdrive' : null;
+    if (!active) return;
+    const st = statuses[active];
+    if (active === 'gdrive' && getGoogleNeedsReconnect().needed) {
+      onStatusChange({
+        status: 'error',
+        lastSyncedAt: st?.lastSyncedAt,
+        lastMessage: 'Reconnect Google',
+      });
+      return;
+    }
+    if (st?.lastError) {
+      onStatusChange({
+        status: 'error',
+        lastSyncedAt: st.lastSyncedAt,
+        lastMessage: st.lastError,
+      });
+    } else if (st?.lastSyncedAt) {
+      onStatusChange({
+        status: 'synced',
+        lastSyncedAt: st.lastSyncedAt,
+        lastMessage: `Synced ${formatShortRelativeSyncTime(st.lastSyncedAt)}`,
+      });
+    }
+  }, [onStatusChange]);
 
   const buildPayload = useCallback((): PustakSyncPayload => {
     const s = latestStateRef.current;
@@ -137,6 +183,8 @@ export const UnifiedSyncBackupCoordinator: React.FC<CoordinatorProps> = ({
           confirmMissingRemote: Boolean(oneShot?.confirmMissingRemote),
         });
         setPendingAction(null);
+        setReconnectNeeded(false);
+        dataChangedSinceLastSyncRef.current = false;
         suppressNextDebounceRef.current = true;
         await onApplyMergedPayload(mergedPayload);
         const nowIso = new Date().toISOString();
@@ -158,7 +206,17 @@ export const UnifiedSyncBackupCoordinator: React.FC<CoordinatorProps> = ({
       } catch (err: any) {
         const rawMsg = err?.message || 'Sync error';
         const durationMs = Math.max(0, Date.now() - syncStart);
-        if (rawMsg === 'SYNC_PASSPHRASE_REQUIRED' || rawMsg === 'SYNC_PASSPHRASE_INVALID') {
+        if (rawMsg === GOOGLE_RECONNECT_REQUIRED_ERROR) {
+          const msg = 'Reconnect Google to resume Drive backup.';
+          setReconnectNeeded(true);
+          updateProviderStatus(targetProvider, (prev) => ({ ...prev, lastError: msg }));
+          onStatusChange({
+            status: 'error',
+            lastSyncedAt: loadProviderStatuses()[targetProvider]?.lastSyncedAt,
+            lastMessage: 'Reconnect Google',
+          });
+          showToast(msg);
+        } else if (rawMsg === 'SYNC_PASSPHRASE_REQUIRED' || rawMsg === 'SYNC_PASSPHRASE_INVALID') {
           const friendly =
             rawMsg === 'SYNC_PASSPHRASE_INVALID'
               ? 'Incorrect Sync Passphrase for Google Drive pushtakhub-sync.enc.'
@@ -283,7 +341,7 @@ export const UnifiedSyncBackupCoordinator: React.FC<CoordinatorProps> = ({
     [buildPayload, onStatusChange, showToast]
   );
 
-  // Debounced Push-on-Edit (~3s)
+  // Track local changes & debounced push-on-edit
   useEffect(() => {
     if (isFirstMountRef.current) {
       isFirstMountRef.current = false;
@@ -293,6 +351,7 @@ export const UnifiedSyncBackupCoordinator: React.FC<CoordinatorProps> = ({
       suppressNextDebounceRef.current = false;
       return;
     }
+    dataChangedSinceLastSyncRef.current = true;
     const rules = loadSyncRules();
     if (!rules.autoSyncOnEdit || rules.activeProvider === 'none') return;
 
@@ -308,7 +367,35 @@ export const UnifiedSyncBackupCoordinator: React.FC<CoordinatorProps> = ({
     };
   }, [books, shelves, vocabWords, readingGoal, theme, appLogoId, executeSync]);
 
-  // Pull on Startup, Window Focus, Visibility Change & Configurable Background Interval (paused when hidden)
+  // Trigger throttled safe sync when app goes to background (data changed + >10 min since last sync)
+  const maybeRunBackgroundSync = useCallback(() => {
+    const syncRules = loadSyncRules();
+    const statuses = loadProviderStatuses();
+    const targetProvider: ActiveProviderId | null =
+      syncRules.activeProvider !== 'none'
+        ? syncRules.activeProvider
+        : statuses.gdrive?.connected && syncRules.syncPassphrase && syncRules.syncPassphrase.length >= 4
+          ? 'gdrive'
+          : null;
+    if (!targetProvider) return;
+
+    const status = statuses[targetProvider];
+    const allowed = shouldRunBackgroundSync({
+      isConnected: Boolean(status?.connected),
+      dataChangedSinceLastSync: dataChangedSinceLastSyncRef.current,
+      lastSyncedAt: status?.lastSyncedAt,
+      nowMs: Date.now(),
+      isSyncing: isSyncingRef.current,
+      isOnline: typeof navigator !== 'undefined' ? navigator.onLine : true,
+      needsReconnect: targetProvider === 'gdrive' && getGoogleNeedsReconnect().needed,
+      minIntervalMs: BACKGROUND_SYNC_MIN_INTERVAL_MS,
+    });
+    if (allowed) {
+      void executeSync(targetProvider, false);
+    }
+  }, [executeSync]);
+
+  // Pull on Startup, Window Focus, Visibility Change, Capacitor App State & Configurable Interval
   useEffect(() => {
     const startupTimer = window.setTimeout(() => {
       if (document.visibilityState !== 'hidden') {
@@ -344,6 +431,7 @@ export const UnifiedSyncBackupCoordinator: React.FC<CoordinatorProps> = ({
     const handleVisibility = () => {
       if (document.visibilityState === 'hidden') {
         clearSyncInterval();
+        maybeRunBackgroundSync();
       } else {
         setupInterval();
         void executeSync(undefined, false);
@@ -355,14 +443,44 @@ export const UnifiedSyncBackupCoordinator: React.FC<CoordinatorProps> = ({
     document.addEventListener('visibilitychange', handleVisibility);
     window.addEventListener('pustak-sync-config-updated', handleConfigChange);
 
+    // Native Android appStateChange listener (@capacitor/app, dynamically imported)
+    let appListenerHandle: { remove: () => Promise<void> } | null = null;
+    let cancelled = false;
+    if (isNativeCapacitorAndroid()) {
+      void import('@capacitor/app')
+        .then(({ App }) =>
+          App.addListener('appStateChange', ({ isActive }) => {
+            if (!isActive) {
+              clearSyncInterval();
+              maybeRunBackgroundSync();
+            } else {
+              setupInterval();
+              void executeSync(undefined, false);
+            }
+          })
+        )
+        .then((handle) => {
+          if (cancelled) {
+            void handle.remove();
+          } else {
+            appListenerHandle = handle;
+          }
+        })
+        .catch(() => {});
+    }
+
     return () => {
+      cancelled = true;
       window.clearTimeout(startupTimer);
       clearSyncInterval();
       window.removeEventListener('focus', handleFocus);
       document.removeEventListener('visibilitychange', handleVisibility);
       window.removeEventListener('pustak-sync-config-updated', handleConfigChange);
+      if (appListenerHandle) {
+        void appListenerHandle.remove();
+      }
     };
-  }, [executeSync]);
+  }, [executeSync, maybeRunBackgroundSync]);
 
   // 60-Second Scheduled Multi-Destination Backup Watcher (paused when hidden)
   useEffect(() => {
@@ -417,11 +535,90 @@ export const UnifiedSyncBackupCoordinator: React.FC<CoordinatorProps> = ({
     };
   }, [executeSync, executeBackup]);
 
-  if (!pendingAction && !showRemovedNotice) return null;
+  // Listen for Google token refresh failure events so Reconnect prompt is never silent
+  useEffect(() => {
+    const onReconnectNeeded = () => {
+      setReconnectNeeded(true);
+      onStatusChange({
+        status: 'error',
+        lastSyncedAt: loadProviderStatuses().gdrive?.lastSyncedAt,
+        lastMessage: 'Reconnect Google',
+      });
+    };
+    const onSessionUpdated = () => {
+      setReconnectNeeded(getGoogleNeedsReconnect().needed);
+    };
+    window.addEventListener('pustak-google-reconnect-needed', onReconnectNeeded);
+    window.addEventListener('pustak-google-session-updated', onSessionUpdated);
+    return () => {
+      window.removeEventListener('pustak-google-reconnect-needed', onReconnectNeeded);
+      window.removeEventListener('pustak-google-session-updated', onSessionUpdated);
+    };
+  }, [onStatusChange]);
+
+  const handleReconnectGoogle = async () => {
+    if (reconnecting) return;
+    setReconnecting(true);
+    try {
+      const session = await signInWithGoogleOAuth({
+        includeDriveAppData: true,
+        prompt: 'select_account',
+      });
+      updateProviderStatus('gdrive', (prev) => ({
+        ...prev,
+        connected: true,
+        accountLabel: session.email,
+        lastError: null,
+        credentials: {
+          ...prev.credentials,
+          gdriveEmail: session.email,
+          gdriveName: session.displayName,
+          gdriveExpiresAt: session.expiresAt,
+        },
+      }));
+      setReconnectNeeded(false);
+      showToast(`Reconnected Google Drive (${session.email}) ✓`);
+      void executeSync('gdrive', true);
+    } catch (err: any) {
+      showToast(err?.message || 'Google reconnection cancelled or failed.');
+    } finally {
+      setReconnecting(false);
+    }
+  };
+
+  if (!pendingAction && !showRemovedNotice && !reconnectNeeded) return null;
 
   const isDropGuard = pendingAction?.kind === 'drop_guard';
   return (
     <>
+      {reconnectNeeded && loadProviderStatuses().gdrive?.connected && (
+        <div
+          role="alert"
+          className="fixed bottom-20 sm:bottom-4 left-4 right-4 sm:right-auto z-[120] max-w-sm rounded-2xl border border-amber-500/40 bg-[var(--surface)] p-4 shadow-2xl text-[var(--text)]"
+        >
+          <p className="text-sm font-semibold">Reconnect Google</p>
+          <p className="mt-1 text-xs text-[var(--text2)]">
+            Your Google Drive session expired and automatic backup is paused. Reconnect to keep syncing safely.
+          </p>
+          <div className="mt-3 flex items-center justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setReconnectNeeded(false)}
+              className="px-3 py-1.5 rounded-lg bg-[var(--surface2)] text-xs font-semibold text-[var(--text2)] hover:text-[var(--text)] cursor-pointer"
+            >
+              Later
+            </button>
+            <button
+              type="button"
+              disabled={reconnecting}
+              onClick={() => void handleReconnectGoogle()}
+              className="px-3 py-1.5 rounded-lg bg-[var(--amber)] text-xs font-bold text-[var(--amber-contrast)] cursor-pointer disabled:opacity-60"
+            >
+              {reconnecting ? 'Connecting…' : 'Reconnect Google'}
+            </button>
+          </div>
+        </div>
+      )}
       {showRemovedNotice && (
         <div
           role="status"

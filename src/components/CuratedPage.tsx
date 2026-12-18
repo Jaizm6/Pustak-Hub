@@ -28,6 +28,7 @@ import {
   MoreVertical,
   Plus,
   Search,
+  Share2,
   SlidersHorizontal,
   Sparkles,
   Trash2,
@@ -40,7 +41,6 @@ import {
   ResolvedCuratedEntry,
   SHELF_COLOR_OPTIONS,
   ShelfReadingProgress,
-  exportCuratedShelfToMarkdown,
   generateShelfUuid,
   getBooksBySmartRule,
   getShelfColorStyle,
@@ -52,6 +52,10 @@ import {
   validateOptionalSourceUrl,
 } from '../utils/curatedLists';
 import type { CuratedListFromTextSavePayload } from './CuratedListFromTextModal';
+
+const ExchangeModal = lazy(() =>
+  import('./ExchangeModal').then((m) => ({ default: m.ExchangeModal }))
+);
 import { BookCardGrid, coverGradientClasses } from './BookCardGrid';
 import {
   VirtualizedCollection,
@@ -433,8 +437,8 @@ const CuratedShelfCard: React.FC<{
                       onClick={() => onExportMarkdown(shelf)}
                       className="w-full px-3 py-2 rounded-xl text-left text-[var(--text)] hover:bg-[var(--surface2)] flex items-center gap-2 font-medium cursor-pointer"
                     >
-                      <Download className="w-3.5 h-3.5 text-[var(--amber)]" />
-                      <span>Export Markdown</span>
+                      <Share2 className="w-3.5 h-3.5 text-[var(--amber)]" />
+                      <span>Export &amp; share</span>
                     </button>
                     {canReorder && !shelf.isSmart && !shelf.rule && (
                       <>
@@ -831,9 +835,10 @@ export const CuratedPage: React.FC<CuratedPageProps> = ({
   const [placeholderTitle, setPlaceholderTitle] = useState('');
   const [placeholderAuthor, setPlaceholderAuthor] = useState('');
 
-  // Create / Append from Text Modal
+  // Create / Append from Text Modal & Export Modal
   const [isFromTextOpen, setIsFromTextOpen] = useState(false);
   const [fromTextTargetShelfId, setFromTextTargetShelfId] = useState<string | null>(null);
+  const [exportShelfId, setExportShelfId] = useState<string | null>(null);
 
   // Long-press pointer drag state (shelves & items)
   const [draggingShelfId, setDraggingShelfId] = useState<string | null>(null);
@@ -1119,37 +1124,10 @@ export const CuratedPage: React.FC<CuratedPageProps> = ({
     [onDuplicateShelf, onAddShelf]
   );
 
-  const handleExportMarkdown = useCallback(
-    async (shelf: Shelf) => {
-      setOpenMenuId(null);
-      const md = exportCuratedShelfToMarkdown(shelf, books);
-      let copied = false;
-      if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
-        try {
-          await navigator.clipboard.writeText(md);
-          copied = true;
-        } catch {}
-      }
-      if (typeof document !== 'undefined') {
-        const blob = new Blob([md], { type: 'text/markdown;charset=utf-8' });
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        const safeName =
-          shelf.name
-            .toLowerCase()
-            .replace(/[^a-z0-9]+/gi, '-')
-            .replace(/^-|-$/g, '') || 'curated-list';
-        a.href = url;
-        a.download = `${safeName}.md`;
-        document.body.appendChild(a);
-        a.click();
-        document.body.removeChild(a);
-        URL.revokeObjectURL(url);
-      }
-      showToast(copied ? 'Markdown copied & downloaded' : 'Exported list as Markdown');
-    },
-    [books, showToast]
-  );
+  const handleExportMarkdown = useCallback((shelf: Shelf) => {
+    setOpenMenuId(null);
+    setExportShelfId(shelf.id);
+  }, []);
 
   const handleMoveShelfDirection = useCallback(
     (shelfId: string, direction: -1 | 1) => {
@@ -2100,11 +2078,11 @@ export const CuratedPage: React.FC<CuratedPageProps> = ({
                                     </button>
                                     <button
                                       type="button"
-                                      onClick={() => void handleExportMarkdown(selectedShelf)}
+                                      onClick={() => handleExportMarkdown(selectedShelf)}
                                       className="w-full px-3 py-2 rounded-xl text-left text-[var(--text)] hover:bg-[var(--surface2)] flex items-center gap-2 font-medium cursor-pointer"
                                     >
-                                      <Download className="w-3.5 h-3.5 text-[var(--amber)]" />
-                                      <span>Export Markdown</span>
+                                      <Share2 className="w-3.5 h-3.5 text-[var(--amber)]" />
+                                      <span>Export &amp; share</span>
                                     </button>
                                     {!selectedShelf.isSmart && (
                                       <button
@@ -2166,11 +2144,11 @@ export const CuratedPage: React.FC<CuratedPageProps> = ({
                   </button>
                   <button
                     type="button"
-                    onClick={() => void handleExportMarkdown(selectedShelf)}
+                    onClick={() => handleExportMarkdown(selectedShelf)}
                     className="h-8 px-3 rounded-full bg-[var(--surface2)] hover:bg-[var(--surface3)] border border-[var(--border)] text-xs font-semibold text-[var(--text2)] hover:text-[var(--text)] inline-flex items-center gap-1.5 cursor-pointer"
                   >
-                    <Download className="w-3.5 h-3.5 text-[var(--amber)]" />
-                    <span>Export .md</span>
+                    <Share2 className="w-3.5 h-3.5 text-[var(--amber)]" />
+                    <span>Export &amp; share</span>
                   </button>
                 </div>
               )}
@@ -2458,6 +2436,20 @@ export const CuratedPage: React.FC<CuratedPageProps> = ({
                 : []
             }
             onSave={handleFromTextSave}
+          />
+        </Suspense>
+      )}
+      {exportShelfId && (
+        <Suspense fallback={null}>
+          <ExchangeModal
+            isOpen={Boolean(exportShelfId)}
+            onClose={() => setExportShelfId(null)}
+            title="Export & Share Curated List"
+            books={books}
+            shelves={shelves}
+            scope={{ kind: 'shelf', shelfId: exportShelfId }}
+            allowImport={false}
+            showToast={showToast}
           />
         </Suspense>
       )}

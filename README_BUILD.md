@@ -32,3 +32,21 @@ After saving the secrets, **delete the `keystore-private` artifact and delete th
 - The Android launcher icon is **fixed at install time** using the default **Orange Cream** logo (`resources/icon.png`, `resources/icon-foreground.png`, `resources/icon-background.png`, generated from `public/assets/logos/pushtak-hub-orange-cream.svg` via `node scripts/generate-icon-assets.mjs`) and **cannot follow the in-app logo setting** (which only changes the logo inside the web UI and browser favicon).
 - In CI, `@capacitor/assets@4.0.0` generates all Android `mipmap-*` square, round, and adaptive icon resources after `npx cap add android` and before `assembleRelease`, and `strings.xml` sets `app_name` to `Pustak Hub`.
 
+## 6. Google Drive Sign-In Checklist (Manual Setup)
+1. **Get your signing SHA-1**: Run **GitHub → Actions → Show Android Keystore Fingerprints** and copy the `SHA1:` value (only SHA-1 and SHA-256 are printed).
+2. **Create the Android OAuth client** in [Google Cloud Console](https://console.cloud.google.com/) → **APIs & Services → Credentials → Create Credentials → OAuth client ID → Android**:
+   - Package name: `com.jaiz.pustakhub`
+   - SHA-1 certificate fingerprint: paste the `SHA1` from step 1.
+   - Save and copy the **Android Client ID**.
+3. **Configure the OAuth consent screen** (**APIs & Services → OAuth consent screen**):
+   - Add scope: `https://www.googleapis.com/auth/drive.appdata` (plus `email` and `profile`).
+   - While in **Testing** mode, add your Google account(s) under **Test users**.
+4. **Configure the Web OAuth client** (**Credentials → OAuth 2.0 Client IDs → Web application**):
+   - Under **Authorized JavaScript origins**, add your web app origin(s) (e.g. your deployed HTTPS domain and `http://localhost:3000` for local dev).
+   - Copy the **Web Client ID** (used both by the browser GIS flow and as `serverClientId` / `webClientId` on Android).
+5. **Add GitHub repository Variables** (**GitHub → Settings → Secrets and variables → Actions → Variables**, not Secrets):
+   - `GOOGLE_WEB_CLIENT_ID` → Web Client ID (`*.apps.googleusercontent.com`)
+   - `GOOGLE_ANDROID_CLIENT_ID` → Android Client ID (`*.apps.googleusercontent.com`)
+   - `API_BASE_URL` → optional HTTPS server URL for AI/proxy features (leave blank for offline-only APK).
+
+

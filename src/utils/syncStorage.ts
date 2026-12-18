@@ -222,22 +222,31 @@ export function getDefaultProviderStatusMap(): ProviderStatusMap {
 
 export function loadProviderStatuses(): ProviderStatusMap {
   const defaults = getDefaultProviderStatusMap();
+  let scrubbedLegacyToken = false;
   try {
     const raw = localStorage.getItem(KEYS.PROVIDERS);
     if (raw) {
       const parsed = JSON.parse(raw) as Partial<ProviderStatusMap>;
       ALL_PROVIDER_IDS.forEach((id) => {
         if (parsed[id]) {
+          const creds = {
+            ...defaults[id].credentials,
+            ...(parsed[id]?.credentials || {}),
+          };
+          if (id === 'gdrive' && 'gdriveAccessToken' in creds) {
+            if (creds.gdriveAccessToken) scrubbedLegacyToken = true;
+            delete creds.gdriveAccessToken;
+          }
           defaults[id] = {
             ...defaults[id],
             ...parsed[id],
-            credentials: {
-              ...defaults[id].credentials,
-              ...(parsed[id]?.credentials || {}),
-            },
+            credentials: creds,
           };
         }
       });
+      if (scrubbedLegacyToken) {
+        localStorage.setItem(KEYS.PROVIDERS, JSON.stringify(defaults));
+      }
     }
   } catch {}
   return defaults;
@@ -245,7 +254,13 @@ export function loadProviderStatuses(): ProviderStatusMap {
 
 export function saveProviderStatuses(map: ProviderStatusMap): void {
   try {
-    localStorage.setItem(KEYS.PROVIDERS, JSON.stringify(map));
+    const sanitized: ProviderStatusMap = { ...map };
+    if (sanitized.gdrive) {
+      const safeCreds = { ...(sanitized.gdrive.credentials || {}) };
+      delete safeCreds.gdriveAccessToken;
+      sanitized.gdrive = { ...sanitized.gdrive, credentials: safeCreds };
+    }
+    localStorage.setItem(KEYS.PROVIDERS, JSON.stringify(sanitized));
     window.dispatchEvent(new CustomEvent('pustak-sync-config-updated'));
   } catch {}
 }
