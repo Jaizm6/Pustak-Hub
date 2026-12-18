@@ -17,7 +17,7 @@ import {
 } from 'lucide-react';
 import type { Book, BookStatus, Shelf } from '../types/book';
 import { compressCoverUrl, compressImage, isHttpsCoverUrl } from '../utils/storage';
-import { AI_SERVER_REQUIRED_MESSAGE, apiUrl, isAiServerUnavailable } from '../utils/apiBase';
+import { AI_SERVER_REQUIRED_MESSAGE, apiHeaders, apiUrl, isAiServerUnavailable } from '../utils/apiBase';
 import { loadStrictOfflineMode } from '../utils/presetCollections';
 import {
   BookCoverCandidate,
@@ -459,7 +459,7 @@ export const BookDetailPage: React.FC<BookDetailPageProps> = ({
     try {
       const res = await fetch(apiUrl('/api/gemini/lookup-rating'), {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: apiHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({ title: current.title, author: current.author }),
       });
       if (!res.ok) throw new Error('Rating lookup failed');

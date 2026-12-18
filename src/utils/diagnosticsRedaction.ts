@@ -389,7 +389,7 @@ export function formatDiagnosticsReport(
     summary.persisted === true ? 'yes' : summary.persisted === false ? 'no' : 'unsupported';
   const sizeKb = (summary.libraryBytes / 1024).toFixed(1);
 
-  lines.push(`=== Pushtak Hub Diagnostics Report ===`);
+  lines.push(`=== Pustak Hub Diagnostics Report ===`);
   lines.push(`Generated: ${new Date().toISOString()}`);
   lines.push(`App Version: ${version}`);
   lines.push(`Storage Backend: ${summary.backend}`);

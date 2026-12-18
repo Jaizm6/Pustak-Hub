@@ -119,7 +119,7 @@ export const Topbar: React.FC<TopbarProps> = memo(({
             <PushtakBrandWordmark />
           </h2>
         </div>
-        {title !== 'Pushtak-Hub' && title !== 'Pustak Hub' && (
+        {title !== 'Pustak Hub' && (
           <span className="text-xs sm:text-[13px] font-medium text-[var(--text3)] border-l border-[var(--border2)] pl-2.5 ml-0.5 truncate hidden md:inline-block">
             {title}
           </span>

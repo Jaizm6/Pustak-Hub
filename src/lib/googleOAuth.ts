@@ -186,7 +186,7 @@ async function performNativeAndroidGoogleLogin(options?: {
   return {
     uid: profile?.id || profile?.email || 'android_google_user',
     email: profile?.email || 'Google Account',
-    displayName: profile?.name || profile?.givenName || profile?.email || 'Pushtak-Hub Reader',
+    displayName: profile?.name || profile?.givenName || profile?.email || 'Pustak Hub Reader',
     photoURL: profile?.imageUrl || null,
     accessToken,
     expiresAt,
@@ -307,7 +307,7 @@ async function fetchGoogleUserProfile(accessToken: string): Promise<{
     return {
       uid: 'google_user',
       email: 'Google Account',
-      displayName: 'Pushtak-Hub Reader',
+      displayName: 'Pustak Hub Reader',
       photoURL: null,
     };
   }
@@ -315,7 +315,7 @@ async function fetchGoogleUserProfile(accessToken: string): Promise<{
   return {
     uid: info.sub || info.email || 'google_user',
     email: info.email || 'Google Account',
-    displayName: info.name || info.given_name || info.email || 'Pushtak-Hub Reader',
+    displayName: info.name || info.given_name || info.email || 'Pustak Hub Reader',
     photoURL: info.picture || null,
   };
 }

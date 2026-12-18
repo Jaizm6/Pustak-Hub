@@ -31,7 +31,7 @@ import {
   NoteTemplateId,
   sanitizeMarkdownExcerpt,
 } from '../../utils/bookNotes';
-import { AI_SERVER_REQUIRED_MESSAGE, apiUrl, isAiServerUnavailable } from '../../utils/apiBase';
+import { AI_SERVER_REQUIRED_MESSAGE, apiHeaders, apiUrl, isAiServerUnavailable } from '../../utils/apiBase';
 import type { ShowToastFn } from '../UpdateProgressSheet';
 import { VirtualizedCollection, getSingleColListLayout } from '../VirtualizedCollection';
 
@@ -402,7 +402,7 @@ export const NotesTabPanel: React.FC<NotesTabPanelProps> = memo(({
     try {
       const res = await fetch(apiUrl('/api/gemini/action'), {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: apiHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({
           actionType: 'Comprehensive Summary, Core Themes & Actionable Takeaways',
           title: book.title,

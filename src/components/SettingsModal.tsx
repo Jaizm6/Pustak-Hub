@@ -759,7 +759,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       {
         id: 'about',
         group: 'advanced',
-        title: 'About Pushtak-Hub',
+        title: 'About Pustak Hub',
         keywords: 'about version build architecture offline suite',
         icon: Info,
         circleBg: 'bg-slate-600',
@@ -875,7 +875,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         showToast(`Imported ${cleaned.length} books successfully!`);
         onClose();
       } catch {
-        setImportError('Failed to parse backup file. Please select a valid Pushtak-Hub JSON backup.');
+        setImportError('Failed to parse backup file. Please select a valid Pustak Hub JSON backup.');
       }
     };
     reader.readAsText(file);
@@ -1108,7 +1108,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     const completed = books.filter((b) => b.status === 'completed');
     const reading = books.filter((b) => b.status === 'reading');
 
-    let md = `# Pushtak-Hub Reading Report (${dateStr})\n\n`;
+    let md = `# Pustak Hub Reading Report (${dateStr})\n\n`;
     md += `## Executive Summary\n`;
     md += `- **Total Books in Library:** ${books.length}\n`;
     md += `- **Books Completed:** ${completed.length} (${reportMetrics.completionRate}%)\n`;
@@ -1140,7 +1140,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   };
 
   const handleCopySummary = async () => {
-    const text = `Pushtak-Hub Reading Report: ${reportMetrics.completedCount} books completed · ${reportMetrics.totalPagesRead.toLocaleString()} pages read · ${reportMetrics.streakDays}-day streak`;
+    const text = `Pustak Hub Reading Report: ${reportMetrics.completedCount} books completed · ${reportMetrics.totalPagesRead.toLocaleString()} pages read · ${reportMetrics.streakDays}-day streak`;
     try {
       await navigator.clipboard.writeText(text);
       showToast('Report summary copied to clipboard!');
@@ -1159,7 +1159,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     importer: 'Import & export library',
     storage: 'Storage & cover cache',
     diagnostics: 'Diagnostics',
-    about: 'About Pushtak-Hub',
+    about: 'About Pustak Hub',
   };
 
   const renderGroupCard = (rows: SettingsRowDef[]) => (
@@ -1618,7 +1618,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     />
                     <CardRow
                       title="Import library backup"
-                      description="Restore books and reading history from a Pushtak-Hub JSON file."
+                      description="Restore books and reading history from a Pustak Hub JSON file."
                       control={
                         <label className="m3-press h-9 px-3.5 rounded-full bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-emerald-500 text-xs font-bold flex items-center gap-1.5 cursor-pointer">
                           <Upload className="w-3.5 h-3.5" />
@@ -1815,7 +1815,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         type="button"
                         onClick={async () => {
                           const topGenre = reportMetrics.topGenres[0]?.[0] || 'Literature';
-                          const recap = `Pushtak-Hub ${new Date().getFullYear()} Reading Wrapped\nBooks Completed: ${reportMetrics.completedCount}/${reportMetrics.total}\nPages Turned: ${reportMetrics.totalPagesRead.toLocaleString()} pages (~${reportMetrics.totalHours}h)\nTop Genre: ${topGenre}\nAvg Rating: ${reportMetrics.avgRating}/5.0 · ${reportMetrics.streakDays}-Day Streak`;
+                          const recap = `Pustak Hub ${new Date().getFullYear()} Reading Wrapped\nBooks Completed: ${reportMetrics.completedCount}/${reportMetrics.total}\nPages Turned: ${reportMetrics.totalPagesRead.toLocaleString()} pages (~${reportMetrics.totalHours}h)\nTop Genre: ${topGenre}\nAvg Rating: ${reportMetrics.avgRating}/5.0 · ${reportMetrics.streakDays}-Day Streak`;
                           try {
                             await navigator.clipboard.writeText(recap);
                             showToast('Copied Reading Wrapped card to clipboard!');

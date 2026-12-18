@@ -11,7 +11,7 @@ import {
   User,
 } from 'lucide-react';
 import type { Book } from '../../types/book';
-import { AI_SERVER_REQUIRED_MESSAGE, apiUrl, isAiServerUnavailable } from '../../utils/apiBase';
+import { AI_SERVER_REQUIRED_MESSAGE, apiHeaders, apiUrl, isAiServerUnavailable } from '../../utils/apiBase';
 import { fetchVerifiedBookMetadata, isGenericSynopsis } from '../../utils/googleBooks';
 import { GLOBAL_GENRES } from '../../utils/genres';
 import {
@@ -179,7 +179,7 @@ export const AboutTabPanel: React.FC<AboutTabPanelProps> = memo(({
     try {
       const res = await fetch(apiUrl('/api/gemini/action'), {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: apiHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({
           actionType: type,
           title: book.title,
@@ -219,7 +219,7 @@ export const AboutTabPanel: React.FC<AboutTabPanelProps> = memo(({
     try {
       const res = await fetch(apiUrl('/api/gemini/chat'), {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: apiHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({ book, messages: newHistory }),
       });
       if (!res.ok) throw new Error('Chat failed');

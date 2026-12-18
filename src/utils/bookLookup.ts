@@ -1,4 +1,4 @@
-import { apiUrl, isAiServerUnavailable } from './apiBase';
+import { apiHeaders, apiUrl, isAiServerUnavailable } from './apiBase';
 import { cleanImportedPlainText, isStrictHttpsUrl, normalizeIsbn } from './bookImportSchema';
 import { normalizeGenre } from './genres';
 import { loadStrictOfflineMode } from './librarySearchUtils';
@@ -59,7 +59,7 @@ async function fetchJsonViaProxyOrDirect(url: string, allowDirectFallback = fals
       const timer = setTimeout(() => controller.abort(), 9000);
       const res = await fetch(apiUrl('/api/proxy/book-api'), {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: apiHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({ url }),
         signal: controller.signal,
       });

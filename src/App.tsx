@@ -1454,7 +1454,7 @@ function PustakHubAppContent() {
 
   // Title translation
   const pageTitle = useMemo(() => {
-    if (currentFilter === 'all') return 'Pushtak-Hub';
+    if (currentFilter === 'all') return 'Pustak Hub';
     if (currentFilter === 'reading') return 'Reading Currently';
     if (currentFilter === 'planned') return 'Want to Read';
     if (currentFilter === 'completed') return 'Finished Books';

@@ -49,4 +49,14 @@ After saving the secrets, **delete the `keystore-private` artifact and delete th
    - `GOOGLE_ANDROID_CLIENT_ID` → Android Client ID (`*.apps.googleusercontent.com`)
    - `API_BASE_URL` → optional HTTPS server URL for AI/proxy features (leave blank for offline-only APK).
 
+## 7. Optional settings
+All variables below default to empty/off in code—leave them unset for local dev and the AI Studio preview. Only add them when deploying a standalone server or custom APK build.
+
+- **`VITE_API_BASE_URL`** — Base HTTPS URL of your Express backend for APK builds (empty = offline-only APK; web uses same-origin `/api/*`). Example: `https://api.example.com`
+- **`APP_TOKEN`** — Server-side shared token checked in constant time on `/api/gemini/*` and `/api/proxy/*` via the `X-App-Token` header (empty = token check disabled). Generate a random 32+ character value with `openssl rand -hex 24` (or `node -e "console.log(require('crypto').randomBytes(24).toString('hex'))"`). Example: `9f3a7c1e4b2d8a6f0e5c3b1d9a7f4e2c8b6d0a3f5e7c9b1d`
+- **`VITE_APP_TOKEN`** — Client build variable sent as `X-App-Token`; set it to the **same value** as `APP_TOKEN` (empty = header not sent). **Warning:** all `VITE_` values are embedded publicly inside the web/APK bundle and can be inspected by anyone, so this only deters casual abuse—never treat it as a real secret and always keep rate limits enabled.
+- **`ALLOWED_WEB_ORIGINS`** — Comma-separated HTTPS web origin(s) allowed by CORS on `/api/gemini/*` and `/api/proxy/*` in addition to the built-in defaults (`capacitor://localhost`, `https://localhost`, same-origin host, and `APP_URL`). Example: `https://books.example.com,https://app.example.com`
+- **`ENABLE_STRICT_CSP`** — Set to `true` on standalone web deployments to enable the strict `Content-Security-Policy` header (`script-src 'self'`, `frame-ancestors 'none'`, restricted `connect-src`, `img-src 'self' data: blob: https:`). Default is off (`false`) so the AI Studio preview iframe works. Example: `true`
+- **`VITE_GOOGLE_WEB_CLIENT_ID`** — Optional override for the Google OAuth Web Client ID used by browser sign-in and Android `serverClientId`. Example: `1234567890-abcdef.apps.googleusercontent.com`
+- **`VITE_GOOGLE_ANDROID_CLIENT_ID`** — Optional override for the Google OAuth Android Client ID. Example: `1234567890-ghijkl.apps.googleusercontent.com`
 

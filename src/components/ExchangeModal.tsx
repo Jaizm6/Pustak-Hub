@@ -163,7 +163,7 @@ export const ExchangePanel: React.FC<ExchangePanelProps> = ({
         const outcome = await deliverExchangePayload({
           payload,
           mode,
-          shareTitle: `Pushtak-Hub · ${scopeLabel}`,
+          shareTitle: `Pustak Hub · ${scopeLabel}`,
         });
         const durationMs = Math.round(
           (typeof performance !== 'undefined' ? performance.now() : Date.now()) - start
@@ -251,7 +251,7 @@ export const ExchangePanel: React.FC<ExchangePanelProps> = ({
         });
 
         if (result.items.length === 0 && result.lists.length === 0 && result.errors.length === 0) {
-          setImportError('No Pushtak-Hub notes, quotes, or exchange bundles were found in the selected file(s).');
+          setImportError('No Pustak Hub notes, quotes, or exchange bundles were found in the selected file(s).');
           setPreview(null);
           return;
         }
@@ -506,7 +506,7 @@ export const ExchangePanel: React.FC<ExchangePanelProps> = ({
                 Import Markdown Notes, Quotes, ZIP, or JSON Bundle
               </div>
               <p className="text-[11px] text-[var(--text3)] leading-relaxed max-w-md mx-auto">
-                Accepts <span className="font-mono">.md</span> files from JivanLekh or Pushtak-Hub,
+                Accepts <span className="font-mono">.md</span> files from JivanLekh or Pustak Hub,
                 folder <span className="font-mono">.zip</span> archives, or{' '}
                 <span className="font-mono">schemaVersion {EXCHANGE_SCHEMA_VERSION}</span>{' '}
                 <span className="font-mono">.json</span> bundles. Deduplicates automatically and creates a safety snapshot first.

@@ -10,8 +10,56 @@ permissions:
   contents: read
 
 jobs:
+  verify:
+    name: Verify (Secret Scan, Type-Check, Tests, Build)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+
+      - name: Cache Bun packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.bun/install/cache
+          key: ${{ runner.os }}-bun-${{ hashFiles('bun.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-bun-
+
+      - name: Install dependencies
+        run: bun install
+
+      - name: Secret scan (repository)
+        run: node scripts/secretScan.mjs
+
+      - name: Type-check and run unit tests
+        run: |
+          npx tsc --noEmit
+          npx vitest run
+
+      - name: Build web bundle
+        env:
+          VITE_API_BASE_URL: ${{ vars.API_BASE_URL }}
+          VITE_APP_TOKEN: ${{ vars.APP_TOKEN }}
+          VITE_GOOGLE_WEB_CLIENT_ID: ${{ vars.GOOGLE_WEB_CLIENT_ID }}
+          VITE_GOOGLE_ANDROID_CLIENT_ID: ${{ vars.GOOGLE_ANDROID_CLIENT_ID }}
+        run: npm run build
+
+      - name: Secret scan (built assets)
+        run: node scripts/secretScan.mjs --include-dist
+
   build:
     name: Build & Sign Release APK
+    needs: verify
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -67,17 +115,19 @@ jobs:
       - name: Install dependencies
         run: bun install
 
-      - name: Type-check and run unit tests
-        run: |
-          npx tsc --noEmit
-          npx vitest run
+      - name: Secret scan (repository)
+        run: node scripts/secretScan.mjs
 
       - name: Build web bundle
         env:
           VITE_API_BASE_URL: ${{ vars.API_BASE_URL }}
+          VITE_APP_TOKEN: ${{ vars.APP_TOKEN }}
           VITE_GOOGLE_WEB_CLIENT_ID: ${{ vars.GOOGLE_WEB_CLIENT_ID }}
           VITE_GOOGLE_ANDROID_CLIENT_ID: ${{ vars.GOOGLE_ANDROID_CLIENT_ID }}
         run: npm run build
+
+      - name: Secret scan (built assets)
+        run: node scripts/secretScan.mjs --include-dist
 
       - name: Compute APK metadata and commit changelog
         id: version

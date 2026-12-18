@@ -489,7 +489,7 @@ export const QuotesHubPage: React.FC<QuotesHubPageProps> = ({
 
   const handleExportMarkdown = () => {
     const dateStr = new Date().toISOString().split('T')[0];
-    let md = `# Pushtak-Hub Notes & Quotes Vault (${dateStr})\n\n`;
+    let md = `# Pustak Hub Notes & Quotes Vault (${dateStr})\n\n`;
     md += `Total Entries: ${filteredItems.length}\n\n---\n\n`;
     filteredItems.forEach((item) => {
       if (item.entryType === 'note') {

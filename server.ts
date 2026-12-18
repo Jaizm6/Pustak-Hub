@@ -2,6 +2,7 @@ import express, { type Request, type Response, type NextFunction } from 'express
 import helmet from 'helmet';
 import rateLimit from 'express-rate-limit';
 import { GoogleGenAI, Type } from '@google/genai';
+import crypto from 'node:crypto';
 import dns from 'node:dns/promises';
 import https from 'node:https';
 import net from 'node:net';
@@ -16,8 +17,121 @@ const REMOTE_PROXY_TIMEOUT_MS = 15_000;
 const REMOTE_PROXY_MAX_BYTES = 5 * 1024 * 1024;
 const BLOCKED_PROXY_HEADERS = new Set(['host', 'cookie']);
 
+// NOTE: Shared APP_TOKEN (paired with client VITE_APP_TOKEN) only deters casual abuse,
+// because any value embedded in a web or APK build can be extracted by inspecting the bundle.
+const SHARED_APP_TOKEN = (process.env.APP_TOKEN || '').trim();
+const ENABLE_STRICT_CSP = (process.env.ENABLE_STRICT_CSP || '').trim().toLowerCase() === 'true';
+
+function buildAllowedOrigins(): Set<string> {
+  const origins = new Set<string>(['capacitor://localhost', 'https://localhost']);
+  const addRaw = (raw?: string) => {
+    if (!raw) return;
+    for (const part of raw.split(',')) {
+      const trimmed = part.trim();
+      if (!trimmed) continue;
+      try {
+        origins.add(new URL(trimmed).origin);
+      } catch {}
+    }
+  };
+  addRaw(process.env.ALLOWED_WEB_ORIGINS);
+  addRaw(process.env.APP_URL);
+  return origins;
+}
+
+const ALLOWED_CORS_ORIGINS = buildAllowedOrigins();
+
+function constantTimeTokenMatch(provided: string, expected: string): boolean {
+  const hashA = crypto.createHash('sha256').update(provided, 'utf8').digest();
+  const hashB = crypto.createHash('sha256').update(expected, 'utf8').digest();
+  return crypto.timingSafeEqual(hashA, hashB);
+}
+
+function apiCorsMiddleware(req: Request, res: Response, next: NextFunction): void {
+  const origin = req.get('Origin');
+  if (origin) {
+    res.setHeader('Vary', 'Origin');
+    if (ALLOWED_CORS_ORIGINS.has(origin)) {
+      res.setHeader('Access-Control-Allow-Origin', origin);
+      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+      res.setHeader('Access-Control-Allow-Headers', 'Content-Type, X-App-Token');
+      res.setHeader('Access-Control-Max-Age', '600');
+    } else {
+      if (req.method === 'OPTIONS') {
+        res.status(403).json({ error: 'Origin not allowed.' });
+        return;
+      }
+      // Same-origin / server-to-server requests have no Origin header; cross-origin disallowed ones are blocked.
+      const host = req.get('Host');
+      let sameHost = false;
+      try {
+        sameHost = Boolean(host && new URL(origin).host === host);
+      } catch {}
+      if (!sameHost) {
+        res.status(403).json({ error: 'Origin not allowed.' });
+        return;
+      }
+    }
+  }
+  if (req.method === 'OPTIONS') {
+    res.status(204).end();
+    return;
+  }
+  next();
+}
+
+function requireAppToken(req: Request, res: Response, next: NextFunction): void {
+  if (!SHARED_APP_TOKEN) {
+    next();
+    return;
+  }
+  const provided = (req.get('X-App-Token') || '').trim();
+  if (!provided || !constantTimeTokenMatch(provided, SHARED_APP_TOKEN)) {
+    res.status(401).json({ error: 'Invalid or missing app token.' });
+    return;
+  }
+  next();
+}
+
+function buildStrictCspDirectives(): Record<string, string[]> {
+  const connectSrc = [
+    "'self'",
+    'https://www.googleapis.com',
+    'https://accounts.google.com',
+    'https://oauth2.googleapis.com',
+    'https://content.dropboxapi.com',
+    'https://api.dropboxapi.com',
+    'https://openlibrary.org',
+    'https://itunes.apple.com',
+  ];
+  const apiBase = (process.env.API_BASE_URL || process.env.VITE_API_BASE_URL || '').trim();
+  if (apiBase) {
+    try {
+      const origin = new URL(apiBase).origin;
+      if (origin.startsWith('https://') && !connectSrc.includes(origin)) {
+        connectSrc.push(origin);
+      }
+    } catch {}
+  }
+  return {
+    defaultSrc: ["'self'"],
+    scriptSrc: ["'self'", 'https://accounts.google.com'],
+    styleSrc: ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com'],
+    fontSrc: ["'self'", 'data:', 'https://fonts.gstatic.com'],
+    imgSrc: ["'self'", 'data:', 'blob:', 'https:'],
+    connectSrc,
+    frameSrc: ['https://accounts.google.com'],
+    frameAncestors: ["'none'"],
+    objectSrc: ["'none'"],
+    baseUri: ["'self'"],
+    formAction: ["'self'"],
+  };
+}
+
 function sanitizeLogText(text: string): string {
-  return text.replace(/(syncKey=)[^&\s]+/gi, '$1[REDACTED]');
+  return text
+    .replace(/(syncKey=|token=|access_token=|key=)[^&\s]+/gi, '$1[REDACTED]')
+    .replace(/(Bearer\s+)[A-Za-z0-9._~+/=-]+/gi, '$1[REDACTED]');
 }
 
 function logServerError(context: string, err: unknown): void {
@@ -55,8 +169,8 @@ const app = express();
 app.set('trust proxy', 1);
 app.use(
   helmet({
-    contentSecurityPolicy: false,
-    frameguard: false,
+    contentSecurityPolicy: ENABLE_STRICT_CSP ? { directives: buildStrictCspDirectives() } : false,
+    frameguard: ENABLE_STRICT_CSP ? { action: 'deny' } : false,
     crossOriginOpenerPolicy: { policy: 'same-origin-allow-popups' },
   })
 );
@@ -78,7 +192,8 @@ const apiLimiter = rateLimit({
   message: { error: 'Too many requests. Please try again later.' },
 });
 
-app.use('/api/gemini', geminiLimiter);
+app.use('/api/gemini', apiCorsMiddleware, geminiLimiter, requireAppToken);
+app.use('/api/proxy', apiCorsMiddleware, apiLimiter, requireAppToken);
 app.use('/api', apiLimiter);
 
 const geminiJsonParser = express.json({ limit: '100kb' });
@@ -381,41 +496,7 @@ app.post('/api/gemini/explain-quote', geminiJsonParser, async (req, res) => {
   }
 });
 
-// In-memory sync store for PC <-> Mobile sync
-const syncStore = new Map<string, { books: any[]; shelves?: any[]; updatedAt: number }>();
-
-app.post('/api/sync/push', largeJsonParser, (req, res) => {
-  try {
-    const { syncKey, books, shelves } = req.body || {};
-    if (!syncKey || typeof syncKey !== 'string') {
-      return res.status(400).json({ error: 'Valid syncKey is required.' });
-    }
-    const cleanKey = syncKey.trim().toUpperCase();
-    const updatedAt = Date.now();
-    syncStore.set(cleanKey, { books: books || [], shelves: shelves || [], updatedAt });
-    return res.json({ success: true, count: (books || []).length, updatedAt });
-  } catch (err: unknown) {
-    logServerError('Push Sync Error', err);
-    return res.status(500).json({ error: 'Push sync failed.' });
-  }
-});
-
-app.get('/api/sync/pull', (req, res) => {
-  try {
-    const syncKey = (req.query.syncKey as string || '').trim().toUpperCase();
-    if (!syncKey) {
-      return res.status(400).json({ error: 'syncKey parameter is required.' });
-    }
-    const record = syncStore.get(syncKey);
-    if (!record) {
-      return res.status(404).json({ error: 'No synced data found for this Sync Key.' });
-    }
-    return res.json(record);
-  } catch (err: unknown) {
-    logServerError('Pull Sync Error', err);
-    return res.status(500).json({ error: 'Pull sync failed.' });
-  }
-});
+// Note: legacy /api/sync/push and /api/sync/pull routes were removed (replaced by client-side E2EE Drive/cloud sync).
 
 // Strict IP range checks on RESOLVED addresses only (IPv4 & IPv6 reserved/special-purpose ranges)
 function ipv4ToUint32(ip: string): number | null {
@@ -1143,8 +1224,11 @@ async function startServer() {
     });
   });
 
+  if (!SHARED_APP_TOKEN) {
+    console.info('Notice: APP_TOKEN is not set; X-App-Token enforcement is inactive.');
+  }
   app.listen(PORT, '0.0.0.0', () => {
-    console.log(`Folio Server running on port ${PORT}`);
+    console.log(`Pustak Hub Server running on port ${PORT}`);
   });
 }
 

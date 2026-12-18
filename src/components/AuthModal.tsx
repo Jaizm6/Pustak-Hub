@@ -113,7 +113,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, showToast
               )}
               <div className="flex-1 min-w-0">
                 <div className="font-bold text-xs text-[var(--text)] truncate">
-                  {user.displayName || 'Pushtak-Hub Reader'}
+                  {user.displayName || 'Pustak Hub Reader'}
                 </div>
                 <div className="text-[10px] text-[var(--text2)] truncate">{user.email}</div>
                 <div className="mt-1 flex items-center gap-1 text-[9px] text-emerald-400 font-medium">

@@ -24,7 +24,7 @@ import {
   SlidersHorizontal,
 } from 'lucide-react';
 import { Book, BookStatus, Quote, Shelf } from '../types/book';
-import { AI_SERVER_REQUIRED_MESSAGE, apiUrl, isAiServerUnavailable } from '../utils/apiBase';
+import { AI_SERVER_REQUIRED_MESSAGE, apiHeaders, apiUrl, isAiServerUnavailable } from '../utils/apiBase';
 import { compressImage, compressCoverUrl, isHttpsCoverUrl, uid } from '../utils/storage';
 import {
   useBookCover,
@@ -279,7 +279,7 @@ export const BookDetailModal: React.FC<BookDetailModalProps> = ({
     try {
       const res = await fetch(apiUrl('/api/gemini/lookup-rating'), {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: apiHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({ title: book.title, author: book.author }),
       });
       if (!res.ok) throw new Error('Rating lookup failed');
@@ -312,7 +312,7 @@ export const BookDetailModal: React.FC<BookDetailModalProps> = ({
     try {
       const res = await fetch(apiUrl('/api/gemini/action'), {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: apiHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({
           actionType: type,
           title: book.title,
@@ -354,7 +354,7 @@ export const BookDetailModal: React.FC<BookDetailModalProps> = ({
     try {
       const res = await fetch(apiUrl('/api/gemini/chat'), {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: apiHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({
           book,
           messages: newHistory,

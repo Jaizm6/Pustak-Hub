@@ -1,5 +1,5 @@
 import { Book } from '../types/book';
-import { apiUrl, isAiServerUnavailable } from './apiBase';
+import { apiHeaders, apiUrl, isAiServerUnavailable } from './apiBase';
 import { setBookCover, isBookAssetsAvailable } from './fileStore';
 import { isStrictHttpsUrl } from './bookImportSchema';
 import {
@@ -90,7 +90,7 @@ export async function downloadAndOptimizeBookCover(
       const timer = setTimeout(() => controller.abort(), 9000);
       const res = await fetch(apiUrl('/api/proxy/book-cover'), {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: apiHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({ url: httpsUrl }),
         signal: controller.signal,
       });

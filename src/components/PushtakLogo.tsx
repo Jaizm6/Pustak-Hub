@@ -85,7 +85,7 @@ export const PushtakLogo: React.FC<PushtakLogoProps> = ({
       viewBox="0 0 128 128"
       fill="none"
       role="img"
-      aria-label="Pushtak-Hub"
+      aria-label="Pustak Hub"
       className="w-full h-full block"
     >
       <defs>
@@ -179,7 +179,7 @@ export const PushtakBrandWordmark: React.FC<{
   const resolved = logoId ? getAppLogoOption(logoId) : activeLogo;
   return (
     <span className={`inline-flex items-baseline ${className}`}>
-      <span>Pushtak-</span>
+      <span>Pustak&nbsp;</span>
       <span className="sr-only">H</span>
       <BookLetterH accent={resolved.accent} />
       <span className="transition-colors duration-200" style={{ color: resolved.accent }}>

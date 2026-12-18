@@ -156,7 +156,7 @@ export async function deliverExchangePayload(params: {
   mode: 'share' | 'save';
   shareTitle?: string;
 }): Promise<'shared' | 'saved' | 'cancelled'> {
-  const { payload, mode, shareTitle = 'Pushtak-Hub Export' } = params;
+  const { payload, mode, shareTitle = 'Pustak Hub Export' } = params;
   const start = typeof performance !== 'undefined' ? performance.now() : Date.now();
 
   if (mode === 'share') {
@@ -247,7 +247,7 @@ export async function deliverExchangePayload(params: {
         suggestedName: payload.filename,
         types: [
           {
-            description: 'Pushtak-Hub Exchange File',
+            description: 'Pustak Hub Exchange File',
             accept: { [payload.mimeType.split(';')[0]]: [ext] },
           },
         ],

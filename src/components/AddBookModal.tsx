@@ -27,7 +27,7 @@ import {
   isHttpsCoverUrl,
   uid,
 } from '../utils/storage';
-import { AI_SERVER_REQUIRED_MESSAGE, apiUrl, isAiServerUnavailable } from '../utils/apiBase';
+import { AI_SERVER_REQUIRED_MESSAGE, apiHeaders, apiUrl, isAiServerUnavailable } from '../utils/apiBase';
 import { getBookCover, setBookCover, isBookAssetsAvailable } from '../utils/fileStore';
 import { GLOBAL_GENRES } from '../utils/genres';
 import { searchGoogleBooks, GoogleBookResult } from '../utils/googleBooks';
@@ -472,7 +472,7 @@ export const AddBookModal: React.FC<AddBookModalProps> = ({
     try {
       const res = await fetch(apiUrl('/api/gemini/autofill'), {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: apiHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({ title, author }),
       });
 
