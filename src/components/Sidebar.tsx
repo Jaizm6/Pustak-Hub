@@ -32,6 +32,7 @@ import { PushtakLogo, PushtakBrandWordmark } from './PushtakLogo';
 import { M3ShapeBadge } from './M3Shapes';
 import type { LibraryViewMode } from './Topbar';
 import { preloadWorkspaceTab } from '../utils/preloadChunks';
+import { Drawer } from './Drawer';
 
 interface SidebarProps {
   currentFilter: string;
@@ -72,6 +73,7 @@ interface SidebarProps {
   onSetOpen?: (open: boolean) => void;
   swipeEnabled?: boolean;
   canSwipe?: boolean;
+  backgroundRef?: React.RefObject<HTMLElement | null>;
 }
 
 const SHELF_ACCENTS = [
@@ -141,6 +143,9 @@ export const Sidebar: React.FC<SidebarProps> = memo(({
   isOpen,
   onToggleSidebar,
   onSetOpen,
+  swipeEnabled = true,
+  canSwipe = true,
+  backgroundRef,
 }) => {
   const [isWorkspaceOpen, setIsWorkspaceOpen] = useState(false);
   const [isAddingShelf, setIsAddingShelf] = useState(false);
@@ -310,31 +315,16 @@ export const Sidebar: React.FC<SidebarProps> = memo(({
 
   return (
     <>
-      {/* 1. Desktop Left-Edge Mouse Drag Strip */}
-      <div
-        data-drawer-edge-sensor="true"
-        aria-hidden="true"
-        title="Swipe right to open Left Panel (Ctrl+B)"
-        className={`hidden sm:block fixed top-12 bottom-0 left-0 z-[35] w-2.5 touch-pan-y select-none ${
-          isOpen ? 'pointer-events-none' : 'pointer-events-auto'
-        }`}
-      />
-
-      {/* 2. Always-Mounted GPU Scrim Backdrop */}
-      <div
-        data-drawer-backdrop="true"
-        data-open={isOpen ? 'true' : 'false'}
-        aria-hidden="true"
-        onClick={closeDrawer}
-        className="fixed inset-0 z-[70] bg-black/55"
-      />
-
-      {/* 3. JivanLekh-Inspired Material 3 Expressive Stacked-Card Sidebar */}
-      <aside
-        data-drawer-sidebar="true"
-        data-open={isOpen ? 'true' : 'false'}
-        aria-hidden={!isOpen}
-        className="fixed inset-y-0 left-0 z-[80] w-[294px] sm:w-[310px] bg-[var(--bg)] border-r border-[var(--border)] flex flex-col select-none touch-pan-y overscroll-contain"
+      <Drawer
+        isOpen={isOpen}
+        onOpenChange={(next) => {
+          if (onSetOpen) onSetOpen(next);
+          else if (next !== isOpen) onToggleSidebar();
+        }}
+        ariaLabel="Library Navigation"
+        swipeEnabled={swipeEnabled}
+        disabled={!canSwipe}
+        backgroundRef={backgroundRef}
       >
         <div className="flex flex-col h-full min-h-0 p-2.5 sm:p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] gap-2.5 overflow-hidden">
           {/* CARD 1: Brand Header Card (No back arrow — PanelLeftClose on top-right just like JivanLekh) */}
@@ -902,7 +892,7 @@ export const Sidebar: React.FC<SidebarProps> = memo(({
             </button>
           </div>
         </div>
-      </aside>
+      </Drawer>
 
       {/* High-Visibility Hybrid Floating Bottom Dock (Visible on Mobile & PC) */}
       <nav

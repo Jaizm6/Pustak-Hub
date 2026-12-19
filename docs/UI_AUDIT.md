@@ -44,3 +44,27 @@ Audit date: 2026-12-18
 
 ## Regression Tests
 - Added `src/utils/uiAudit.test.ts` validating `toProgressScale()`, keyframe extraction, and asserting zero disallowed `@keyframes` properties, zero `backdrop-filter`/`backdrop-blur` on 12 list/scrollable components, and zero `transition-all` across all 10 audited components.
+
+---
+
+## Side Panel Jump Root Cause & Unified Motion System
+
+Audit date: 2026-12-18
+
+### Root Causes Found
+1. **Overshoot spring on an edge-anchored panel** (`src/index.css`): `[data-drawer-sidebar="true"][data-open="true"]` used `var(--ease-spring-overshoot)` (`cubic-bezier(0.34, 1.56, 0.64, 1)`), pushing the left-anchored panel past `translate3d(0,0,0)` (~10% overshoot) so it visibly detached/jumped off the viewport edge when opened with the menu button.
+2. **Two conflicting animation paths**: Button open relied on CSS attribute transitions (`data-open="true"`), while edge swipe ran a separate imperative DOM path (`src/hooks/useDrawerSwipe.ts`) with inline `cubic-bezier(0.05, 0.7, 0.1, 1)` and a `setTimeout` cleanup that conflicted with React state and snapped on interruption.
+3. **Frame-0 property snaps**: Opening via the menu button toggled `box-shadow: none -> 2px 0 20px rgba(...)` and `will-change: auto -> transform` on the exact frame the transition began.
+4. **Input & accessibility gaps**: Swipe used raw touch/mouse listeners instead of Pointer Events + `setPointerCapture`; background content lacked `inert`; body scroll was not locked; focus was not moved into the drawer or restored on close; Android hardware back button did not close the drawer.
+
+### Unified Architecture Implemented
+- **`src/utils/motion.ts`**: Shared zero-dependency duration/easing tokens (`panelOpen: 260ms`, `panelClose: 230ms`, `reducedFade: 120ms`, `floatingSpring` reserved strictly for floating buttons/chips/cards) plus analytic critically damped spring sampling (`zeta = 1`) strictly clamped to `[0, 1]` and travel bounds so no overshoot can occur.
+- **`src/utils/drawerStateMachine.ts`**: Pure state machine (`closed | dragging | opening | open | closing`) shared by menu button, `Ctrl/Cmd+B`, Escape, Android back button, and edge swipes. Release resolves by velocity (`> 0.5 px/ms`) or distance (`> 40%`). Interrupting mid-flight continues smoothly from the exact live computed progress.
+- **`src/components/Drawer.tsx`**: Single unified side panel component using Pointer Capture (`setPointerCapture` / `releasePointerCapture`), 1:1 `translate3d(x, 0, 0)` tracking on a fixed-width panel, WAAPI spring settle (220–300 ms), opacity-only backdrop (zero blur), body scroll lock, `inert` background & closed panel, focus save/focus-in/restore, Escape, `Ctrl/Cmd+B`, Capacitor `@capacitor/app` Android `backButton`, and `prefers-reduced-motion` 120 ms opacity fade.
+- **Cleanup**: Removed `src/hooks/useDrawerSwipe.ts` and the conflicting `[data-drawer-sidebar]` / `[data-drawer-backdrop]` CSS transitions/shadow-snaps from `src/index.css`; wrapped `Sidebar.tsx` directly in `<Drawer>`.
+
+### Long-Task Diagnostics Check
+- Existing `src/utils/diagnosticsCapture.ts` observes `longtask` (> 50 ms) via `PerformanceObserver` and logs `LONG_TASK` entries to Diagnostics.
+- Confirmed in `src/utils/drawerMotion.test.ts` that 100 full open/close state transitions plus critically damped spring sampling and WAAPI keyframe builds execute in well under 50 ms total (sub-millisecond per open/close), keeping the main thread clear during drawer motion.
+- Verified with `tsc --noEmit`, `vitest`, production build, lint, and `uiAudit.test.ts` invariants.
+

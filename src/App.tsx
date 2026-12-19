@@ -112,7 +112,6 @@ import {
   mergeEntityList,
   applyMergedPayloadSafely,
 } from './utils/syncMerge';
-import { useDrawerSwipe } from './hooks/useDrawerSwipe';
 import {
   AppLogoId,
   applyAppLogoFavicon,
@@ -188,6 +187,7 @@ function PustakHubAppContent() {
   const [isGenresPageOpen, setIsGenresPageOpen] = useState(false);
   const [genresInitialGenre, setGenresInitialGenre] = useState<string | null>(null);
   const [isSidebarOpen, setIsSidebarOpen] = useState<boolean>(false);
+  const mainWorkspaceRef = useRef<HTMLDivElement>(null);
   const [swipeDrawerEnabled, setSwipeDrawerEnabled] = useState<boolean>(() => {
     try {
       const saved = localStorage.getItem('pustak_swipe_drawer_v1');
@@ -2068,11 +2068,7 @@ function PustakHubAppContent() {
       isIsbnScannerOpen
   );
 
-  useDrawerSwipe({
-    isOpen: isSidebarOpen,
-    setIsOpen: setIsSidebarOpen,
-    disabled: !swipeDrawerEnabled || anyModalOpen,
-  });
+  // Drawer swipe, keyboard toggle, Escape, and Android back button are unified inside <Drawer />.
 
   const activePage: WorkspacePage = isVocabOpen
     ? 'vocab'
@@ -2202,6 +2198,7 @@ function PustakHubAppContent() {
         onSetOpen={setIsSidebarOpen}
         swipeEnabled={swipeDrawerEnabled}
         canSwipe={!anyModalOpen}
+        backgroundRef={mainWorkspaceRef}
       />
 
         {/* Startup Light Health Check FAIL Banner (dismissible, shown ONLY on FAIL) */}
@@ -2328,7 +2325,7 @@ function PustakHubAppContent() {
         )}
 
       {/* Main Area */}
-      <div className="flex-1 flex flex-col h-full min-w-0 overflow-hidden relative">
+      <div ref={mainWorkspaceRef} className="flex-1 flex flex-col h-full min-w-0 overflow-hidden relative">
         <WorkspaceViewport
           activePage={activePage}
           renderHome={() => (
