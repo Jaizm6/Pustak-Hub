@@ -75,6 +75,7 @@ import { parseJsonOffThread, stringifyJsonOffThread } from '../utils/jsonWorker'
 import { DiagnosticsPanel } from './DiagnosticsPanel';
 import { UpdatesPanel } from './UpdatesPanel';
 import { DuplicateBooksPanel } from './DuplicateBooksPanel';
+import { DENSITY_TOKENS, type DensityMode } from '../design/tokens';
 import { getDiagnosticsStats } from '../utils/logger';
 import type { UpdateCheckSnapshot } from '../utils/updateChecker';
 
@@ -120,6 +121,8 @@ interface SettingsModalProps {
   onCheckUpdatesNow?: () => void;
   hasAppUpdate?: boolean;
   onMergeDuplicates?: (keepId: string, mergeIds: string[]) => Promise<void> | void;
+  densityMode?: DensityMode;
+  onDensityChange?: (mode: DensityMode) => void;
 }
 
 interface SettingsRowDef {
@@ -490,6 +493,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onCheckUpdatesNow,
   hasAppUpdate = false,
   onMergeDuplicates,
+  densityMode = 'compact',
+  onDensityChange,
 }) => {
   const activeLogo = useAppLogo();
   const [currentScreen, setCurrentScreen] = useState<ScreenView>(initialScreen);
@@ -696,10 +701,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         id: 'theme',
         group: 'personalize',
         title: 'Display & appearance',
-        keywords: 'theme palette dark light amoled parchment sage espresso logo icon accent font typography',
+        keywords: 'theme palette dark light amoled parchment sage espresso logo icon accent font typography density compact comfortable',
         icon: Palette,
         circleBg: 'bg-violet-500',
-        rightValue: activePalette.name,
+        rightValue: `${activePalette.name} · ${DENSITY_TOKENS[densityMode].label}`,
       },
       {
         id: 'report',
@@ -809,6 +814,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     ],
     [
       activePalette.name,
+      densityMode,
       reportMetrics.completedCount,
       perfMode,
       strictOfflineMode,
@@ -1449,6 +1455,52 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               {/* SUBSCREEN: DISPLAY & APPEARANCE */}
               {currentScreen === 'theme' && (
                 <>
+                  {/* Density Selector (Compact default / Comfortable) */}
+                  {onDensityChange && (
+                    <SettingsCard caption="Density">
+                      <div className="p-3 grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        {(['compact', 'comfortable'] as const).map((mode) => {
+                          const spec = DENSITY_TOKENS[mode];
+                          const active = densityMode === mode;
+                          return (
+                            <button
+                              key={mode}
+                              type="button"
+                              data-density-option={mode}
+                              aria-pressed={active}
+                              onClick={() => {
+                                onDensityChange(mode);
+                                showToast(`Density set to ${spec.label}`);
+                              }}
+                              className={`m3-press min-h-[44px] px-3 py-2.5 rounded-[14px] border text-left transition-[transform,opacity] cursor-pointer flex items-start justify-between gap-2 ${
+                                active
+                                  ? 'bg-[var(--surface2)] border-[var(--amber)] ring-1 ring-[var(--amber)]/35'
+                                  : 'bg-[var(--bg)]/60 border-[var(--border)] hover:bg-[var(--surface2)]'
+                              }`}
+                            >
+                              <div className="min-w-0">
+                                <div className="text-[13px] font-bold text-[var(--text)] flex items-center gap-1.5">
+                                  <span>{spec.label}</span>
+                                  {mode === 'compact' && (
+                                    <span className="text-[11px] font-semibold text-[var(--text3)]">
+                                      Default
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="text-[11px] text-[var(--text3)] leading-snug mt-0.5">
+                                  {spec.description}
+                                </div>
+                              </div>
+                              {active && (
+                                <Check className="w-4 h-4 text-[var(--amber)] shrink-0 stroke-[3] mt-0.5" />
+                              )}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </SettingsCard>
+                  )}
+
                   {/* App Logo & Brand Accent Card */}
                   <SettingsCard caption="App Logo & Brand Accent">
                     <div className="p-3.5">

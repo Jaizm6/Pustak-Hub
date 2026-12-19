@@ -19,9 +19,9 @@
     --sage-light: #7AD4A2;
     --text: #F7F7FA;
     --text2: #C2C5D0;
-    --text3: #838899;
-    --red: #EC6A64;
-    --blue: #6099E8;
+    --text3: #949AAA;
+    --red: #F07A74;
+    --blue: #6EA3EE;
     --purple: #9C7CE8;
   }
 
@@ -39,13 +39,13 @@
     --amber-light: #F5B84B;
     --amber-dim: #B88028;
     --amber-contrast: #000000;
-    --sage: #6B9E7B;
+    --sage: #6BC08E;
     --sage-light: #8EBE9E;
     --text: #FFFFFF;
     --text2: #D0D0D0;
-    --text3: #9E9E9E;
-    --red: #E06A5A;
-    --blue: #5C8EC9;
+    --text3: #A3A3A3;
+    --red: #EC7A6A;
+    --blue: #6BA0EC;
     --purple: #9575C8;
   }
 
@@ -131,17 +131,17 @@
     --border2: #C8BCA8;
     --parchment: #2A1F0E;
     --parchment2: #3A2A14;
-    --amber: #9A6010;
-    --amber-light: #B87820;
-    --amber-dim: #D8A860;
+    --amber: #8A530B;
+    --amber-light: #A46512;
+    --amber-dim: #C49654;
     --amber-contrast: #FFFFFF;
-    --sage: #3A6A4A;
-    --sage-light: #4A7A5A;
+    --sage: #2B6342;
+    --sage-light: #3A7A54;
     --text: #1E1610;
-    --text2: #5A5048;
-    --text3: #6A6056;
-    --red: #A04030;
-    --blue: #2A5A95;
+    --text2: #4E443B;
+    --text3: #60554B;
+    --red: #993326;
+    --blue: #214E8A;
     --purple: #5A3A8A;
   }
 
@@ -155,18 +155,18 @@
     --border2: #CED4DA;
     --parchment: #212529;
     --parchment2: #343A40;
-    --amber: #D97706;
-    --amber-light: #F59E0B;
-    --amber-dim: #B45309;
+    --amber: #9A5305;
+    --amber-light: #B46208;
+    --amber-dim: #8A4A04;
     --amber-contrast: #FFFFFF;
-    --sage: #059669;
-    --sage-light: #10B981;
+    --sage: #046C4E;
+    --sage-light: #057A55;
     --text: #111827;
-    --text2: #4B5563;
-    --text3: #6B7280;
-    --red: #DC2626;
-    --blue: #2563EB;
-    --purple: #7C3AED;
+    --text2: #434C59;
+    --text3: #525A66;
+    --red: #B91C1C;
+    --blue: #1D4ED8;
+    --purple: #6D28D9;
   }
 
   /* Material 3 Expressive Core Tokens (Surface, Shape & Motion Physics) */
@@ -194,6 +194,59 @@
     --font-display: 'Outfit', 'Plus Jakarta Sans', system-ui, sans-serif;
     --font-literary: 'Lora', Georgia, serif;
     --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+
+    /* Unified spacing, radii, type scale & layout tokens (synced with src/design/tokens.ts) */
+    --sp-2: 2px;
+    --sp-4: 4px;
+    --sp-6: 6px;
+    --sp-8: 8px;
+    --sp-12: 12px;
+    --sp-16: 16px;
+    --sp-20: 20px;
+    --sp-24: 24px;
+    --rad-xs: 8px;
+    --rad-sm: 10px;
+    --rad-md: 12px;
+    --rad-lg: 16px;
+    --rad-xl: 20px;
+    --rad-pill: 9999px;
+    --fs-11: 11px;
+    --fs-12: 12px;
+    --fs-13: 13px;
+    --fs-14: 14px;
+    --fs-16: 16px;
+    --fs-20: 20px;
+    --fs-24: 24px;
+    --content-max-w: 1280px;
+    --touch-target-min: 44px;
+  }
+
+  /* Density mode: Compact (default, ~25% tighter vertical spacing; 44px hit areas preserved) */
+  :root,
+  [data-density="compact"] {
+    --header-h: 48px;
+    --page-px: 12px;
+    --page-py: 8px;
+    --section-gap: 8px;
+    --card-pad: 12px;
+    --row-px: 8px;
+    --row-py: 6px;
+    --row-gap: 6px;
+    --grid-gap-x: 8px;
+    --grid-gap-y: 12px;
+  }
+
+  [data-density="comfortable"] {
+    --header-h: 56px;
+    --page-px: 16px;
+    --page-py: 12px;
+    --section-gap: 12px;
+    --card-pad: 16px;
+    --row-px: 12px;
+    --row-py: 8px;
+    --row-gap: 8px;
+    --grid-gap-x: 12px;
+    --grid-gap-y: 16px;
   }
 
   [data-font="outfit"] {
@@ -224,6 +277,25 @@ body {
   overflow-x: hidden;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
+}
+
+/* Safe-area helpers for notch, status bar, landscape cutouts, and gesture bar */
+.safe-top {
+  padding-top: env(safe-area-inset-top, 0px);
+}
+.safe-bottom {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+.safe-x {
+  padding-left: env(safe-area-inset-left, 0px);
+  padding-right: env(safe-area-inset-right, 0px);
+}
+
+/* Keep a minimum 44x44 touch hit area even when visual control is compact */
+.tap-target {
+  position: relative;
+  min-width: var(--touch-target-min, 44px);
+  min-height: var(--touch-target-min, 44px);
 }
 
 select option {

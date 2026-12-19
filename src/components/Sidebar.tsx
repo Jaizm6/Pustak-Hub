@@ -73,6 +73,7 @@ interface SidebarProps {
   onSetOpen?: (open: boolean) => void;
   swipeEnabled?: boolean;
   canSwipe?: boolean;
+  pinned?: boolean;
   backgroundRef?: React.RefObject<HTMLElement | null>;
 }
 
@@ -145,6 +146,7 @@ export const Sidebar: React.FC<SidebarProps> = memo(({
   onSetOpen,
   swipeEnabled = true,
   canSwipe = true,
+  pinned = false,
   backgroundRef,
 }) => {
   const [isWorkspaceOpen, setIsWorkspaceOpen] = useState(false);
@@ -324,9 +326,10 @@ export const Sidebar: React.FC<SidebarProps> = memo(({
         ariaLabel="Library Navigation"
         swipeEnabled={swipeEnabled}
         disabled={!canSwipe}
+        pinned={pinned}
         backgroundRef={backgroundRef}
       >
-        <div className="flex flex-col h-full min-h-0 p-2.5 sm:p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] gap-2.5 overflow-hidden">
+        <div className="flex flex-col h-full min-h-0 p-[var(--page-py,8px)] px-2.5 pb-[max(0.75rem,env(safe-area-inset-bottom))] gap-[var(--section-gap,8px)] overflow-hidden">
           {/* CARD 1: Brand Header Card (No back arrow — PanelLeftClose on top-right just like JivanLekh) */}
           <div className="shrink-0 rounded-[24px] bg-[var(--surface)] border border-[var(--border)] px-3 py-2.5 shadow-[0_2px_10px_rgba(0,0,0,0.06)] flex items-center justify-between gap-2">
             <div className="flex items-center gap-2.5 min-w-0 flex-1">
@@ -358,15 +361,17 @@ export const Sidebar: React.FC<SidebarProps> = memo(({
                   <BarChart3 className="w-4 h-4" />
                 </button>
               )}
-              <button
-                type="button"
-                onClick={closeDrawer}
-                title="Collapse Left Panel (Ctrl+B)"
-                aria-label="Collapse Left Panel"
-                className="m3-press w-9 h-9 rounded-full bg-[var(--surface2)] hover:bg-[var(--surface3)] text-[var(--text2)] hover:text-[var(--text)] flex items-center justify-center transition-colors cursor-pointer"
-              >
-                <PanelLeftClose className="w-4 h-4" />
-              </button>
+              {!pinned && (
+                <button
+                  type="button"
+                  onClick={closeDrawer}
+                  title="Collapse Left Panel (Ctrl+B)"
+                  aria-label="Collapse Left Panel"
+                  className="m3-press min-w-[44px] min-h-[44px] w-11 h-11 rounded-full bg-[var(--surface2)] hover:bg-[var(--surface3)] text-[var(--text2)] hover:text-[var(--text)] flex items-center justify-center transition-colors cursor-pointer"
+                >
+                  <PanelLeftClose className="w-4 h-4" />
+                </button>
+              )}
             </div>
           </div>
 
@@ -897,22 +902,24 @@ export const Sidebar: React.FC<SidebarProps> = memo(({
       {/* High-Visibility Hybrid Floating Bottom Dock (Visible on Mobile & PC) */}
       <nav
         aria-label="Bottom quick navigation"
-        className="fixed bottom-0 left-0 right-0 z-30 pointer-events-none px-3 pt-6 pb-[max(0.75rem,env(safe-area-inset-bottom))] bg-gradient-to-t from-[var(--bg)] via-[var(--bg)]/85 to-transparent"
+        className={`fixed bottom-0 right-0 z-30 pointer-events-none pt-5 pb-[max(0.5rem,env(safe-area-inset-bottom))] pl-[max(0.75rem,env(safe-area-inset-left,0px))] pr-[max(0.75rem,env(safe-area-inset-right,0px))] bg-gradient-to-t from-[var(--bg)] via-[var(--bg)]/85 to-transparent ${
+          pinned ? 'left-[272px]' : 'left-0'
+        }`}
       >
         <div className="mx-auto max-w-[444px] flex items-center gap-2">
           {/* Primary High-Contrast Elevated Capsule */}
-          <div className="pointer-events-auto flex-1 bg-[var(--surface2)] border border-[var(--border2)] rounded-full px-1.5 py-1.5 flex items-center justify-between text-[10.5px] shadow-[0_10px_28px_rgba(0,0,0,0.48),inset_0_1px_0_rgba(255,255,255,0.12)]">
+          <div className="pointer-events-auto flex-1 bg-[var(--surface2)] border border-[var(--border2)] rounded-full px-1 py-1 flex items-center justify-between text-[11px] shadow-[0_10px_28px_rgba(0,0,0,0.48),inset_0_1px_0_rgba(255,255,255,0.12)]">
             {/* Slot 1: All */}
             <button
               type="button"
               onClick={() => onFilterChange('all')}
-              className={`m3-press flex-1 flex flex-col items-center justify-center gap-0.5 py-1.5 px-1.5 rounded-full transition-[transform,opacity] duration-200 cursor-pointer ${
+              className={`m3-press flex-1 min-h-[44px] min-w-[44px] flex flex-col items-center justify-center gap-0.5 py-1 px-1 rounded-full transition-[transform,opacity] duration-200 cursor-pointer ${
                 activePage === 'library' && currentFilter === 'all'
                   ? 'bg-[var(--amber)] text-[var(--amber-contrast)] font-bold shadow-sm'
                   : 'text-[var(--text2)] hover:text-[var(--text)] font-medium'
               }`}
             >
-              <BookOpen className="w-[18px] h-[18px]" />
+              <BookOpen className="w-[17px] h-[17px]" />
               <span className="leading-none tracking-tight">All</span>
             </button>
 
@@ -920,13 +927,13 @@ export const Sidebar: React.FC<SidebarProps> = memo(({
             <button
               type="button"
               onClick={() => onFilterChange('reading')}
-              className={`m3-press flex-1 flex flex-col items-center justify-center gap-0.5 py-1.5 px-1.5 rounded-full transition-[transform,opacity] duration-200 cursor-pointer ${
+              className={`m3-press flex-1 min-h-[44px] min-w-[44px] flex flex-col items-center justify-center gap-0.5 py-1 px-1 rounded-full transition-[transform,opacity] duration-200 cursor-pointer ${
                 activePage === 'library' && currentFilter === 'reading'
                   ? 'bg-[var(--amber)] text-[var(--amber-contrast)] font-bold shadow-sm'
                   : 'text-[var(--text2)] hover:text-[var(--text)] font-medium'
               }`}
             >
-              <Clock className="w-[18px] h-[18px]" />
+              <Clock className="w-[17px] h-[17px]" />
               <span className="leading-none tracking-tight">Reading</span>
             </button>
 
@@ -937,27 +944,27 @@ export const Sidebar: React.FC<SidebarProps> = memo(({
                 onPointerDown={() => preloadWorkspaceTab('vocab')}
                 onTouchStart={() => preloadWorkspaceTab('vocab')}
                 onClick={() => onOpenVocab()}
-                className={`m3-press flex-1 flex flex-col items-center justify-center gap-0.5 py-1.5 px-1.5 rounded-full transition-[transform,opacity] duration-200 cursor-pointer ${
+                className={`m3-press flex-1 min-h-[44px] min-w-[44px] flex flex-col items-center justify-center gap-0.5 py-1 px-1 rounded-full transition-[transform,opacity] duration-200 cursor-pointer ${
                   activePage === 'vocab'
                     ? 'bg-[var(--amber)] text-[var(--amber-contrast)] font-bold shadow-sm'
                     : 'text-[var(--text2)] hover:text-[var(--text)] font-medium'
                 }`}
                 title="Flashcards & Word List"
               >
-                <GraduationCap className="w-[18px] h-[18px]" />
+                <GraduationCap className="w-[17px] h-[17px]" />
                 <span className="leading-none tracking-tight">Cards</span>
               </button>
             ) : (
               <button
                 type="button"
                 onClick={() => onFilterChange('planned')}
-                className={`m3-press flex-1 flex flex-col items-center justify-center gap-0.5 py-1.5 px-1.5 rounded-full transition-[transform,opacity] duration-200 cursor-pointer ${
+                className={`m3-press flex-1 min-h-[44px] min-w-[44px] flex flex-col items-center justify-center gap-0.5 py-1 px-1 rounded-full transition-[transform,opacity] duration-200 cursor-pointer ${
                   activePage === 'library' && currentFilter === 'planned'
                     ? 'bg-[var(--amber)] text-[var(--amber-contrast)] font-bold shadow-sm'
                     : 'text-[var(--text2)] hover:text-[var(--text)] font-medium'
                 }`}
               >
-                <Bookmark className="w-[18px] h-[18px]" />
+                <Bookmark className="w-[17px] h-[17px]" />
                 <span className="leading-none tracking-tight">Want</span>
               </button>
             )}
@@ -968,14 +975,14 @@ export const Sidebar: React.FC<SidebarProps> = memo(({
               onPointerDown={() => preloadWorkspaceTab('curated')}
               onTouchStart={() => preloadWorkspaceTab('curated')}
               onClick={() => onOpenCurated?.()}
-              className={`m3-press flex-1 flex flex-col items-center justify-center gap-0.5 py-1.5 px-1.5 rounded-full transition-[transform,opacity] duration-200 cursor-pointer ${
+              className={`m3-press flex-1 min-h-[44px] min-w-[44px] flex flex-col items-center justify-center gap-0.5 py-1 px-1 rounded-full transition-[transform,opacity] duration-200 cursor-pointer ${
                 activePage === 'curated' ||
                 (activePage === 'library' && currentFilter.startsWith('shelf:'))
                   ? 'bg-[var(--amber)] text-[var(--amber-contrast)] font-bold shadow-sm'
                   : 'text-[var(--text2)] hover:text-[var(--text)] font-medium'
               }`}
             >
-              <BookMarked className="w-[18px] h-[18px]" />
+              <BookMarked className="w-[17px] h-[17px]" />
               <span className="leading-none tracking-tight">Curated</span>
             </button>
 
@@ -985,14 +992,14 @@ export const Sidebar: React.FC<SidebarProps> = memo(({
               onPointerDown={() => preloadWorkspaceTab('genres')}
               onTouchStart={() => preloadWorkspaceTab('genres')}
               onClick={() => onOpenGenres?.()}
-              className={`m3-press flex-1 flex flex-col items-center justify-center gap-0.5 py-1.5 px-1.5 rounded-full transition-[transform,opacity] duration-200 cursor-pointer ${
+              className={`m3-press flex-1 min-h-[44px] min-w-[44px] flex flex-col items-center justify-center gap-0.5 py-1 px-1 rounded-full transition-[transform,opacity] duration-200 cursor-pointer ${
                 activePage === 'genres' ||
                 (activePage === 'library' && currentFilter.startsWith('genre:'))
                   ? 'bg-[var(--amber)] text-[var(--amber-contrast)] font-bold shadow-sm'
                   : 'text-[var(--text2)] hover:text-[var(--text)] font-medium'
               }`}
             >
-              <Tag className="w-[18px] h-[18px]" />
+              <Tag className="w-[17px] h-[17px]" />
               <span className="leading-none tracking-tight">Genre</span>
             </button>
           </div>

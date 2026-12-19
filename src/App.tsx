@@ -55,7 +55,16 @@ import { StatsBar } from './components/StatsBar';
 import { BookCardGrid } from './components/BookCardGrid';
 import { BookCardList } from './components/BookCardList';
 import { BookshelvesView } from './components/BookshelvesView';
-import { VirtualizedCollection, getBookGridLayout, VirtualGridLayout } from './components/VirtualizedCollection';
+import { VirtualizedCollection, getDensityBookGridLayout, VirtualGridLayout } from './components/VirtualizedCollection';
+import {
+  DENSITY_TOKENS,
+  TWO_PANE_BREAKPOINT_PX,
+  WIDE_RAIL_BREAKPOINT_PX,
+  applyDensityAttribute,
+  loadDensityMode,
+  saveDensityMode,
+  type DensityMode,
+} from './design/tokens';
 import type { ShowToastFn } from './components/UpdateProgressSheet';
 import { getBookProgressPercent } from './utils/bookProgress';
 import { mergeDuplicateBooks } from './utils/duplicateBooks';
@@ -137,9 +146,6 @@ import {
 import { WorkspacePage, WorkspaceViewport } from './utils/bottomTabNav';
 import { resolveSearchViewTransition } from './utils/librarySearch';
 
-const getHomeListLayout = (width: number): VirtualGridLayout =>
-  width >= 1024 ? { columns: 2, gapX: 10, gapY: 10 } : { columns: 1, gapX: 10, gapY: 10 };
-
 // Lazy-loaded heavy modals, sheets & dedicated pages (excluded from initial JS bundle)
 const AddBookModal = lazy(() => preloadAddBookModal().then((m) => ({ default: m.AddBookModal })));
 const BookDetailPage = lazy(() => preloadBookDetailPage().then((m) => ({ default: m.BookDetailPage })));
@@ -163,9 +169,49 @@ function PustakHubAppContent() {
   const [books, setBooks] = useState<Book[]>(() => loadBooks());
   const [isSeedingLibrary, setIsSeedingLibrary] = useState<boolean>(() => !hasSavedBooks());
   const [theme, setTheme] = useState<ThemeMode>(() => loadTheme());
+  const [densityMode, setDensityMode] = useState<DensityMode>(() => loadDensityMode());
   const [appLogoId, setAppLogoId] = useState<AppLogoId>(() => loadAppLogoId());
   const [readingGoal, setReadingGoal] = useState<ReadingGoal>(() => loadReadingGoal());
   const [shelves, setShelves] = useState<Shelf[]>(() => loadShelves());
+
+  const [isWideRail, setIsWideRail] = useState<boolean>(() =>
+    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      ? window.matchMedia(`(min-width: ${WIDE_RAIL_BREAKPOINT_PX}px)`).matches
+      : false
+  );
+  const [isTwoPane, setIsTwoPane] = useState<boolean>(() =>
+    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      ? window.matchMedia(`(min-width: ${TWO_PANE_BREAKPOINT_PX}px)`).matches
+      : false
+  );
+
+  useEffect(() => {
+    applyDensityAttribute(densityMode);
+    saveDensityMode(densityMode);
+  }, [densityMode]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const railMq = window.matchMedia(`(min-width: ${WIDE_RAIL_BREAKPOINT_PX}px)`);
+    const paneMq = window.matchMedia(`(min-width: ${TWO_PANE_BREAKPOINT_PX}px)`);
+    const sync = () => {
+      setIsWideRail(railMq.matches);
+      setIsTwoPane(paneMq.matches);
+    };
+    sync();
+    railMq.addEventListener('change', sync);
+    paneMq.addEventListener('change', sync);
+    return () => {
+      railMq.removeEventListener('change', sync);
+      paneMq.removeEventListener('change', sync);
+    };
+  }, []);
+
+  const densityTokens = DENSITY_TOKENS[densityMode];
+  const densityGridLayout = useCallback(
+    (width: number): VirtualGridLayout => getDensityBookGridLayout(width, densityMode),
+    [densityMode]
+  );
 
   const [currentFilter, setCurrentFilter] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState<string>('');
@@ -222,6 +268,16 @@ function PustakHubAppContent() {
   const [editingBook, setEditingBook] = useState<Book | null>(null);
   const [previewBook, setPreviewBook] = useState<Book | null>(null);
   const [selectedBook, setSelectedBook] = useState<Book | null>(null);
+  const hasTwoPaneDetail = isTwoPane && Boolean(selectedBook);
+  const densityListLayout = useCallback(
+    (width: number): VirtualGridLayout => {
+      const gap = DENSITY_TOKENS[densityMode].rowGap;
+      return width >= 1024 && !hasTwoPaneDetail
+        ? { columns: 2, gapX: DENSITY_TOKENS[densityMode].gridGapX, gapY: gap }
+        : { columns: 1, gapX: 0, gapY: gap };
+    },
+    [densityMode, hasTwoPaneDetail]
+  );
   const [bookDetailTarget, setBookDetailTarget] = useState<{
     tab?: BookDetailTab;
     noteId?: string | null;
@@ -2340,7 +2396,8 @@ function PustakHubAppContent() {
         onToggleSidebar={handleToggleSidebar}
         onSetOpen={setIsSidebarOpen}
         swipeEnabled={swipeDrawerEnabled}
-        canSwipe={!anyModalOpen}
+        canSwipe={!anyModalOpen && !isWideRail}
+        pinned={isWideRail}
         backgroundRef={mainWorkspaceRef}
       />
 
@@ -2516,26 +2573,30 @@ function PustakHubAppContent() {
           />
         )}
 
-        {/* Scrollable Main Content (with bottom clearance for floating bottom dock on mobile & PC) */}
-        <main ref={mainScrollRef} className="flex-1 overflow-y-auto overscroll-contain p-3.5 sm:p-6 pb-28">
+        {/* Scrollable Main Content (density padding, safe areas, max content width) */}
+        <main
+          ref={mainScrollRef}
+          className="flex-1 overflow-y-auto overscroll-contain pt-[var(--page-py,8px)] pl-[max(var(--page-px,12px),env(safe-area-inset-left,0px))] pr-[max(var(--page-px,12px),env(safe-area-inset-right,0px))] pb-[max(6.25rem,calc(env(safe-area-inset-bottom,0px)+5.25rem))]"
+        >
+          <div className="w-full max-w-[var(--content-max-w,1280px)] mx-auto min-w-0">
           {/* Dedicated Curated List Banner */}
           {activeShelf && (
-            <div className="m3-animate-in mb-4 p-3.5 sm:p-4 rounded-[24px] bg-[var(--surface2)] border border-[var(--border)] shadow-xs flex items-center justify-between gap-2.5 sm:gap-4">
-              <div className="flex items-center gap-3 min-w-0">
-                <M3ShapeBadge shape="clover4" className="w-11 h-11 sm:w-12 sm:h-12 text-xl sm:text-2xl">
+            <div className="m3-animate-in mb-[var(--section-gap,8px)] p-3 rounded-[var(--rad-lg,16px)] bg-[var(--surface2)] border border-[var(--border)] shadow-xs flex items-center justify-between gap-2.5">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <M3ShapeBadge shape="clover4" className="w-10 h-10 text-lg shrink-0">
                   <span>{activeShelf.icon || '📚'}</span>
                 </M3ShapeBadge>
                 <div className="min-w-0">
-                  <div className="flex items-center gap-2 flex-wrap">
+                  <div className="flex items-center gap-1.5 flex-wrap">
                     <span className="text-[11px] font-bold uppercase tracking-wider text-[var(--amber)]">
                       Curated List
                     </span>
                     <span className="text-[var(--text3)]" aria-hidden="true">·</span>
-                    <span className="text-xs text-[var(--text3)] font-mono tabular-nums">
+                    <span className="text-[11px] text-[var(--text3)] font-mono tabular-nums">
                       {filteredBooks.length} {filteredBooks.length === 1 ? 'book' : 'books'}
                     </span>
                   </div>
-                  <h1 className="font-serif-title font-bold text-base sm:text-xl text-[var(--text)] mt-0.5 truncate">
+                  <h1 className="font-serif-title font-bold text-base text-[var(--text)] leading-tight truncate">
                     {activeShelf.name}
                   </h1>
                 </div>
@@ -2544,11 +2605,11 @@ function PustakHubAppContent() {
               <div className="flex items-center gap-1.5 shrink-0">
                 <button
                   onClick={() => handleOpenCurated(activeShelf.id)}
-                  className="m3-press px-3.5 py-2 rounded-full bg-[var(--surface)] hover:bg-[var(--surface3)] border border-[var(--border)] text-[var(--text)] text-[11px] sm:text-xs font-semibold flex items-center gap-1.5 cursor-pointer shadow-2xs whitespace-nowrap"
+                  className="m3-press min-h-[44px] px-3 rounded-full bg-[var(--surface)] hover:bg-[var(--surface3)] border border-[var(--border)] text-[var(--text)] text-[12px] font-semibold flex items-center gap-1.5 cursor-pointer shadow-2xs whitespace-nowrap"
                   title="Manage this list on the Curated Lists page"
                 >
                   <Edit2 className="w-3.5 h-3.5 text-[var(--amber)]" />
-                  <span>Manage List</span>
+                  <span>Manage</span>
                 </button>
               </div>
             </div>
@@ -2556,10 +2617,10 @@ function PustakHubAppContent() {
 
           {/* Dedicated Genre Banner */}
           {activeGenreName && (
-            <div className="m3-animate-in mb-4 p-3.5 sm:p-4 rounded-[24px] bg-[var(--surface2)] border border-[var(--border)] shadow-xs flex items-center justify-between gap-2.5 sm:gap-4">
-              <div className="flex items-center gap-3 min-w-0">
-                <M3ShapeBadge shape="gem" className="w-11 h-11 sm:w-12 sm:h-12">
-                  <Tag className="w-5 h-5 text-[var(--amber)]" />
+            <div className="m3-animate-in mb-[var(--section-gap,8px)] p-3 rounded-[var(--rad-lg,16px)] bg-[var(--surface2)] border border-[var(--border)] shadow-xs flex items-center justify-between gap-2.5">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <M3ShapeBadge shape="gem" className="w-10 h-10 shrink-0">
+                  <Tag className="w-4 h-4 text-[var(--amber)]" />
                 </M3ShapeBadge>
                 <div className="min-w-0">
                   <div className="flex items-center gap-2 flex-wrap">
@@ -2618,11 +2679,11 @@ function PustakHubAppContent() {
             const isReconnect = syncBanner.lastMessage === 'Reconnect Google';
             const summary = formatSyncStatusSummary(syncBanner, lastAt, isReconnect);
             return (
-              <div className="mb-3 px-3 py-1.5 rounded-xl bg-[var(--surface)] border border-[var(--border)]/70 flex items-center justify-between gap-2 text-[11px]">
+              <div className="mb-[var(--section-gap,8px)] px-3 py-1.5 rounded-[var(--rad-md,12px)] bg-[var(--surface)] border border-[var(--border)]/70 flex items-center justify-between gap-2 text-[11px]">
                 <span
                   className={`truncate font-medium ${
                     summary.tone === 'error'
-                      ? 'text-amber-400'
+                      ? 'text-[var(--red)]'
                       : summary.tone === 'syncing'
                         ? 'text-[var(--amber)]'
                         : 'text-[var(--text3)]'
@@ -2638,7 +2699,7 @@ function PustakHubAppContent() {
                       : triggerUnifiedSyncNow(active || undefined, true)
                   }
                   disabled={syncBanner.status === 'syncing'}
-                  className="m3-press px-2.5 py-1 rounded-lg bg-[var(--surface2)] hover:bg-[var(--surface3)] border border-[var(--border)] text-[var(--text)] font-semibold shrink-0 cursor-pointer disabled:opacity-50"
+                  className="m3-press min-h-[32px] px-2.5 py-1 rounded-lg bg-[var(--surface2)] hover:bg-[var(--surface3)] border border-[var(--border)] text-[var(--text)] font-semibold shrink-0 cursor-pointer disabled:opacity-50"
                 >
                   {isReconnect ? 'Reconnect' : syncBanner.status === 'syncing' ? 'Syncing…' : 'Sync'}
                 </button>
@@ -2648,7 +2709,7 @@ function PustakHubAppContent() {
 
           {/* Optional Dismissible Android App Update Banner */}
           {showHomeUpdateBanner && selfUpdateEntry && (
-            <div className="mb-3 px-3.5 py-2.5 rounded-2xl bg-[var(--surface2)] border border-[var(--amber)]/35 flex items-center justify-between gap-2.5 text-xs">
+            <div className="mb-[var(--section-gap,8px)] px-3 py-2 rounded-[var(--rad-lg,16px)] bg-[var(--surface2)] border border-[var(--amber)]/35 flex items-center justify-between gap-2 text-[12px]">
               <div className="min-w-0">
                 <p className="font-semibold text-[var(--text)] truncate">
                   Update available: v{selfUpdateEntry.latestVersionName}
@@ -2667,7 +2728,7 @@ function PustakHubAppContent() {
                         if (!ok) showToast('Could not open download link');
                       });
                     }}
-                    className="m3-press px-2.5 py-1 rounded-lg bg-[var(--amber)] text-[var(--bg)] font-semibold cursor-pointer"
+                    className="m3-press min-h-[36px] px-2.5 py-1 rounded-lg bg-[var(--amber)] text-[var(--amber-contrast)] font-semibold cursor-pointer"
                   >
                     Update
                   </button>
@@ -2696,10 +2757,13 @@ function PustakHubAppContent() {
             </div>
           )}
 
-          {/* Clean Horizontal Status Filter Bar & 4-Mode Library Layout Switcher (Shelves 1st, Poster 2nd, List, Hubs) */}
-          <div className="mb-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            {/* Segmented Status Filter Tabs */}
-            <div className="flex items-center gap-1 overflow-x-auto no-scrollbar pb-0.5">
+          {/* Single-Row Status Filter Tabs & View Switcher (keeps 44px hit areas across densities) */}
+          <div
+            data-status-view-row="true"
+            className="mb-[var(--section-gap,8px)] flex items-center justify-between gap-1.5 min-w-0"
+          >
+            {/* Horizontally Scrollable Segmented Status Filter Tabs */}
+            <div className="flex items-center gap-0.5 overflow-x-auto no-scrollbar min-w-0 flex-1">
               {[
                 { id: 'all', label: 'All', count: counts['all'] || 0 },
                 { id: 'reading', label: 'Reading', count: counts['reading'] || 0 },
@@ -2724,28 +2788,53 @@ function PustakHubAppContent() {
                         }
                       });
                     }}
-                    className={`m3-press px-3.5 py-2 rounded-xl text-xs font-semibold flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 transition-colors ${
-                      isActive
-                        ? 'bg-[var(--surface2)] text-[var(--amber)] shadow-2xs border border-[var(--amber)]/35'
-                        : 'text-[var(--text3)] hover:text-[var(--text)] hover:bg-[var(--surface)] border border-transparent'
-                    }`}
+                    className="m3-press min-h-[44px] px-0.5 flex items-center shrink-0 cursor-pointer"
                   >
-                    {tab.id === 'favorites' && (
-                      <Heart
-                        className={`w-3 h-3 ${isActive ? 'fill-rose-400 text-rose-400' : ''}`}
-                      />
-                    )}
-                    <span>{tab.label}</span>
-                    <span className="text-[10px] font-mono tabular-nums opacity-65">
-                      {tab.count}
+                    <span
+                      className={`px-2.5 py-1.5 rounded-[var(--rad-sm,10px)] text-[12px] font-semibold flex items-center gap-1 whitespace-nowrap transition-colors border ${
+                        isActive
+                          ? 'bg-[var(--surface2)] text-[var(--amber)] border-[var(--amber)]/40 shadow-2xs'
+                          : 'text-[var(--text2)] hover:text-[var(--text)] hover:bg-[var(--surface)] border-transparent'
+                      }`}
+                    >
+                      {tab.id === 'favorites' && (
+                        <Heart
+                          className={`w-3 h-3 ${isActive ? 'fill-[var(--red)] text-[var(--red)]' : ''}`}
+                        />
+                      )}
+                      <span>{tab.label}</span>
+                      <span className="text-[11px] font-mono tabular-nums text-[var(--text3)]">
+                        {tab.count}
+                      </span>
                     </span>
                   </button>
                 );
               })}
             </div>
 
-            {/* 4-Mode Layout Switcher: Shelves · Poster · List · Hubs */}
-            <div className="flex items-center gap-0.5 bg-[var(--surface)] border border-[var(--border)] p-1 rounded-xl self-start sm:self-auto shrink-0 overflow-x-auto max-w-full">
+            {/* Mobile (< sm): single compact 44x44 view cycle button on the same row */}
+            <button
+              type="button"
+              onClick={() => {
+                const order: LibraryViewMode[] = ['shelves', 'grid', 'list', 'hubs'];
+                const next = order[(order.indexOf(viewMode) + 1) % order.length];
+                handleViewModeChange(next);
+              }}
+              aria-label={`Switch view (current: ${viewMode})`}
+              title={`View: ${viewMode} — Tap to switch`}
+              className="sm:hidden m3-press min-w-[44px] min-h-[44px] px-2 rounded-[var(--rad-md,12px)] bg-[var(--surface)] border border-[var(--border)] text-[var(--amber)] flex items-center justify-center gap-1 shrink-0 cursor-pointer"
+            >
+              {viewMode === 'shelves' && <Library className="w-4 h-4" />}
+              {viewMode === 'grid' && <LayoutGrid className="w-4 h-4" />}
+              {viewMode === 'list' && <List className="w-4 h-4" />}
+              {viewMode === 'hubs' && <Users className="w-4 h-4" />}
+              <span className="text-[11px] font-semibold capitalize">
+                {viewMode === 'grid' ? 'Poster' : viewMode}
+              </span>
+            </button>
+
+            {/* Tablet/Desktop (sm+): 4-Mode Layout Switcher on the same row */}
+            <div className="hidden sm:flex items-center gap-0.5 bg-[var(--surface)] border border-[var(--border)] px-0.5 rounded-[var(--rad-md,12px)] shrink-0">
               {(
                 [
                   { id: 'shelves', label: 'Shelves', icon: Library },
@@ -2761,14 +2850,20 @@ function PustakHubAppContent() {
                     key={m.id}
                     type="button"
                     onClick={() => handleViewModeChange(m.id)}
-                    className={`m3-press px-2.5 py-1.5 rounded-lg text-[11px] font-semibold flex items-center gap-1.5 cursor-pointer whitespace-nowrap transition-colors ${
-                      isActive
-                        ? 'bg-[var(--surface3)] text-[var(--amber)] shadow-2xs'
-                        : 'text-[var(--text3)] hover:text-[var(--text)]'
-                    }`}
+                    aria-label={`${m.label} view`}
+                    aria-pressed={isActive}
+                    className="m3-press min-h-[44px] px-0.5 flex items-center cursor-pointer"
                   >
-                    <Icon className="w-3.5 h-3.5" />
-                    <span>{m.label}</span>
+                    <span
+                      className={`px-2 py-1.5 rounded-[var(--rad-xs,8px)] text-[11px] font-semibold flex items-center gap-1 whitespace-nowrap transition-colors ${
+                        isActive
+                          ? 'bg-[var(--surface3)] text-[var(--amber)] shadow-2xs'
+                          : 'text-[var(--text2)] hover:text-[var(--text)]'
+                      }`}
+                    >
+                      <Icon className="w-3.5 h-3.5" />
+                      <span className="hidden md:inline">{m.label}</span>
+                    </span>
                   </button>
                 );
               })}
@@ -2960,9 +3055,13 @@ function PustakHubAppContent() {
                   items={filteredBooks.length > 60 ? filteredBooks : displayedBooks}
                   scrollElementRef={mainScrollRef}
                   mode="grid"
-                  estimateRowHeight={210}
-                  getLayout={getBookGridLayout}
-                  unvirtualizedClassName="grid grid-cols-[repeat(auto-fill,minmax(84px,1fr))] sm:grid-cols-[repeat(auto-fill,minmax(98px,1fr))] lg:grid-cols-[repeat(auto-fill,minmax(106px,1fr))] gap-x-2.5 gap-y-3.5 sm:gap-x-3 sm:gap-y-4"
+                  estimateRowHeight={densityTokens.gridRowEstimate}
+                  getLayout={densityGridLayout}
+                  unvirtualizedClassName={
+                    densityMode === 'compact'
+                      ? 'grid grid-cols-[repeat(auto-fill,minmax(82px,1fr))] sm:grid-cols-[repeat(auto-fill,minmax(92px,1fr))] lg:grid-cols-[repeat(auto-fill,minmax(102px,1fr))] gap-x-2 gap-y-3'
+                      : 'grid grid-cols-[repeat(auto-fill,minmax(90px,1fr))] sm:grid-cols-[repeat(auto-fill,minmax(102px,1fr))] lg:grid-cols-[repeat(auto-fill,minmax(112px,1fr))] gap-x-3 gap-y-4'
+                  }
                   getItemKey={(book) => book.id}
                   renderItem={(book, idx) => (
                     <BookCardGrid book={book} index={idx} onSelect={handleSelectBook} />
@@ -2973,9 +3072,11 @@ function PustakHubAppContent() {
                   items={filteredBooks.length > 60 ? filteredBooks : displayedBooks}
                   scrollElementRef={mainScrollRef}
                   mode="list"
-                  estimateRowHeight={96}
-                  getLayout={getHomeListLayout}
-                  unvirtualizedClassName="grid grid-cols-1 lg:grid-cols-2 gap-2.5"
+                  estimateRowHeight={densityTokens.listRowEstimate}
+                  getLayout={densityListLayout}
+                  unvirtualizedClassName={`grid grid-cols-1 ${
+                    isTwoPane && selectedBook ? '' : 'lg:grid-cols-2'
+                  } ${densityMode === 'compact' ? 'gap-1.5' : 'gap-2'}`}
                   getItemKey={(book) => book.id}
                   renderItem={(book, idx) => (
                     <BookCardList book={book} index={idx} onSelect={handleSelectBook} />
@@ -2985,20 +3086,21 @@ function PustakHubAppContent() {
 
               {/* M3 Capsule Load More Pagination Button (for <= 60 books; > 60 uses virtual scroll) */}
               {filteredBooks.length <= 60 && visibleCount < filteredBooks.length && (
-                <div className="flex flex-col items-center justify-center pt-8 pb-4">
+                <div className="flex flex-col items-center justify-center pt-5 pb-3">
                   <button
                     onClick={() => setVisibleCount((prev) => prev + 24)}
-                    className="m3-press px-7 py-2.5 rounded-full bg-[var(--surface2)] hover:bg-[var(--surface3)] border border-[var(--amber-dim)] text-[var(--amber)] text-xs font-bold shadow-xs cursor-pointer"
+                    className="m3-press min-h-[44px] px-6 py-2 rounded-full bg-[var(--surface2)] hover:bg-[var(--surface3)] border border-[var(--amber-dim)] text-[var(--amber)] text-[12px] font-bold shadow-xs cursor-pointer"
                   >
                     Load More Books ({filteredBooks.length - visibleCount} remaining)
                   </button>
-                  <span className="text-[10px] text-[var(--text3)] mt-2 font-mono">
+                  <span className="text-[11px] text-[var(--text3)] mt-1.5 font-mono">
                     Showing {displayedBooks.length} of {filteredBooks.length} books
                   </span>
                 </div>
               )}
             </>
           )}
+          </div>
         </main>
             </>
             </ErrorBoundary>
@@ -3168,11 +3270,15 @@ function PustakHubAppContent() {
         </ErrorBoundary>
       )}
 
-      {/* Book Detail Dedicated Page (isolated Suspense with instant visible skeleton) */}
+      {/* Book Detail: inline right-hand pane on wide screens, fullscreen overlay on mobile/tablet */}
       {selectedBook && (
+        <div
+          data-book-detail-pane={isTwoPane ? 'two-pane' : 'overlay'}
+          className={isTwoPane ? 'w-[400px] xl:w-[440px] shrink-0 h-full overflow-hidden' : 'contents'}
+        >
         <ErrorBoundary
           screenName="modal:book-detail"
-          variant="fullscreen"
+          variant={isTwoPane ? 'panel' : 'fullscreen'}
           onClose={handleCloseBookDetail}
         >
           <Suspense
@@ -3180,14 +3286,18 @@ function PustakHubAppContent() {
               <div
                 role="status"
                 aria-label="Loading book details"
-                className="fixed inset-0 z-50 bg-[var(--bg)] flex flex-col"
+                className={
+                  isTwoPane
+                    ? 'relative h-full w-full border-l border-[var(--border)] bg-[var(--bg)] flex flex-col'
+                    : 'fixed inset-0 z-50 bg-[var(--bg)] flex flex-col'
+                }
               >
-                <header className="h-14 border-b border-[var(--border)]/50 px-3 sm:px-6 flex items-center gap-3">
+                <header className="min-h-[var(--header-h,48px)] pt-[env(safe-area-inset-top,0px)] border-b border-[var(--border)]/50 px-3 sm:px-5 flex items-center gap-3">
                   <button
                     type="button"
                     onClick={handleCloseBookDetail}
                     aria-label="Go Back"
-                    className="w-9 h-9 rounded-full bg-[var(--surface2)] text-[var(--amber)] flex items-center justify-center cursor-pointer"
+                    className="min-w-[44px] min-h-[44px] w-11 h-11 rounded-full bg-[var(--surface2)] text-[var(--amber)] flex items-center justify-center cursor-pointer"
                   >
                     ←
                   </button>
@@ -3211,6 +3321,7 @@ function PustakHubAppContent() {
           >
             <BookDetailPage
               book={selectedBook}
+              embedded={isTwoPane}
               allBooks={activeBooks}
               initialTab={bookDetailTarget?.tab}
               initialNoteId={bookDetailTarget?.noteId ?? null}
@@ -3244,6 +3355,7 @@ function PustakHubAppContent() {
             />
           </Suspense>
         </ErrorBoundary>
+        </div>
       )}
 
       {/* Unified Add / Edit Book Modal (mounted AFTER BookDetailPage in its own Suspense at z-[60]) */}
@@ -3372,6 +3484,8 @@ function PustakHubAppContent() {
               onMergeDuplicates={handleMergeDuplicates}
               theme={theme}
               onThemeChange={setTheme}
+              densityMode={densityMode}
+              onDensityChange={setDensityMode}
               appLogoId={appLogoId}
               onAppLogoChange={setAppLogoId}
               showToast={showToast}

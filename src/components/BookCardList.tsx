@@ -66,16 +66,16 @@ export const BookCardList: React.FC<BookCardListProps> = memo(
             handleActivate();
           }
         }}
-        className="m3-card-list-perf touch-manipulation m3-press group bg-[var(--surface)] border border-[var(--border)] hover:border-[var(--amber)]/50 hover:bg-[var(--surface2)] rounded-[16px] px-2.5 py-2 sm:px-3 sm:py-2.5 flex items-center gap-2.5 sm:gap-3 cursor-pointer select-none shadow-2xs transition-colors"
+        className="m3-card-list-perf touch-manipulation m3-press group bg-[var(--surface)] border border-[var(--border)] hover:border-[var(--amber)]/50 hover:bg-[var(--surface2)] rounded-[12px] min-h-[44px] px-[var(--row-px,8px)] py-[var(--row-py,6px)] flex items-center gap-2 cursor-pointer select-none transition-colors"
       >
         {/* Compact 5:7 Cover Thumbnail */}
-        <div className="w-10 sm:w-11 aspect-[5/7] rounded-[8px] overflow-hidden bg-[var(--surface2)] shrink-0 border border-[var(--border)] relative">
+        <div className="w-8 sm:w-9 aspect-[5/7] rounded-[6px] overflow-hidden bg-[var(--surface2)] shrink-0 border border-[var(--border)] relative">
           {coverSrc ? (
             <img
               src={coverSrc}
               alt={book.title}
-              width={80}
-              height={112}
+              width={72}
+              height={100}
               loading="lazy"
               decoding="async"
               referrerPolicy="no-referrer"
@@ -83,94 +83,68 @@ export const BookCardList: React.FC<BookCardListProps> = memo(
             />
           ) : (
             <div
-              className={`w-full h-full ${colorClass} p-1 flex flex-col items-center justify-center text-center text-white/95 text-[7px] font-serif-title font-bold leading-tight`}
+              className={`w-full h-full ${colorClass} p-0.5 flex flex-col items-center justify-center text-center text-white text-[7px] font-serif-title font-bold leading-tight`}
             >
               <span className="line-clamp-3">{book.title}</span>
             </div>
           )}
         </div>
 
-        {/* Main Content Column */}
+        {/* Main Compact Content: Title + Author + Status Chip + Progress Bar */}
         <div className="flex-1 min-w-0 space-y-1">
-          {/* Row 1: Title + Rating + Status */}
-          <div className="flex items-center justify-between gap-2">
-            <h3 className="font-serif-title font-bold text-xs sm:text-[13.5px] text-[var(--text)] leading-snug truncate group-hover:text-[var(--amber)] transition-colors">
-              {book.title}
-            </h3>
+          <div className="flex items-center justify-between gap-2 min-w-0">
+            <div className="min-w-0 flex-1 flex items-baseline gap-1.5">
+              <h3 className="font-serif-title font-bold text-[13px] text-[var(--text)] leading-tight truncate group-hover:text-[var(--amber)] transition-colors">
+                {book.title}
+              </h3>
+              <span className="hidden sm:inline text-[11px] text-[var(--text3)] truncate shrink-0 max-w-[38%]">
+                {book.author || 'Unknown Author'}
+              </span>
+            </div>
             <div className="flex items-center gap-1.5 shrink-0">
               {displayRating !== null && (
-                <span className="inline-flex items-center gap-0.5 text-[10px] font-mono font-semibold text-[var(--amber)] tabular-nums">
+                <span className="hidden sm:inline-flex items-center gap-0.5 text-[11px] font-mono font-semibold text-[var(--amber)] tabular-nums">
                   <Star className="w-2.5 h-2.5 fill-[var(--amber)] text-[var(--amber)]" />
                   {displayRating.toFixed(1)}
                 </span>
               )}
-              {statusBadge(book.status)}
-            </div>
-          </div>
-
-          {/* Row 2: Compact Author · Genre · Year */}
-          <div className="flex items-center gap-1.5 text-[10.5px] sm:text-[11px] text-[var(--text3)] truncate min-w-0">
-            <span className="font-medium text-[var(--text2)] truncate">
-              {book.author || 'Unknown Author'}
-            </span>
-            {book.genre && (
-              <>
-                <span aria-hidden="true">·</span>
-                <span className="truncate">{book.genre}</span>
-              </>
-            )}
-            {book.publishedYear && (
-              <>
-                <span aria-hidden="true" className="hidden sm:inline">·</span>
-                <span className="hidden sm:inline font-mono tabular-nums shrink-0">
-                  {book.publishedYear}
-                </span>
-              </>
-            )}
-          </div>
-
-          {/* Row 3: Slim Progress Strip + Update Progress Trigger */}
-          <div className="flex items-center justify-between gap-2 pt-0.5">
-            <div className="flex items-center gap-2 flex-1 min-w-0">
-              <div className="relative flex-1 h-1.5 bg-[var(--surface3)] rounded-full overflow-hidden max-w-[180px]">
-                <div
-                  className={`h-full rounded-full ${
-                    isDone ? 'bg-[var(--amber)]' : 'bg-[var(--sage)]'
-                  }`}
-                  style={{ width: `${percent}%` }}
-                />
-              </div>
-              <span className="text-[9.5px] sm:text-[10px] text-[var(--text3)] font-mono tabular-nums shrink-0">
-                {book.totalPages > 0 ? (
-                  <>
-                    {book.pagesRead || 0}/{book.totalPages}p
-                    <span className="ml-1 font-semibold text-[var(--text2)]">{percent}%</span>
-                  </>
-                ) : (
-                  <span className="font-semibold text-[var(--text2)]">{percent}%</span>
-                )}
+              <span className="px-1.5 py-0.5 rounded-md bg-[var(--surface2)] border border-[var(--border)] leading-none">
+                {statusBadge(book.status)}
               </span>
             </div>
+          </div>
 
-            <div
-              className="flex items-center gap-1 shrink-0"
-              onClick={(e) => e.stopPropagation()}
-            >
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  handleBookCardListProgressClick(book);
-                }}
-                title="Update progress"
-                className="m3-press px-2 py-0.5 rounded-full bg-[var(--surface2)] hover:bg-[var(--surface3)] border border-[var(--border)] text-[10px] font-semibold text-[var(--amber)] flex items-center gap-1 cursor-pointer"
-              >
-                <SlidersHorizontal className="w-2.5 h-2.5" />
-                <span>Update</span>
-              </button>
+          <div className="flex items-center gap-2 min-w-0">
+            <span className="sm:hidden text-[11px] text-[var(--text3)] truncate max-w-[46%] leading-tight">
+              {book.author || 'Unknown Author'}
+            </span>
+            <div className="relative flex-1 h-1.5 bg-[var(--surface3)] rounded-full overflow-hidden max-w-[180px]">
+              <div
+                className={`h-full w-full origin-left rounded-full ${
+                  isDone ? 'bg-[var(--amber)]' : 'bg-[var(--sage)]'
+                }`}
+                style={{ transform: `scaleX(${Math.max(0, Math.min(1, percent / 100))})` }}
+              />
             </div>
+            <span className="text-[11px] text-[var(--text3)] font-mono tabular-nums shrink-0 leading-none">
+              {percent}%
+            </span>
           </div>
         </div>
+
+        {/* 44x44 Progress Sheet Trigger */}
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            handleBookCardListProgressClick(book);
+          }}
+          aria-label="Update progress"
+          title="Update progress"
+          className="m3-press min-w-[44px] min-h-[44px] w-11 h-11 -mr-1 rounded-full text-[var(--amber)] hover:bg-[var(--surface3)] flex items-center justify-center shrink-0 cursor-pointer"
+        >
+          <SlidersHorizontal className="w-4 h-4" />
+        </button>
       </div>
     );
   }

@@ -16,31 +16,31 @@ export function statusBadge(status: BookStatus) {
   switch (status) {
     case 'reading':
       return (
-        <span className="text-[10px] font-semibold text-emerald-400 whitespace-nowrap select-none">
+        <span className="text-[11px] font-semibold text-[var(--sage)] whitespace-nowrap select-none">
           Reading
         </span>
       );
     case 'completed':
       return (
-        <span className="text-[10px] font-semibold text-[var(--amber)] whitespace-nowrap select-none">
+        <span className="text-[11px] font-semibold text-[var(--amber)] whitespace-nowrap select-none">
           Finished
         </span>
       );
     case 'planned':
       return (
-        <span className="text-[10px] font-medium text-[var(--text3)] whitespace-nowrap select-none">
+        <span className="text-[11px] font-medium text-[var(--text3)] whitespace-nowrap select-none">
           To Read
         </span>
       );
     case 'paused':
       return (
-        <span className="text-[10px] font-medium text-indigo-400 whitespace-nowrap select-none">
+        <span className="text-[11px] font-medium text-[var(--blue)] whitespace-nowrap select-none">
           On Hold
         </span>
       );
     case 'abandoned':
       return (
-        <span className="text-[10px] font-medium text-rose-400 whitespace-nowrap select-none">
+        <span className="text-[11px] font-medium text-[var(--red)] whitespace-nowrap select-none">
           Dropped
         </span>
       );
@@ -219,26 +219,26 @@ export const BookCardGrid: React.FC<BookCardGridProps> = memo(
             </div>
           ) : null}
 
-          {/* Edge-to-Edge 2.5px Progress Strip */}
+          {/* Edge-to-Edge 2.5px Progress Strip (compositor scaleX) */}
           {percent > 0 && (
-            <div className="absolute bottom-0 inset-x-0 h-[2.5px] bg-black/45 z-10">
+            <div className="absolute bottom-0 inset-x-0 h-[2.5px] bg-black/45 z-10 overflow-hidden">
               <div
-                className={`h-full ${isDone ? 'bg-[var(--amber)]' : 'bg-emerald-400'}`}
-                style={{ width: `${percent}%` }}
+                className={`h-full w-full origin-left ${isDone ? 'bg-[var(--amber)]' : 'bg-[var(--sage)]'}`}
+                style={{ transform: `scaleX(${Math.max(0, Math.min(1, percent / 100))})` }}
               />
             </div>
           )}
         </div>
 
         {/* Clean Compact Typography Below Poster */}
-        <div className="pt-1.5 px-0.5 space-y-0.5 min-w-0">
+        <div className="pt-1 px-0.5 space-y-0 min-w-0">
           <h3
-            className="font-semibold text-[11px] sm:text-[12px] text-[var(--text)] group-hover:text-[var(--amber)] transition-colors leading-tight line-clamp-2"
+            className="font-semibold text-[11px] sm:text-[12px] text-[var(--text)] group-hover:text-[var(--amber)] transition-colors leading-tight line-clamp-1"
             title={book.title}
           >
             {book.title}
           </h3>
-          <p className="text-[9.5px] sm:text-[10.5px] text-[var(--text3)] truncate leading-tight">
+          <p className="text-[11px] text-[var(--text3)] truncate leading-tight">
             {book.author || 'Unknown Author'}
           </p>
         </div>

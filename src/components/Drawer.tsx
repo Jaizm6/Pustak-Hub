@@ -29,6 +29,8 @@ export interface DrawerProps {
   disabled?: boolean;
   /** Optional background container ref to mark `inert` while the drawer is open. */
   backgroundRef?: React.RefObject<HTMLElement | null>;
+  /** When true, render as a static pinned side rail (wide screens) instead of an overlay drawer. */
+  pinned?: boolean;
   /** Extra classes for the fixed-width panel shell (keep width fixed!). */
   panelClassName?: string;
   children: React.ReactNode;
@@ -77,6 +79,7 @@ export const Drawer: React.FC<DrawerProps> = ({
   swipeEnabled = true,
   disabled = false,
   backgroundRef,
+  pinned = false,
   panelClassName = '',
   children,
 }) => {
@@ -94,8 +97,10 @@ export const Drawer: React.FC<DrawerProps> = ({
   isOpenRef.current = isOpen;
   const swipeEnabledRef = useRef(swipeEnabled);
   swipeEnabledRef.current = swipeEnabled;
-  const disabledRef = useRef(disabled);
-  disabledRef.current = disabled;
+  const disabledRef = useRef(disabled || pinned);
+  disabledRef.current = disabled || pinned;
+  const pinnedRef = useRef(pinned);
+  pinnedRef.current = pinned;
   const backgroundRefLatest = useRef(backgroundRef);
   backgroundRefLatest.current = backgroundRef;
 
@@ -367,6 +372,11 @@ export const Drawer: React.FC<DrawerProps> = ({
 
   // Initial mount positioning (no animation flash)
   useEffect(() => {
+    if (pinned) {
+      cancelActiveAnimations();
+      syncDomInertAndScrollLock(false);
+      return;
+    }
     const startOpen = isOpenRef.current;
     stateRef.current = createInitialDrawerState(startOpen);
     applyStaticProgress(startOpen ? 1 : 0);
@@ -378,10 +388,11 @@ export const Drawer: React.FC<DrawerProps> = ({
       cancelActiveAnimations();
       syncDomInertAndScrollLock(false);
     };
-  }, [applyStaticProgress, cancelActiveAnimations, syncDomInertAndScrollLock]);
+  }, [applyStaticProgress, cancelActiveAnimations, pinned, syncDomInertAndScrollLock]);
 
   // React prop -> state machine synchronization (button open/close/toggle)
   useEffect(() => {
+    if (pinned) return;
     const liveProgress = readLiveProgress();
     const cur = stateRef.current;
     if (cur.phase === 'dragging') return;
@@ -392,19 +403,19 @@ export const Drawer: React.FC<DrawerProps> = ({
       { type: 'SYNC_EXTERNAL', isOpen, currentProgress: liveProgress },
       { notifyParent: false }
     );
-  }, [dispatch, isOpen, readLiveProgress]);
+  }, [dispatch, isOpen, pinned, readLiveProgress]);
 
   // Update edge sensor pointer-events when swipeEnabled/disabled changes
   useEffect(() => {
-    if (!edgeSensorRef.current) return;
+    if (pinned || !edgeSensorRef.current) return;
     const closed = stateRef.current.phase === 'closed' && stateRef.current.progress < 0.02;
     edgeSensorRef.current.style.pointerEvents = closed && swipeEnabled && !disabled ? 'auto' : 'none';
-  }, [swipeEnabled, disabled]);
+  }, [swipeEnabled, disabled, pinned]);
 
   // Keyboard shortcuts: Escape closes, Ctrl+B / Cmd+B toggles (same state machine)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (disabledRef.current) return;
+      if (disabledRef.current || pinnedRef.current) return;
       if (e.key === 'Escape') {
         if (stateRef.current.phase === 'open' || stateRef.current.phase === 'opening') {
           e.preventDefault();
@@ -432,7 +443,7 @@ export const Drawer: React.FC<DrawerProps> = ({
 
   // Android hardware back button closes open drawer via the same state machine
   useEffect(() => {
-    if (!isOpen || !Capacitor.isNativePlatform()) return;
+    if (pinned || !isOpen || !Capacitor.isNativePlatform()) return;
     let disposed = false;
     let removeHandle: (() => void) | null = null;
 
@@ -804,6 +815,19 @@ export const Drawer: React.FC<DrawerProps> = ({
     if (performance.now() < suppressClickUntilRef.current) return;
     dispatch({ type: 'BUTTON_CLOSE' });
   }, [dispatch]);
+
+  if (pinned) {
+    return (
+      <aside
+        data-drawer-sidebar="true"
+        data-pinned="true"
+        aria-label={ariaLabel}
+        className={`w-[272px] shrink-0 h-full bg-[var(--bg)] border-r border-[var(--border)] flex flex-col select-none overscroll-contain outline-none pt-[env(safe-area-inset-top,0px)] pl-[env(safe-area-inset-left,0px)] ${panelClassName}`}
+      >
+        {children}
+      </aside>
+    );
+  }
 
   return (
     <>

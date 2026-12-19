@@ -87,16 +87,16 @@ export const Topbar: React.FC<TopbarProps> = memo(({
   }, [isSearchExpanded]);
 
   return (
-    <header className="sticky top-0 z-20 h-14 bg-[var(--bg)]/95 border-b border-[var(--border)]/70 px-2 sm:px-4 flex items-center justify-between gap-1 sm:gap-2 select-none min-w-0 overflow-hidden">
-      {/* Top-Left Navigation Slot (Consistent <- Back when opened/filtered, plus Menu Drawer toggle) */}
-      <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 shrink-0">
+    <header className="sticky top-0 z-20 min-h-[var(--header-h,48px)] pt-[env(safe-area-inset-top,0px)] pl-[max(0.25rem,env(safe-area-inset-left,0px))] pr-[max(0.25rem,env(safe-area-inset-right,0px))] bg-[var(--bg)] border-b border-[var(--border)]/70 flex items-center justify-between gap-1 select-none min-w-0 overflow-hidden">
+      {/* Top-Left Navigation Slot */}
+      <div className="flex items-center gap-0.5 sm:gap-1.5 min-w-0 shrink-0">
         {canGoBack && onBack && (
           <button
             type="button"
             onClick={onBack}
             title="Go Back"
             aria-label="Go Back"
-            className="m3-press w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-[var(--surface2)] hover:bg-[var(--surface3)] text-[var(--amber)] flex items-center justify-center transition-colors cursor-pointer shrink-0"
+            className="m3-press min-w-[44px] min-h-[44px] w-11 h-11 rounded-full text-[var(--amber)] hover:bg-[var(--surface2)] flex items-center justify-center transition-colors cursor-pointer shrink-0"
           >
             <ArrowLeft className="w-4 h-4 stroke-[2.25]" />
           </button>
@@ -107,36 +107,36 @@ export const Topbar: React.FC<TopbarProps> = memo(({
           aria-label="Toggle Sidebar Menu"
           className={`${
             canGoBack ? 'hidden sm:flex' : 'flex'
-          } m3-press w-8 h-8 sm:w-9 sm:h-9 rounded-full items-center justify-center text-[var(--text2)] hover:text-[var(--text)] hover:bg-[var(--surface2)]/80 transition-colors cursor-pointer flex-shrink-0`}
+          } lg:hidden m3-press min-w-[44px] min-h-[44px] w-11 h-11 rounded-full items-center justify-center text-[var(--text2)] hover:text-[var(--text)] hover:bg-[var(--surface2)] transition-colors cursor-pointer flex-shrink-0`}
         >
           <Menu className="w-5 h-5 stroke-[2]" />
         </button>
         <div
-          className={`items-center gap-1.5 sm:gap-2 min-w-0 ${
+          className={`items-center gap-1.5 min-w-0 lg:pl-2 ${
             isSearchExpanded ? 'hidden sm:flex' : 'flex'
           }`}
         >
-          <PushtakLogo variant="tile" className="w-7 h-7 sm:w-8.5 sm:h-8.5 shrink-0" />
-          <h2 className="font-serif-title text-[15px] sm:text-[19px] font-bold text-[var(--text)] tracking-tight whitespace-nowrap shrink-0">
+          <PushtakLogo variant="tile" className="w-7 h-7 shrink-0" />
+          <h2 className="font-serif-title text-[16px] font-bold text-[var(--text)] tracking-tight whitespace-nowrap shrink-0">
             <PushtakBrandWordmark />
           </h2>
         </div>
         {title !== 'Pustak Hub' && (
-          <span className="text-xs sm:text-[13px] font-medium text-[var(--text3)] border-l border-[var(--border2)] pl-2.5 ml-0.5 truncate hidden md:inline-block">
+          <span className="text-[12px] font-medium text-[var(--text3)] border-l border-[var(--border2)] pl-2 ml-1 truncate hidden md:inline-block">
             {title}
           </span>
         )}
       </div>
 
-      {/* Right Controls Container — Fits cleanly inside 360px+ mobile with zero right-edge clipping */}
+      {/* Right Controls Container — Fits cleanly inside 360px with 44x44 hit targets and zero clipping */}
       <div
-        className={`flex items-center gap-0.5 sm:gap-1 min-w-0 ${
+        className={`flex items-center gap-0 sm:gap-0.5 min-w-0 ${
           isSearchExpanded ? 'flex-1 sm:flex-initial justify-end' : 'flex-shrink-0'
         }`}
       >
-        {/* Search Expansion Container (M3 Frosted Capsule Search) */}
+        {/* Search Expansion Container */}
         {isSearchExpanded ? (
-          <div className="m3-animate-in flex items-center gap-1.5 bg-[var(--surface2)]/90 border border-[var(--amber)]/60 rounded-full px-3 py-1.5 flex-1 max-w-full sm:flex-none sm:w-64 shadow-sm min-w-0">
+          <div className="m3-animate-in flex items-center gap-1.5 bg-[var(--surface2)] border border-[var(--amber)]/60 rounded-full pl-3 pr-1 min-h-[40px] flex-1 max-w-full sm:flex-none sm:w-64 shadow-sm min-w-0">
             <Search className="w-3.5 h-3.5 text-[var(--amber)] flex-shrink-0" />
             <input
               ref={searchInputRef}
@@ -156,7 +156,7 @@ export const Topbar: React.FC<TopbarProps> = memo(({
               }}
               placeholder="Search title, author, genre..."
               aria-label="Search library"
-              className="bg-transparent text-xs text-[var(--text)] placeholder-[var(--text3)] outline-none w-full min-w-0 [&::-webkit-search-cancel-button]:hidden"
+              className="bg-transparent text-[13px] text-[var(--text)] placeholder-[var(--text3)] outline-none w-full min-w-0 [&::-webkit-search-cancel-button]:hidden"
             />
             <button
               type="button"
@@ -165,7 +165,7 @@ export const Topbar: React.FC<TopbarProps> = memo(({
                 if (searchQuery) onSearchChange('');
               }}
               aria-label="Clear and close search"
-              className="m3-press p-0.5 rounded-full text-[var(--text3)] hover:text-[var(--text)] cursor-pointer shrink-0"
+              className="m3-press min-w-[44px] min-h-[44px] -mr-1.5 rounded-full text-[var(--text3)] hover:text-[var(--text)] flex items-center justify-center cursor-pointer shrink-0"
             >
               <X className="w-3.5 h-3.5" />
             </button>
@@ -176,23 +176,23 @@ export const Topbar: React.FC<TopbarProps> = memo(({
             onClick={() => setIsSearchExpanded(true)}
             title="Search Books"
             aria-label="Search Books"
-            className={`m3-press w-8 h-8 sm:w-9 sm:h-9 rounded-full flex items-center justify-center transition-colors cursor-pointer shrink-0 ${
+            className={`m3-press min-w-[44px] min-h-[44px] w-11 h-11 rounded-full flex items-center justify-center transition-colors cursor-pointer shrink-0 ${
               searchQuery
-                ? 'bg-[var(--amber)]/18 text-[var(--amber)]'
-                : 'text-[var(--text2)] hover:text-[var(--text)] hover:bg-[var(--surface2)]/80'
+                ? 'bg-[var(--amber)]/15 text-[var(--amber)]'
+                : 'text-[var(--text2)] hover:text-[var(--text)] hover:bg-[var(--surface2)]'
             }`}
           >
-            <Search className="w-[17px] h-[17px] sm:w-[18px] sm:h-[18px]" />
+            <Search className="w-[18px] h-[18px]" />
           </button>
         )}
 
-        {/* ISBN Barcode Scanner Button (Desktop/Tablet; mobile uses Add Book / FAB) */}
+        {/* ISBN Barcode Scanner Button (Tablet/Desktop) */}
         {onOpenIsbnScanner && (
           <button
             onClick={onOpenIsbnScanner}
             title="Scan ISBN Barcode"
             aria-label="Scan ISBN Barcode"
-            className="hidden sm:flex m3-press w-9 h-9 rounded-full text-[var(--text2)] hover:text-[var(--amber)] hover:bg-[var(--surface2)]/80 items-center justify-center transition-colors cursor-pointer shrink-0"
+            className="hidden sm:flex m3-press min-w-[44px] min-h-[44px] w-11 h-11 rounded-full text-[var(--text2)] hover:text-[var(--amber)] hover:bg-[var(--surface2)] items-center justify-center transition-colors cursor-pointer shrink-0"
           >
             <Scan className="w-[18px] h-[18px]" />
           </button>
@@ -204,27 +204,27 @@ export const Topbar: React.FC<TopbarProps> = memo(({
             onClick={onOpenQuotesHub}
             title="Open Global Quotes & Citations Hub"
             aria-label="Open Global Quotes & Citations Hub"
-            className="hidden md:flex m3-press w-9 h-9 rounded-full text-[var(--text2)] hover:text-[var(--amber)] hover:bg-[var(--surface2)]/80 items-center justify-center transition-colors cursor-pointer shrink-0"
+            className="hidden md:flex m3-press min-w-[44px] min-h-[44px] w-11 h-11 rounded-full text-[var(--text2)] hover:text-[var(--amber)] hover:bg-[var(--surface2)] items-center justify-center transition-colors cursor-pointer shrink-0"
           >
             <QuoteIcon className="w-[17px] h-[17px]" />
           </button>
         )}
 
-        {/* 4-Mode View Cycle Button (Shelves · Poster · List · Hubs) */}
+        {/* View cycle kept on md+ only to eliminate duplicate view toolbar on mobile */}
         <button
           onClick={() => {
             const order: LibraryViewMode[] = ['shelves', 'grid', 'list', 'hubs'];
             const next = order[(order.indexOf(viewMode) + 1) % order.length];
             onViewModeChange(next);
           }}
-          title={`Current layout: ${viewMode.toUpperCase()} — Click to cycle (Shelves · Poster · List · Hubs)`}
+          title={`Current layout: ${viewMode.toUpperCase()} — Click to cycle`}
           aria-label="Cycle Library View Mode"
-          className="m3-press w-8 h-8 sm:w-9 sm:h-9 rounded-full text-[var(--text2)] hover:text-[var(--amber)] hover:bg-[var(--surface2)]/80 flex items-center justify-center transition-colors cursor-pointer shrink-0"
+          className="hidden md:flex m3-press min-w-[44px] min-h-[44px] w-11 h-11 rounded-full text-[var(--text2)] hover:text-[var(--amber)] hover:bg-[var(--surface2)] items-center justify-center transition-colors cursor-pointer shrink-0"
         >
-          {viewMode === 'shelves' && <Library className="w-[17px] h-[17px] sm:w-[18px] sm:h-[18px]" />}
-          {viewMode === 'grid' && <LayoutGrid className="w-[17px] h-[17px] sm:w-[18px] sm:h-[18px]" />}
-          {viewMode === 'list' && <List className="w-[17px] h-[17px] sm:w-[18px] sm:h-[18px]" />}
-          {viewMode === 'hubs' && <Users className="w-[17px] h-[17px] sm:w-[18px] sm:h-[18px]" />}
+          {viewMode === 'shelves' && <Library className="w-[18px] h-[18px]" />}
+          {viewMode === 'grid' && <LayoutGrid className="w-[18px] h-[18px]" />}
+          {viewMode === 'list' && <List className="w-[18px] h-[18px]" />}
+          {viewMode === 'hubs' && <Users className="w-[18px] h-[18px]" />}
         </button>
 
         {/* Filter & Sort Toggle Button */}
@@ -232,22 +232,19 @@ export const Topbar: React.FC<TopbarProps> = memo(({
           onClick={onToggleFilterPanel}
           title="Filter & Sort Library"
           aria-label="Filter & Sort Library"
-          className={`m3-press h-8 sm:h-9 min-w-[32px] sm:min-w-[36px] px-1.5 sm:px-2 rounded-full flex items-center justify-center gap-1 transition-colors cursor-pointer shrink-0 ${
+          className={`m3-press min-w-[44px] min-h-[44px] h-11 px-1.5 rounded-full flex items-center justify-center gap-1 transition-colors cursor-pointer shrink-0 ${
             isFilterPanelOpen || activeFilterCount > 0
-              ? 'bg-[var(--amber)]/18 text-[var(--amber)] font-semibold'
-              : 'text-[var(--text2)] hover:text-[var(--text)] hover:bg-[var(--surface2)]/80'
+              ? 'bg-[var(--amber)]/15 text-[var(--amber)] font-semibold'
+              : 'text-[var(--text2)] hover:text-[var(--text)] hover:bg-[var(--surface2)]'
           }`}
         >
-          <SlidersHorizontal className="w-[16px] h-[16px] sm:w-[17px] sm:h-[17px]" />
+          <SlidersHorizontal className="w-[17px] h-[17px]" />
           {activeFilterCount > 0 && (
-            <span className="w-4 h-4 bg-[var(--amber)] text-[var(--amber-contrast)] rounded-full text-[9px] font-black flex items-center justify-center tabular-nums">
+            <span className="w-4 h-4 bg-[var(--amber)] text-[var(--amber-contrast)] rounded-full text-[11px] font-bold flex items-center justify-center tabular-nums">
               {activeFilterCount}
             </span>
           )}
         </button>
-
-        {/* Subtle Hairline Divider */}
-        <div className="hidden sm:block w-px h-5 bg-[var(--border2)] mx-1" />
 
         {/* Settings Button */}
         <button
@@ -257,13 +254,13 @@ export const Topbar: React.FC<TopbarProps> = memo(({
           aria-label="Open Settings"
           className={`${
             isSearchExpanded ? 'hidden sm:flex' : 'flex'
-          } relative m3-press w-8 h-8 sm:w-9 sm:h-9 rounded-full text-[var(--text2)] hover:text-[var(--text)] hover:bg-[var(--surface2)]/80 items-center justify-center transition-colors cursor-pointer shrink-0`}
+          } relative m3-press min-w-[44px] min-h-[44px] w-11 h-11 rounded-full text-[var(--text2)] hover:text-[var(--text)] hover:bg-[var(--surface2)] items-center justify-center transition-colors cursor-pointer shrink-0`}
         >
-          <Settings className="w-[17px] h-[17px] sm:w-[18px] sm:h-[18px]" />
+          <Settings className="w-[18px] h-[18px]" />
           {hasAppUpdate && (
             <span
               aria-label="Update available"
-              className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-[var(--amber)] ring-2 ring-[var(--surface)]"
+              className="absolute top-2.5 right-2.5 w-2 h-2 rounded-full bg-[var(--amber)] ring-2 ring-[var(--surface)]"
             />
           )}
         </button>
@@ -277,9 +274,9 @@ export const Topbar: React.FC<TopbarProps> = memo(({
             aria-label="User Account & Cloud Sync"
             className={`${
               isSearchExpanded ? 'hidden sm:flex' : 'flex'
-            } m3-press w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-[var(--surface2)]/80 hover:bg-[var(--surface3)] border border-[var(--border2)] text-[var(--amber)] items-center justify-center transition-colors cursor-pointer shrink-0 ml-0.5`}
+            } m3-press min-w-[44px] min-h-[44px] w-11 h-11 rounded-full text-[var(--amber)] hover:bg-[var(--surface2)] items-center justify-center transition-colors cursor-pointer shrink-0`}
           >
-            <UserIcon className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+            <UserIcon className="w-4 h-4" />
           </button>
         )}
       </div>

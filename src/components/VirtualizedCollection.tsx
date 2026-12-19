@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
+import { DENSITY_TOKENS, type DensityMode } from '../design/tokens';
 
 export interface VirtualGridLayout {
   columns: number;
@@ -28,6 +29,18 @@ export interface VirtualizedCollectionProps<T> {
   getItemKey: (item: T, index: number) => string | number;
   renderItem: (item: T, index: number) => React.ReactNode;
   isItemElevated?: (item: T, index: number) => boolean;
+}
+
+export function getDensityBookGridLayout(width: number, density: DensityMode): VirtualGridLayout {
+  const { gridGapX, gridGapY } = DENSITY_TOKENS[density];
+  const minCol = density === 'compact'
+    ? (width >= 1024 ? 102 : width >= 640 ? 92 : 82)
+    : (width >= 1024 ? 112 : width >= 640 ? 102 : 90);
+  return {
+    columns: Math.max(1, Math.floor((width + gridGapX) / (minCol + gridGapX))),
+    gapX: gridGapX,
+    gapY: gridGapY,
+  };
 }
 
 export function getBookGridLayout(width: number): VirtualGridLayout {

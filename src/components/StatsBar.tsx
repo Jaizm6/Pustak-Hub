@@ -41,7 +41,7 @@ export const StatsBar: React.FC<StatsBarProps> = React.memo(
         id: 'reading',
         value: readingCount.toLocaleString(),
         label: 'reading',
-        accent: 'text-emerald-400',
+        accent: 'text-[var(--sage)]',
         onClick: () => onFilterChange('reading'),
       },
       {
@@ -65,15 +65,15 @@ export const StatsBar: React.FC<StatsBarProps> = React.memo(
     ];
 
     return (
-      <div className="flex items-center flex-wrap gap-x-2.5 sm:gap-x-4 gap-y-1.5 pb-3.5 mb-3.5 border-b border-[var(--border)]/65 select-none">
+      <div className="flex items-center flex-wrap gap-x-2 sm:gap-x-3 gap-y-0.5 pb-[var(--section-gap,8px)] mb-[var(--section-gap,8px)] border-b border-[var(--border)]/65 select-none">
         {items.map((item, idx) => (
           <React.Fragment key={item.id}>
             <button
               type="button"
               onClick={item.onClick}
-              className="group inline-flex items-baseline gap-1 sm:gap-1.5 text-[11.5px] sm:text-xs cursor-pointer transition-opacity hover:opacity-80 whitespace-nowrap"
+              className="group inline-flex items-baseline gap-1 min-h-[32px] py-1 text-[11px] sm:text-[12px] cursor-pointer transition-opacity hover:opacity-80 whitespace-nowrap"
             >
-              <span className={`font-mono font-bold text-[13px] sm:text-sm tabular-nums ${item.accent}`}>
+              <span className={`font-mono font-bold text-[12px] sm:text-[13px] tabular-nums ${item.accent}`}>
                 {item.value}
               </span>
               <span className="text-[var(--text3)] group-hover:text-[var(--text2)] transition-colors">
@@ -87,7 +87,7 @@ export const StatsBar: React.FC<StatsBarProps> = React.memo(
               </span>
             </button>
             {idx < items.length - 1 && (
-              <span aria-hidden="true" className="text-[var(--border2)] text-xs">
+              <span aria-hidden="true" className="text-[var(--border2)] text-[11px]">
                 ·
               </span>
             )}

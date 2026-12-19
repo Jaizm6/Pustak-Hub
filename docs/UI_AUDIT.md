@@ -71,3 +71,26 @@ Audit date: 2026-12-18
 ### Finger Swipe-to-Open Follow-Up Fix
 - **Root causes**: (1) Left-edge sensor used `touch-pan-y`, allowing mobile browsers/Android WebView to claim touches and fire `pointercancel` before JS locked the horizontal drag; (2) `preventDefault()` on `pointermove` does not suppress native browser scrolling (only `touch-action: none` or non-passive `touchmove` does); (3) touches between `16px` and `28px` fell outside `edgeSensorRef` and tried to `setPointerCapture` on the offscreen `inert` panel element; (4) `applyStaticProgress` disabled `edgeSensor.style.pointerEvents` mid-drag at `p >= 0.02`.
 - **Fix**: Switched edge sensor to `touch-none` (`top-14 bottom-0 w-5 sm:w-4 z-[25]`, below bottom dock `z-30`), widened edge hit zone to `44px` with `6px` axis lock and forgiving diagonal thumb slope, handled touch gestures via `touchstart`/`touchmove` (non-passive `preventDefault` on horizontal lock) while keeping Pointer Events + `setPointerCapture` strictly for mouse/pen on active non-`inert` elements, and kept edge sensor active throughout `dragging`.
+
+---
+
+## Compact UI, Density, Contrast & Wide-Screen Audit
+
+Audit date: 2026-12-19
+
+### Per-Screen Changes (One Line Each)
+- **Design Tokens & Boot (`src/design/tokens.ts`, `src/index.css`, `index.html`)**: Unified spacing (`2/4/6/8/12/16/20/24`), radii, type scale (`11/12/13/14/16/20/24`), `1280px` max width, `44px` min hit area, Compact (default, ~20–25% tighter) / Comfortable density CSS variables, and safe-area helpers.
+- **Topbar (`src/components/Topbar.tsx`)**: Slimmed header height to `--header-h` (`48px` compact), added notch/cutout safe-area padding, kept `44×44` targets, hid duplicate mobile view cycle (`md+` only) for `360px` fit, and hid menu toggle at `>= 1024px` (`lg:hidden`) for the pinned rail.
+- **Status Tabs & View Row (`src/App.tsx`)**: Merged stacked status tabs and view switcher onto ONE horizontal row with `44px` hit areas, compact cycle button on `< sm`, and compact 4-mode switcher on `sm+`.
+- **StatsBar & Library Banners (`src/components/StatsBar.tsx`, `src/App.tsx`)**: Applied density section gaps, capped card padding `<= 16px`, and replaced raw Tailwind greens/ambers with theme contrast tokens.
+- **FilterPanel (`src/components/FilterPanel.tsx`)**: Tightened inner padding with density tokens and added safe-area left inset.
+- **Poster Grid (`src/components/BookCardGrid.tsx`, `src/components/VirtualizedCollection.tsx`)**: Added density-aware gaps/row estimates (`8/12` compact vs `12/16` comfortable), `11px` floor font size, theme-token status chips, and GPU `scaleX` progress bar to fit more books per screen.
+- **Compact List Row (`src/components/BookCardList.tsx`)**: Rebuilt as a tight single-row layout (cover thumb, 1-line title, author, status chip, slim `scaleX` progress bar, `%`) with `min-h-[44px]` and `44×44` progress action target.
+- **Sidebar, Bottom Dock & Pinned Rail (`src/components/Drawer.tsx`, `src/components/Sidebar.tsx`)**: Added static pinned rail mode (`w-[272px]`) at `>= 1024px` with zero drawer overlay/animation, offset floating bottom dock over main area, safe-area padding, and `44px` dock tab hit targets.
+- **Book Detail Two-Pane (`src/components/BookDetailPage.tsx`, `src/App.tsx`)**: Added `embedded` right-hand pane mode at `>= 1100px` (`400px`/`440px`), safe-area sticky header (`--header-h`), and `44×44` header buttons; narrower screens keep fullscreen overlay.
+- **Settings → Appearance (`src/components/SettingsModal.tsx`)**: Added Density selector (`Compact` default / `Comfortable`) with `44px` option hit areas and live `data-density` + `localStorage` persistence.
+- **Theme Contrast (`src/index.css`, `src/design/tokens.ts`)**: Verified and fixed one unified text-colour set per core theme (`dark`, `amoled`, `light`, `white`) so every foreground/surface pair meets WCAG AA (`>= 4.5:1`).
+- **Wide-Screen Content Framing (`src/App.tsx`)**: Constrained main scrollable library content to `max-w-[1280px] mx-auto` with notch/gesture-bar safe-area padding in portrait and landscape.
+
+### Regression Tests
+- Added `src/design/tokens.test.ts` validating spacing/type scales, Compact vs Comfortable density reduction (~20–25%), `data-density` switching/persistence, `44×44` touch targets in both densities, WCAG AA (`>= 4.5:1`) contrast across `dark`/`amoled`/`light`/`white`, `viewport-fit=cover` & safe-area insets, `360px` no-overflow layout, and wide-screen pinned-rail / two-pane invariants.

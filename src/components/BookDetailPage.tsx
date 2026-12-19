@@ -76,6 +76,8 @@ export interface BookDetailPageProps {
   shelves?: Shelf[];
   initialTab?: BookDetailTab;
   initialNoteId?: string | null;
+  /** When true, render inline as the right-hand pane on wide screens instead of a fullscreen overlay. */
+  embedded?: boolean;
 }
 
 const STATUS_LABELS: Record<BookStatus, string> = {
@@ -98,6 +100,7 @@ export const BookDetailPage: React.FC<BookDetailPageProps> = ({
   onFilterByAuthor,
   onFilterBySeries,
   onToggleBookInShelf,
+  embedded = false,
   onOpenCuratedList,
   showToast,
   shelves = [],
@@ -632,19 +635,28 @@ export const BookDetailPage: React.FC<BookDetailPageProps> = ({
     <div
       ref={scrollRef}
       onScroll={handleScroll}
-      className="fixed inset-0 z-50 bg-[var(--bg)] flex flex-col overflow-y-auto overscroll-contain m3-animate-in"
+      data-book-detail-embedded={embedded ? 'true' : 'false'}
+      className={
+        embedded
+          ? 'relative h-full w-full min-w-0 bg-[var(--bg)] border-l border-[var(--border)] flex flex-col overflow-y-auto overscroll-contain'
+          : 'fixed inset-0 z-50 bg-[var(--bg)] flex flex-col overflow-y-auto overscroll-contain m3-animate-in'
+      }
     >
       {/* Top Action Bar */}
-      <header className="sticky top-0 z-40 h-14 bg-[var(--bg)] border-b border-[var(--border)]/60 px-3 sm:px-6 flex items-center justify-between gap-2.5 shrink-0">
-        <div className="flex items-center gap-2.5 min-w-0">
+      <header className="sticky top-0 z-40 min-h-[var(--header-h,48px)] pt-[env(safe-area-inset-top,0px)] pl-[max(0.5rem,env(safe-area-inset-left,0px))] pr-[max(0.5rem,env(safe-area-inset-right,0px))] bg-[var(--bg)] border-b border-[var(--border)]/60 flex items-center justify-between gap-2 shrink-0">
+        <div className="flex items-center gap-2 min-w-0">
           <button
             type="button"
             onClick={onBack}
-            aria-label="Go Back"
-            title="Go Back"
-            className="m3-press w-9 h-9 rounded-full bg-[var(--surface2)] hover:bg-[var(--surface3)] text-[var(--amber)] flex items-center justify-center cursor-pointer shrink-0"
+            aria-label={embedded ? 'Close detail pane' : 'Go Back'}
+            title={embedded ? 'Close detail pane' : 'Go Back'}
+            className="m3-press min-w-[44px] min-h-[44px] w-11 h-11 rounded-full bg-[var(--surface2)] hover:bg-[var(--surface3)] text-[var(--amber)] flex items-center justify-center cursor-pointer shrink-0"
           >
-            <ArrowLeft className="w-4 h-4 stroke-[2.25]" />
+            {embedded ? (
+              <X className="w-4 h-4 stroke-[2.25]" />
+            ) : (
+              <ArrowLeft className="w-4 h-4 stroke-[2.25]" />
+            )}
           </button>
 
           <div
@@ -661,7 +673,7 @@ export const BookDetailPage: React.FC<BookDetailPageProps> = ({
           </div>
         </div>
 
-        <div className="flex items-center gap-1.5 relative shrink-0" ref={moreMenuRef}>
+        <div className="flex items-center gap-1 relative shrink-0" ref={moreMenuRef}>
           <OpenBookMenu
             book={book}
             onAddLink={handleAddLinkAction}
@@ -674,7 +686,7 @@ export const BookDetailPage: React.FC<BookDetailPageProps> = ({
             onClick={handleEditPencilClick}
             aria-label="Edit Book"
             title="Edit book"
-            className="m3-press w-9 h-9 rounded-full text-[var(--text2)] hover:bg-[var(--surface2)] hover:text-[var(--text)] flex items-center justify-center cursor-pointer"
+            className="m3-press min-w-[44px] min-h-[44px] w-11 h-11 rounded-full text-[var(--text2)] hover:bg-[var(--surface2)] hover:text-[var(--text)] flex items-center justify-center cursor-pointer"
           >
             <Edit3 className="w-[17px] h-[17px]" />
           </button>
@@ -687,7 +699,7 @@ export const BookDetailPage: React.FC<BookDetailPageProps> = ({
             }}
             aria-label="More Book Actions"
             title="More options"
-            className="m3-press w-9 h-9 rounded-full text-[var(--text2)] hover:bg-[var(--surface2)] hover:text-[var(--text)] flex items-center justify-center cursor-pointer"
+            className="m3-press min-w-[44px] min-h-[44px] w-11 h-11 rounded-full text-[var(--text2)] hover:bg-[var(--surface2)] hover:text-[var(--text)] flex items-center justify-center cursor-pointer"
           >
             <MoreVertical className="w-[18px] h-[18px]" />
           </button>
