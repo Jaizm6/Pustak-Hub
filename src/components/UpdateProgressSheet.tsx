@@ -9,6 +9,8 @@ import {
   updateBookProgress,
   UpdateBookProgressResult,
 } from '../utils/bookProgress';
+import { triggerCompletionCelebration } from '../utils/completionParticles';
+import { BottomSheet } from './BottomSheet';
 
 export type ShowToastFn = (
   msg: string,
@@ -225,6 +227,9 @@ export const UpdateProgressSheetContent: React.FC<{
     }
     const savedBook = res.book;
     onUpdateBook(savedBook);
+    if (book.status !== 'completed' && savedBook.status === 'completed') {
+      triggerCompletionCelebration();
+    }
     showToast(toastLabel, {
       durationMs: 8000,
       actionLabel: 'Undo',
@@ -268,9 +273,8 @@ export const UpdateProgressSheetContent: React.FC<{
       role="dialog"
       aria-modal="true"
       aria-label="Update progress"
-      className="m3-animate-in bg-[var(--surface)] border-t sm:border border-[var(--border)] rounded-t-[28px] sm:rounded-[28px] w-full max-w-md max-h-[88vh] flex flex-col shadow-2xl overflow-hidden"
+      className="bg-[var(--surface)] border-t sm:border border-[var(--border)] rounded-t-[28px] sm:rounded-[28px] w-full max-w-md max-h-[88vh] flex flex-col shadow-2xl overflow-hidden"
     >
-      <div className="sm:hidden w-10 h-1 bg-[var(--border2)] rounded-full mx-auto mt-3 shrink-0" />
 
       {/* Header */}
       <div className="px-5 pt-4 pb-3 border-b border-[var(--border)] flex items-center justify-between gap-3 shrink-0">
@@ -516,12 +520,11 @@ export const UpdateProgressSheet: React.FC<UpdateProgressSheetProps> = ({
   if (!book || typeof document === 'undefined') return null;
 
   return createPortal(
-    <div
-      className="fixed inset-0 z-[200] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/70 backdrop-blur-md select-none"
-      onClick={(e) => {
-        e.stopPropagation();
-        onClose();
-      }}
+    <BottomSheet
+      onClose={onClose}
+      ariaLabel="Update progress"
+      zIndexClassName="z-[200]"
+      maxWidthClassName="max-w-md"
     >
       <ProgressSheetErrorBoundary onClose={onClose} resetKey={book.id}>
         <UpdateProgressSheetContent
@@ -531,7 +534,7 @@ export const UpdateProgressSheet: React.FC<UpdateProgressSheetProps> = ({
           showToast={showToast}
         />
       </ProgressSheetErrorBoundary>
-    </div>,
+    </BottomSheet>,
     document.body
   );
 };

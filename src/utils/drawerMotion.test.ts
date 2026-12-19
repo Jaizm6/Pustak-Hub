@@ -266,7 +266,7 @@ describe('motion critically damped spring', () => {
 
     const reducedFrames = buildReducedMotionFadeKeyframes(0, 1);
     expect(reducedFrames).toEqual([{ opacity: 0 }, { opacity: 1 }]);
-    expect(MOTION_DURATION.reducedFade).toBe(120);
+    expect(MOTION_DURATION.reducedFade).toBe(100);
   });
 
   it('evaluates midpoint cleanly without NaN and stays well under the 50 ms long-task budget', () => {

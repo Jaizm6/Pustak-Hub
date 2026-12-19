@@ -186,9 +186,13 @@
     --m3-spring-spatial: var(--ease-spring-overshoot);
     --m3-spring-spatial-slow: var(--ease-spring-overshoot);
     --m3-spring-effects: cubic-bezier(0.2, 0, 0, 1);
+    --motion-duration-press: 160ms;
+    --motion-duration-tab: 160ms;
+    --motion-duration-book-tab: 160ms;
     --motion-duration-panel-open: 260ms;
     --motion-duration-panel-close: 230ms;
-    --motion-duration-reduced-fade: 120ms;
+    --motion-duration-perf-lite: 150ms;
+    --motion-duration-reduced-fade: 100ms;
 
     --font-sans: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
     --font-display: 'Outfit', 'Plus Jakarta Sans', system-ui, sans-serif;
@@ -443,7 +447,7 @@ blockquote.font-serif-title {
   contain: layout style;
 }
 
-/* Physics Sheet/Drawer & List Item Enter Animations (transform + opacity only, 120–280 ms) */
+/* Physics Sheet/Drawer & List Item Enter Animations (transform + opacity only, synced to motion.ts) */
 @keyframes m3SheetUp {
   from {
     opacity: 0;
@@ -464,11 +468,66 @@ blockquote.font-serif-title {
     transform: translate3d(0, 0, 0);
   }
 }
+@keyframes m3TabEnter {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 6px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+@keyframes m3StarPop {
+  0% {
+    transform: scale(1);
+  }
+  45% {
+    transform: scale(1.25);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+@keyframes m3ReducedFade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
 .m3-animate-in {
   animation: m3SheetUp 240ms var(--ease-spring-overshoot) both;
 }
 .m3-list-item-enter {
-  animation: m3ListItemEnter 200ms var(--ease-spring-overshoot) both;
+  animation: m3ListItemEnter 180ms var(--ease-spring-soft) both;
+}
+.m3-list-stagger-item {
+  animation: m3ListItemEnter 180ms var(--ease-spring-soft) both;
+  animation-delay: var(--stagger-delay, 0ms);
+}
+.m3-star-pop {
+  animation: m3StarPop 180ms var(--ease-spring-overshoot) both;
+}
+.workspace-tab-active {
+  animation: m3TabEnter var(--motion-duration-tab, 160ms) var(--ease-spring-soft) both;
+}
+
+/* Smooth expand/collapse without height layout animation (grid-template-rows 0fr/1fr trick) */
+.motion-collapse {
+  display: grid;
+  grid-template-rows: 0fr;
+  transition: grid-template-rows 180ms var(--ease-spring-soft), opacity 160ms ease-out;
+  opacity: 0;
+}
+.motion-collapse[data-open="true"] {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+.motion-collapse > .motion-collapse-inner {
+  overflow: hidden;
+  min-height: 0;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -477,13 +536,24 @@ blockquote.font-serif-title {
   .m3-seg-item,
   .m3-card-grid-perf,
   .m3-card-list-perf,
-  .m3-animate-in,
-  .m3-list-item-enter,
-  .ehsaan-poster {
-    transition: none !important;
-    animation: none !important;
+  .ehsaan-poster,
+  .motion-collapse {
+    transition: opacity var(--motion-duration-reduced-fade, 100ms) ease-out !important;
     transform: none !important;
     will-change: auto !important;
+  }
+  .m3-animate-in,
+  .m3-list-item-enter,
+  .m3-list-stagger-item,
+  .workspace-tab-active,
+  .book-tab-panel:not([hidden]) {
+    animation: m3ReducedFade var(--motion-duration-reduced-fade, 100ms) ease-out both !important;
+    animation-delay: 0ms !important;
+    transform: none !important;
+  }
+  .m3-star-pop {
+    animation: none !important;
+    transform: none !important;
   }
 }
 
@@ -574,7 +644,7 @@ blockquote.font-serif-title {
 }
 
 .stitch-chip:active {
-  transform: scale(0.96);
+  transform: scale(0.97);
 }
 
 .stitch-chip-active {
@@ -588,11 +658,11 @@ blockquote.font-serif-title {
   border: 1.5px dashed var(--border2);
   border-radius: 14px;
   box-shadow: var(--stitch-inset);
-  transition: transform 220ms var(--stitch-spring), opacity 180ms ease;
+  transition: transform 160ms var(--stitch-spring), opacity 140ms ease;
 }
 
 .stitch-row:active {
-  transform: scale(0.985);
+  transform: scale(0.97);
 }
 
 .stitch-btn-primary {
@@ -601,7 +671,7 @@ blockquote.font-serif-title {
   border: 1.5px dashed color-mix(in srgb, var(--amber-contrast) 38%, transparent);
   border-radius: 14px;
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), inset 0 -1px 2px rgba(0, 0, 0, 0.16);
-  transition: transform 220ms var(--stitch-spring), opacity 180ms ease;
+  transition: transform 160ms var(--stitch-spring), opacity 140ms ease;
 }
 
 .stitch-btn-primary:hover {
@@ -609,7 +679,7 @@ blockquote.font-serif-title {
 }
 
 .stitch-btn-primary:active {
-  transform: scale(0.96);
+  transform: scale(0.97);
 }
 
 .stitch-progress-fill {
@@ -626,7 +696,7 @@ blockquote.font-serif-title {
 @keyframes stitchPanelEnter {
   from {
     opacity: 0;
-    transform: translate3d(0, 6px, 0);
+    transform: translate3d(8px, 0, 0);
   }
   to {
     opacity: 1;
@@ -635,7 +705,7 @@ blockquote.font-serif-title {
 }
 
 .book-tab-panel:not([hidden]) {
-  animation: stitchPanelEnter 220ms var(--stitch-spring) both;
+  animation: stitchPanelEnter var(--motion-duration-book-tab, 160ms) var(--ease-spring-soft) both;
 }
 
 /* Persistent bottom-tab workspace panels: keep visited pages mounted, hidden when inactive */
@@ -644,13 +714,41 @@ blockquote.font-serif-title {
   content-visibility: auto;
 }
 
-/* Performance Lite mode: lighter spring, no shadows/stitched inset/hover scale, no backdrop blur */
+/* Performance Lite mode: plain 150ms ease-out, no springs, no stagger, no shadows/particles */
 [data-perf="lite"] {
-  --ease-spring-overshoot: var(--ease-spring-soft);
-  --m3-spring-spatial: var(--ease-spring-soft);
-  --m3-spring-spatial-slow: var(--ease-spring-soft);
-  --stitch-spring: var(--ease-spring-soft);
+  --ease-spring-overshoot: ease-out;
+  --ease-spring-soft: ease-out;
+  --m3-spring-spatial: ease-out;
+  --m3-spring-spatial-slow: ease-out;
+  --m3-spring-effects: ease-out;
+  --stitch-spring: ease-out;
   --stitch-inset: none;
+}
+[data-perf="lite"] .m3-press,
+[data-perf="lite"] .m3-morph-pill,
+[data-perf="lite"] .m3-seg-item,
+[data-perf="lite"] .m3-card-grid-perf,
+[data-perf="lite"] .m3-card-list-perf,
+[data-perf="lite"] .stitch-tab,
+[data-perf="lite"] .stitch-chip,
+[data-perf="lite"] .stitch-row,
+[data-perf="lite"] .stitch-btn-primary,
+[data-perf="lite"] .stitch-progress-fill,
+[data-perf="lite"] .motion-collapse {
+  transition-duration: var(--motion-duration-perf-lite, 150ms) !important;
+  transition-timing-function: ease-out !important;
+}
+[data-perf="lite"] .m3-animate-in,
+[data-perf="lite"] .m3-list-item-enter,
+[data-perf="lite"] .m3-list-stagger-item,
+[data-perf="lite"] .workspace-tab-active,
+[data-perf="lite"] .book-tab-panel:not([hidden]) {
+  animation-duration: var(--motion-duration-perf-lite, 150ms) !important;
+  animation-timing-function: ease-out !important;
+  animation-delay: 0ms !important;
+}
+[data-perf="lite"] .m3-star-pop {
+  animation: none !important;
 }
 [data-perf="lite"] .ehsaan-poster {
   box-shadow: none;
@@ -694,10 +792,12 @@ blockquote.font-serif-title {
   .stitch-chip,
   .stitch-row,
   .stitch-btn-primary,
-  .stitch-progress-fill,
+  .stitch-progress-fill {
+    transition: opacity var(--motion-duration-reduced-fade, 100ms) ease-out !important;
+    transform: none !important;
+  }
   .book-tab-panel:not([hidden]) {
-    transition: none !important;
-    animation: none !important;
+    animation: m3ReducedFade var(--motion-duration-reduced-fade, 100ms) ease-out both !important;
     transform: none !important;
   }
 }

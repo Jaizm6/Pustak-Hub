@@ -59,6 +59,9 @@ export default defineConfig(() => {
             if (id.includes('/node_modules/motion/')) {
               return 'vendor-motion';
             }
+            if (id.includes('/node_modules/zod/')) {
+              return 'vendor-zod';
+            }
             return undefined;
           },
         },

@@ -31,6 +31,7 @@ import {
   getBookProgressPercent,
   updateBookProgress,
 } from '../utils/bookProgress';
+import { triggerCompletionCelebration } from '../utils/completionParticles';
 import { openProgressSheet } from '../utils/progressSheetStore';
 import { openAddLinkSheet, openEditLinkSheet } from '../utils/linkSheetStore';
 import { restoreBookSource, tombstoneBookSource } from '../utils/bookSources';
@@ -386,6 +387,9 @@ export const BookDetailPage: React.FC<BookDetailPageProps> = ({
       const res = updateBookProgress(current, { status: resolvedStatus });
       if (!res.changed) return;
       onUpdateBook(res.book);
+      if (current.status !== 'completed' && res.book.status === 'completed') {
+        triggerCompletionCelebration();
+      }
       showToast(`Marked as ${STATUS_LABELS[res.book.status]}`, {
         durationMs: 8000,
         actionLabel: 'Undo',

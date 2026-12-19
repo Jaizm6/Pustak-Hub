@@ -4,28 +4,68 @@
  * Rules:
  * - Animate only compositor properties: `transform` and `opacity`.
  * - Overshoot easing (`floatingSpring`) is ONLY for floating elements
- *   (buttons, chips, cards) — NEVER for edge-anchored panels or sheets.
- * - Edge-anchored panels settle with a critically damped spring clamped to
- *   strict [0, 1] bounds so they never detach from the viewport edge.
+ *   (buttons, chips, cards) — NEVER for edge-anchored panels or bottom sheets.
+ * - Edge-anchored panels & bottom sheets settle with a critically damped spring
+ *   clamped to strict [0, 1] bounds so they never detach from the viewport edge.
+ * - `prefers-reduced-motion: reduce` disables springs and uses 100 ms fades.
+ * - Performance mode (`data-perf="lite"`) uses plain 150 ms ease-out, no stagger, no particles.
  */
 
 export const MOTION_DURATION = {
   micro: 140,
   press: 160,
+  tabFade: 160,
+  bookTab: 160,
   panelOpen: 260,
   panelClose: 230,
   panelMin: 220,
   panelMax: 300,
-  reducedFade: 120,
+  sheetOpen: 260,
+  sheetClose: 220,
+  toastOpen: 240,
+  toastClose: 200,
+  starPop: 180,
+  celebration: 600,
+  perfLite: 150,
+  reducedFade: 100,
 } as const;
 
 export const MOTION_EASING = {
   standard: 'cubic-bezier(0.2, 0, 0, 1)',
   decelerate: 'cubic-bezier(0.05, 0.7, 0.1, 1)',
   accelerate: 'cubic-bezier(0.3, 0, 0.8, 0.15)',
-  /** Floating elements ONLY (buttons, chips, cards). Never edge-anchored panels. */
+  liteEaseOut: 'ease-out',
+  /** Floating elements ONLY (buttons, chips, cards). Never edge-anchored panels or sheets. */
   floatingSpring: 'cubic-bezier(0.34, 1.56, 0.64, 1)',
 } as const;
+
+export const MOTION_STAGGER = {
+  maxItems: 12,
+  stepMs: 20,
+} as const;
+
+export const MOTION_TRANSLATE = {
+  bottomTabPx: 6,
+  bookTabPx: 8,
+} as const;
+
+export const MOTION_SWIPE = {
+  velocityDismissPxPerMs: 0.5,
+  distanceDismissRatio: 0.35,
+} as const;
+
+export const PRESS_SCALE = 0.97;
+
+export type MotionProfile = 'full' | 'lite' | 'reduced';
+
+export interface ResolvedMotionConfig {
+  profile: MotionProfile;
+  useSprings: boolean;
+  allowStagger: boolean;
+  allowParticles: boolean;
+  durationMs: number;
+  easing: string;
+}
 
 export function prefersReducedMotion(): boolean {
   if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
@@ -36,6 +76,78 @@ export function prefersReducedMotion(): boolean {
   } catch {
     return false;
   }
+}
+
+export function isPerfLiteActive(): boolean {
+  if (typeof document === 'undefined' || !document.documentElement) {
+    return false;
+  }
+  return document.documentElement.getAttribute('data-perf') === 'lite';
+}
+
+export function resolveMotionConfig(overrides?: {
+  reducedMotion?: boolean;
+  perfLite?: boolean;
+}): ResolvedMotionConfig {
+  const reduced = overrides?.reducedMotion ?? prefersReducedMotion();
+  if (reduced) {
+    return {
+      profile: 'reduced',
+      useSprings: false,
+      allowStagger: false,
+      allowParticles: false,
+      durationMs: MOTION_DURATION.reducedFade,
+      easing: MOTION_EASING.liteEaseOut,
+    };
+  }
+  const lite = overrides?.perfLite ?? isPerfLiteActive();
+  if (lite) {
+    return {
+      profile: 'lite',
+      useSprings: false,
+      allowStagger: false,
+      allowParticles: false,
+      durationMs: MOTION_DURATION.perfLite,
+      easing: MOTION_EASING.liteEaseOut,
+    };
+  }
+  return {
+    profile: 'full',
+    useSprings: true,
+    allowStagger: true,
+    allowParticles: true,
+    durationMs: MOTION_DURATION.sheetOpen,
+    easing: MOTION_EASING.standard,
+  };
+}
+
+/**
+ * Computes first-render stagger delay for list items.
+ * Max 12 items, 20 ms apart. Returns `null` for items beyond the cap or when disabled.
+ */
+export function getFirstRenderStaggerDelayMs(
+  index: number,
+  enabled = true
+): number | null {
+  if (!enabled || index < 0 || index >= MOTION_STAGGER.maxItems) {
+    return null;
+  }
+  return index * MOTION_STAGGER.stepMs;
+}
+
+/**
+ * Determines whether a dragged bottom sheet or toast should dismiss on release.
+ */
+export function shouldSwipeDismiss(
+  deltaPx: number,
+  sizePx: number,
+  velocityPxPerMs: number
+): boolean {
+  if (velocityPxPerMs >= MOTION_SWIPE.velocityDismissPxPerMs) {
+    return true;
+  }
+  const safeSize = Math.max(1, sizePx);
+  return deltaPx / safeSize >= MOTION_SWIPE.distanceDismissRatio;
 }
 
 export interface CriticallyDampedSpringParams {
@@ -146,6 +258,42 @@ export function buildDrawerBackdropKeyframes(
     return {
       offset,
       opacity: Number((Math.max(0, Math.min(1, progress)) * maxOpacity).toFixed(4)),
+    };
+  });
+}
+
+/**
+ * Bottom sheet vertical slide keyframes: progress 0 = offscreen bottom (+sheetHeightPx),
+ * progress 1 = resting at bottom edge (0px). Never crosses below 0px overshoot!
+ */
+export function buildBottomSheetKeyframes(
+  samples: number[],
+  sheetHeightPx: number
+): Keyframe[] {
+  const height = Math.max(1, sheetHeightPx);
+  return samples.map((progress, idx) => {
+    const offset = samples.length > 1 ? idx / (samples.length - 1) : 1;
+    const ty = Math.max(0, (1 - Math.max(0, Math.min(1, progress))) * height);
+    return {
+      offset,
+      transform: `translate3d(0, ${ty.toFixed(2)}px, 0)`,
+    };
+  });
+}
+
+export function buildToastSlideKeyframes(
+  samples: number[],
+  travelPx = 28
+): Keyframe[] {
+  const dist = Math.max(1, travelPx);
+  return samples.map((progress, idx) => {
+    const offset = samples.length > 1 ? idx / (samples.length - 1) : 1;
+    const clamped = Math.max(0, Math.min(1, progress));
+    const ty = (1 - clamped) * dist;
+    return {
+      offset,
+      opacity: Number(clamped.toFixed(4)),
+      transform: `translate3d(-50%, ${ty.toFixed(2)}px, 0)`,
     };
   });
 }

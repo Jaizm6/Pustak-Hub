@@ -7,6 +7,7 @@ import { openProgressSheet } from '../utils/progressSheetStore';
 import { createBookCardTapHandlers, BookCardTapState } from '../utils/bookCardTap';
 import { preloadBookDetailPage } from '../utils/preloadChunks';
 import { statusBadge, coverGradientClasses } from './BookCardGrid';
+import { useFirstRenderStagger } from '../hooks/useFirstRenderStagger';
 
 export function handleBookCardListProgressClick(book: Book): void {
   openProgressSheet(book);
@@ -51,6 +52,8 @@ export const BookCardList: React.FC<BookCardListProps> = memo(
       },
     });
 
+    const stagger = useFirstRenderStagger(index);
+
     return (
       <div
         onPointerDown={tapHandlers.onPointerDown}
@@ -66,7 +69,8 @@ export const BookCardList: React.FC<BookCardListProps> = memo(
             handleActivate();
           }
         }}
-        className="m3-card-list-perf touch-manipulation m3-press group bg-[var(--surface)] border border-[var(--border)] hover:border-[var(--amber)]/50 hover:bg-[var(--surface2)] rounded-[12px] min-h-[44px] px-[var(--row-px,8px)] py-[var(--row-py,6px)] flex items-center gap-2 cursor-pointer select-none transition-colors"
+        style={stagger.style as React.CSSProperties | undefined}
+        className={`m3-card-list-perf touch-manipulation m3-press group bg-[var(--surface)] border border-[var(--border)] hover:border-[var(--amber)]/50 hover:bg-[var(--surface2)] rounded-[12px] min-h-[44px] px-[var(--row-px,8px)] py-[var(--row-py,6px)] flex items-center gap-2 cursor-pointer select-none transition-colors ${stagger.className}`.trim()}
       >
         {/* Compact 5:7 Cover Thumbnail */}
         <div className="w-8 sm:w-9 aspect-[5/7] rounded-[6px] overflow-hidden bg-[var(--surface2)] shrink-0 border border-[var(--border)] relative">

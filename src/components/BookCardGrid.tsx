@@ -4,6 +4,7 @@ import { Book, BookStatus } from '../types/book';
 import { useBookCover } from '../utils/fileStore';
 import { createBookCardTapHandlers, BookCardTapState } from '../utils/bookCardTap';
 import { preloadBookDetailPage } from '../utils/preloadChunks';
+import { useFirstRenderStagger } from '../hooks/useFirstRenderStagger';
 
 interface BookCardGridProps {
   book: Book;
@@ -108,6 +109,8 @@ export const BookCardGrid: React.FC<BookCardGridProps> = memo(
       },
     });
 
+    const stagger = useFirstRenderStagger(index);
+
     return (
       <article
         onPointerDown={tapHandlers.onPointerDown}
@@ -123,7 +126,8 @@ export const BookCardGrid: React.FC<BookCardGridProps> = memo(
             handleActivate();
           }
         }}
-        className="m3-card-grid-perf touch-manipulation group cursor-pointer flex flex-col select-none outline-none focus-visible:ring-2 focus-visible:ring-[var(--amber)] rounded-[12px]"
+        style={stagger.style as React.CSSProperties | undefined}
+        className={`m3-card-grid-perf touch-manipulation group cursor-pointer flex flex-col select-none outline-none focus-visible:ring-2 focus-visible:ring-[var(--amber)] rounded-[12px] ${stagger.className}`.trim()}
       >
         {/* Compact Full-Bleed 5:7 Poster Cover */}
         <div className="ehsaan-poster relative w-full aspect-[5/7] rounded-[10px] sm:rounded-[11px] overflow-hidden bg-[var(--surface2)]">

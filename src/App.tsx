@@ -152,6 +152,7 @@ const BookDetailPage = lazy(() => preloadBookDetailPage().then((m) => ({ default
 const BookPreviewModal = lazy(() => import('./components/BookPreviewModal').then((m) => ({ default: m.BookPreviewModal })));
 const UpdateProgressSheet = lazy(() => import('./components/UpdateProgressSheet').then((m) => ({ default: m.UpdateProgressSheet })));
 const AddLinkSheet = lazy(() => import('./components/AddLinkSheet').then((m) => ({ default: m.AddLinkSheet })));
+const ViewMenuSheet = lazy(() => import('./components/ViewMenuSheet').then((m) => ({ default: m.ViewMenuSheet })));
 const AuthorSeriesHubsView = lazy(() => import('./components/AuthorSeriesHubsView').then((m) => ({ default: m.AuthorSeriesHubsView })));
 const UnifiedSyncBackupCoordinator = lazy(() => import('./components/UnifiedSyncBackupCoordinator').then((m) => ({ default: m.UnifiedSyncBackupCoordinator })));
 const ReadingGoalsModal = lazy(() => import('./components/ReadingGoalsModal').then((m) => ({ default: m.ReadingGoalsModal })));
@@ -256,6 +257,7 @@ function PustakHubAppContent() {
   const [yearFilter, setYearFilter] = useState<string>('all');
   const [genreFilter, setGenreFilter] = useState<string>('all');
   const [isFilterPanelOpen, setIsFilterPanelOpen] = useState<boolean>(false);
+  const [isViewMenuOpen, setIsViewMenuOpen] = useState<boolean>(false);
 
   // Pagination Batching
   const [visibleCount, setVisibleCount] = useState<number>(24);
@@ -2553,25 +2555,25 @@ function PustakHubAppContent() {
           hasAppUpdate={hasAppUpdate}
         />
 
-        {/* Collapsible Filter Panel */}
-        {(isFilterPanelOpen || activeFilterCount > 0) && (
-          <FilterPanel
-            sortBy={sortBy}
-            onSortByChange={setSortBy}
-            personalRatingFilter={personalRatingFilter}
-            onPersonalRatingChange={setPersonalRatingFilter}
-            goodreadsRatingFilter={goodreadsRatingFilter}
-            onGoodreadsRatingChange={setGoodreadsRatingFilter}
-            yearFilter={yearFilter}
-            onYearChange={setYearFilter}
-            genreFilter={genreFilter}
-            onGenreChange={setGenreFilter}
-            availableGenres={availableGenres}
-            availableYears={availableYears}
-            onClearAll={handleClearAllFilters}
-            activeFilterCount={activeFilterCount}
-          />
-        )}
+        {/* Collapsible Filter Panel (inline grid-rows collapse on sm+, BottomSheet on mobile) */}
+        <FilterPanel
+          isOpen={isFilterPanelOpen}
+          onClose={() => setIsFilterPanelOpen(false)}
+          sortBy={sortBy}
+          onSortByChange={setSortBy}
+          personalRatingFilter={personalRatingFilter}
+          onPersonalRatingChange={setPersonalRatingFilter}
+          goodreadsRatingFilter={goodreadsRatingFilter}
+          onGoodreadsRatingChange={setGoodreadsRatingFilter}
+          yearFilter={yearFilter}
+          onYearChange={setYearFilter}
+          genreFilter={genreFilter}
+          onGenreChange={setGenreFilter}
+          availableGenres={availableGenres}
+          availableYears={availableYears}
+          onClearAll={handleClearAllFilters}
+          activeFilterCount={activeFilterCount}
+        />
 
         {/* Scrollable Main Content (density padding, safe areas, max content width) */}
         <main
@@ -2812,16 +2814,14 @@ function PustakHubAppContent() {
               })}
             </div>
 
-            {/* Mobile (< sm): single compact 44x44 view cycle button on the same row */}
+            {/* Mobile (< sm): single compact 44x44 view menu button on the same row */}
             <button
               type="button"
-              onClick={() => {
-                const order: LibraryViewMode[] = ['shelves', 'grid', 'list', 'hubs'];
-                const next = order[(order.indexOf(viewMode) + 1) % order.length];
-                handleViewModeChange(next);
-              }}
-              aria-label={`Switch view (current: ${viewMode})`}
-              title={`View: ${viewMode} — Tap to switch`}
+              onClick={() => setIsViewMenuOpen(true)}
+              aria-label={`Choose view (current: ${viewMode})`}
+              aria-haspopup="dialog"
+              aria-expanded={isViewMenuOpen}
+              title={`View: ${viewMode} — Tap to choose`}
               className="sm:hidden m3-press min-w-[44px] min-h-[44px] px-2 rounded-[var(--rad-md,12px)] bg-[var(--surface)] border border-[var(--border)] text-[var(--amber)] flex items-center justify-center gap-1 shrink-0 cursor-pointer"
             >
               {viewMode === 'shelves' && <Library className="w-4 h-4" />}
@@ -3576,11 +3576,30 @@ function PustakHubAppContent() {
         </ErrorBoundary>
       )}
 
+      {/* Mobile View Picker Bottom Sheet */}
+      {isViewMenuOpen && (
+        <Suspense fallback={null}>
+          <ViewMenuSheet
+            isOpen={isViewMenuOpen}
+            viewMode={viewMode}
+            onSelectViewMode={handleViewModeChange}
+            onClose={() => setIsViewMenuOpen(false)}
+          />
+        </Suspense>
+      )}
+
       {/* Toast */}
       <Toast
         message={toastState?.message ?? null}
         actionLabel={toastState?.actionLabel}
         onAction={toastState?.onAction}
+        onDismiss={() => {
+          if (toastTimerRef.current !== null) {
+            window.clearTimeout(toastTimerRef.current);
+            toastTimerRef.current = null;
+          }
+          setToastState(null);
+        }}
       />
     </div>
     </AppLogoProvider>

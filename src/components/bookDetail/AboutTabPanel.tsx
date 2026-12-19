@@ -391,7 +391,12 @@ export const AboutTabPanel: React.FC<AboutTabPanelProps> = memo(({
           )}
         </button>
 
-        {isDetailsExpanded && (
+        <div
+          className="motion-collapse"
+          data-open={isDetailsExpanded ? 'true' : 'false'}
+          aria-hidden={!isDetailsExpanded}
+        >
+          <div className="motion-collapse-inner">
           <div className="pt-4 space-y-4">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
               <div className="space-y-1">
@@ -509,7 +514,8 @@ export const AboutTabPanel: React.FC<AboutTabPanelProps> = memo(({
               </div>
             </div>
           </div>
-        )}
+          </div>
+        </div>
       </section>
 
       {/* 4. Related Books */}

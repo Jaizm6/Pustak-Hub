@@ -9,6 +9,7 @@ import {
 } from '../utils/bookSources';
 import type { EditingBookSource } from '../utils/linkSheetStore';
 import type { ShowToastFn } from './UpdateProgressSheet';
+import { BottomSheet } from './BottomSheet';
 
 interface AddLinkSheetProps {
   book: Book | null;
@@ -114,7 +115,7 @@ export const AddLinkSheetContent: React.FC<AddLinkSheetContentProps> = ({
       role="dialog"
       aria-modal="true"
       aria-labelledby="add-link-sheet-title"
-      className="m3-animate-in bg-[var(--surface)] border border-[var(--border2)] rounded-t-[26px] sm:rounded-[26px] w-full max-w-md shadow-2xl overflow-hidden flex flex-col"
+      className="bg-[var(--surface)] border border-[var(--border2)] rounded-t-[26px] sm:rounded-[26px] w-full max-w-md shadow-2xl overflow-hidden flex flex-col"
     >
       <div className="px-5 py-4 border-b border-[var(--border)] flex items-center justify-between gap-3">
         <div className="flex items-center gap-2.5 min-w-0">
@@ -234,10 +235,12 @@ export const AddLinkSheet: React.FC<AddLinkSheetProps> = ({
   if (!book || typeof document === 'undefined') return null;
 
   return createPortal(
-    <div
-      data-add-link-sheet="true"
-      onClick={onClose}
-      className="fixed inset-0 z-[120] bg-black/75 flex items-end sm:items-center justify-center sm:p-4"
+    <BottomSheet
+      onClose={onClose}
+      ariaLabel="Add or edit link"
+      zIndexClassName="z-[120]"
+      maxWidthClassName="max-w-md"
+      dataAttr={{ 'data-add-link-sheet': 'true' }}
     >
       <AddLinkSheetContent
         book={book}
@@ -246,7 +249,7 @@ export const AddLinkSheet: React.FC<AddLinkSheetProps> = ({
         onUpdateBook={onUpdateBook}
         showToast={showToast}
       />
-    </div>,
+    </BottomSheet>,
     document.body
   );
 };

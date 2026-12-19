@@ -76,6 +76,7 @@ export const TrackTabPanel: React.FC<TrackTabPanelProps> = memo(({
   const [isShelvesOpen, setIsShelvesOpen] = useState(false);
   const [isOpeningFile, setIsOpeningFile] = useState(false);
   const [openMenuLinkId, setOpenMenuLinkId] = useState<string | null>(null);
+  const [poppingStar, setPoppingStar] = useState<{ star: number; seq: number } | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const longPressTimerRef = useRef<number | null>(null);
   const longPressTriggeredRef = useRef(false);
@@ -502,26 +503,33 @@ export const TrackTabPanel: React.FC<TrackTabPanelProps> = memo(({
 
         <div className="flex items-center justify-between gap-2 flex-wrap">
           <div className="flex items-center gap-1">
-            {[1, 2, 3, 4, 5].map((star) => (
-              <button
-                key={star}
-                type="button"
-                onClick={() => onSetRating(book.rating === star ? star - 0.5 : star)}
-                title={`Rate ${star}★ (click again for ${star - 0.5}★)`}
-                aria-label={`Rate ${star} stars`}
-                className="p-0.5 cursor-pointer transition-transform duration-150 active:scale-90"
-              >
-                <Star
-                  className={`w-5 h-5 ${
-                    star <= Math.floor(book.rating || 0)
-                      ? 'fill-[var(--amber)] text-[var(--amber)]'
-                      : star - 0.5 <= (book.rating || 0)
-                        ? 'fill-[var(--amber)]/50 text-[var(--amber)]'
-                        : 'text-[var(--text3)] hover:text-[var(--amber)]'
-                  }`}
-                />
-              </button>
-            ))}
+            {[1, 2, 3, 4, 5].map((star) => {
+              const isPopping = poppingStar?.star === star;
+              return (
+                <button
+                  key={star}
+                  type="button"
+                  onClick={() => {
+                    setPoppingStar((prev) => ({ star, seq: (prev?.seq ?? 0) + 1 }));
+                    onSetRating(book.rating === star ? star - 0.5 : star);
+                  }}
+                  title={`Rate ${star}★ (click again for ${star - 0.5}★)`}
+                  aria-label={`Rate ${star} stars`}
+                  className="m3-press min-w-[36px] min-h-[36px] p-1 flex items-center justify-center cursor-pointer"
+                >
+                  <Star
+                    key={isPopping ? `${star}-${poppingStar.seq}` : String(star)}
+                    className={`w-5 h-5 ${isPopping ? 'm3-star-pop' : ''} ${
+                      star <= Math.floor(book.rating || 0)
+                        ? 'fill-[var(--amber)] text-[var(--amber)]'
+                        : star - 0.5 <= (book.rating || 0)
+                          ? 'fill-[var(--amber)]/50 text-[var(--amber)]'
+                          : 'text-[var(--text3)] hover:text-[var(--amber)]'
+                    }`}
+                  />
+                </button>
+              );
+            })}
           </div>
 
           <div className="inline-flex items-center gap-1.5 text-xs font-mono text-[var(--text2)]">

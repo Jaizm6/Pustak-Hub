@@ -1636,8 +1636,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       title="Performance mode"
                       description={
                         resolveEffectivePerformanceMode(perfMode) === 'lite'
-                          ? 'Lite active: disables shadow animations, backdrop blur, and heavy stitched layers.'
-                          : 'Standard active: full spring physics and visual depth enabled.'
+                          ? 'Lite active: plain 150 ms ease-out motion, no stagger, no particles.'
+                          : 'Standard active: light spring physics, first-render stagger, and subtle completion particles enabled.'
                       }
                       control={
                         <div
