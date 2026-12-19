@@ -1,4 +1,4 @@
-import React, { useState, useEffect, memo } from 'react';
+import React, { useState, useEffect, useRef, memo } from 'react';
 import {
   BookOpen,
   Clock,
@@ -33,6 +33,239 @@ import { M3ShapeBadge } from './M3Shapes';
 import type { LibraryViewMode } from './Topbar';
 import { preloadWorkspaceTab } from '../utils/preloadChunks';
 import { Drawer } from './Drawer';
+import { resolveDeckSwipeDirection, triggerHaptic } from '../utils/haptics';
+import { MOTION_DURATION, MOTION_EASING, resolveMotionConfig } from '../utils/motion';
+
+interface StackedDeckCardProps {
+  count: number;
+  activeIndex: number;
+  onStep: (delta: -1 | 1) => void;
+  ariaLabel: string;
+  outerClassName: string;
+  peekClassName: string;
+  children: React.ReactNode;
+}
+
+const StackedDeckCard: React.FC<StackedDeckCardProps> = ({
+  count,
+  activeIndex,
+  onStep,
+  ariaLabel,
+  outerClassName,
+  peekClassName,
+  children,
+}) => {
+  const cardRef = useRef<HTMLDivElement>(null);
+  const dragRef = useRef<{
+    id: number;
+    source: 'touch' | 'pointer';
+    startX: number;
+    startY: number;
+    lastX: number;
+    lastTime: number;
+    velocityPxPerMs: number;
+    locked: boolean;
+  } | null>(null);
+  const suppressClickUntilRef = useRef(0);
+  const prevIndexRef = useRef(activeIndex);
+  const swipeDirRef = useRef<-1 | 1>(1);
+
+  useEffect(() => {
+    const prev = prevIndexRef.current;
+    prevIndexRef.current = activeIndex;
+    if (prev === activeIndex || count <= 1) return;
+    const el = cardRef.current;
+    if (!el || typeof el.animate !== 'function') return;
+
+    const cfg = resolveMotionConfig();
+    if (cfg.profile === 'reduced') {
+      el.animate([{ opacity: 0.45 }, { opacity: 1 }], {
+        duration: MOTION_DURATION.reducedFade,
+        easing: 'ease-out',
+      });
+      return;
+    }
+
+    const fromX = swipeDirRef.current * 24;
+    el.animate(
+      [
+        { opacity: 0.65, transform: `translate3d(${fromX}px, 0, 0) scale(0.98)` },
+        { opacity: 1, transform: 'translate3d(0px, 0, 0) scale(1)' },
+      ],
+      {
+        duration: cfg.profile === 'lite' ? MOTION_DURATION.perfLite : 200,
+        easing: cfg.profile === 'lite' ? MOTION_EASING.liteEaseOut : MOTION_EASING.decelerate,
+      }
+    );
+  }, [activeIndex, count]);
+
+  const resetCardTransform = (animate: boolean) => {
+    const el = cardRef.current;
+    if (!el) return;
+    if (animate && typeof el.animate === 'function') {
+      const cfg = resolveMotionConfig();
+      const from = el.style.transform || 'translate3d(0px, 0, 0)';
+      el.style.transform = '';
+      el.style.opacity = '';
+      if (from !== 'translate3d(0px, 0, 0)') {
+        el.animate(
+          [
+            { transform: from, opacity: 0.9 },
+            { transform: 'translate3d(0px, 0, 0) rotate(0deg)', opacity: 1 },
+          ],
+          {
+            duration: cfg.profile === 'reduced' ? MOTION_DURATION.reducedFade : cfg.profile === 'lite' ? MOTION_DURATION.perfLite : 180,
+            easing: cfg.profile === 'full' ? MOTION_EASING.decelerate : MOTION_EASING.liteEaseOut,
+          }
+        );
+      }
+      return;
+    }
+    el.style.transform = '';
+    el.style.opacity = '';
+  };
+
+  const startDrag = (source: 'touch' | 'pointer', id: number, x: number, y: number) => {
+    if (count <= 1) return;
+    dragRef.current = {
+      id,
+      source,
+      startX: x,
+      startY: y,
+      lastX: x,
+      lastTime: performance.now(),
+      velocityPxPerMs: 0,
+      locked: false,
+    };
+  };
+
+  const moveDrag = (source: 'touch' | 'pointer', id: number, x: number, y: number, cancel: () => void) => {
+    const d = dragRef.current;
+    if (!d || d.source !== source || d.id !== id) return;
+    const dx = x - d.startX;
+    const dy = y - d.startY;
+    const now = performance.now();
+    const dt = Math.max(1, now - d.lastTime);
+    d.velocityPxPerMs = (x - d.lastX) / dt;
+    d.lastX = x;
+    d.lastTime = now;
+
+    if (!d.locked) {
+      if (Math.abs(dx) < 6 && Math.abs(dy) < 6) return;
+      if (Math.abs(dy) > Math.abs(dx) * 1.1) {
+        dragRef.current = null;
+        return;
+      }
+      d.locked = true;
+    }
+
+    cancel();
+    const el = cardRef.current;
+    if (el) {
+      const clampedX = Math.max(-72, Math.min(72, dx));
+      const tiltDeg = Math.max(-4, Math.min(4, clampedX * 0.045));
+      const fade = Math.max(0.72, 1 - Math.abs(clampedX) / 260);
+      el.style.transform = `translate3d(${clampedX.toFixed(1)}px, 0, 0) rotate(${tiltDeg.toFixed(2)}deg)`;
+      el.style.opacity = fade.toFixed(2);
+    }
+  };
+
+  const endDrag = (source: 'touch' | 'pointer', id: number, x: number, cancelled: boolean) => {
+    const d = dragRef.current;
+    if (!d || d.source !== source || d.id !== id) return;
+    dragRef.current = null;
+
+    if (!d.locked) return;
+    suppressClickUntilRef.current = performance.now() + 260;
+
+    if (cancelled) {
+      resetCardTransform(true);
+      return;
+    }
+
+    const dx = x - d.startX;
+    const dir = resolveDeckSwipeDirection({
+      dx,
+      velocityPxPerMs: d.velocityPxPerMs,
+      count,
+    });
+
+    if (dir !== 0) {
+      swipeDirRef.current = dir;
+      resetCardTransform(false);
+      triggerHaptic('tick');
+      onStep(dir);
+    } else {
+      resetCardTransform(true);
+    }
+  };
+
+  return (
+    <div
+      className="relative"
+      data-no-drawer-swipe="true"
+      data-stacked-deck="true"
+      aria-label={ariaLabel}
+    >
+      <div
+        ref={cardRef}
+        className={`relative z-10 touch-pan-y will-change-transform ${outerClassName}`}
+        onClickCapture={(e) => {
+          if (performance.now() < suppressClickUntilRef.current) {
+            e.preventDefault();
+            e.stopPropagation();
+          }
+        }}
+        onTouchStart={(e) => {
+          if (e.touches.length !== 1) return;
+          const t = e.touches[0];
+          startDrag('touch', t.identifier, t.clientX, t.clientY);
+        }}
+        onTouchMove={(e) => {
+          const d = dragRef.current;
+          if (!d || d.source !== 'touch') return;
+          const t = Array.from(e.touches).find((item) => item.identifier === d.id);
+          if (!t) return;
+          moveDrag('touch', t.identifier, t.clientX, t.clientY, () => {
+            if (e.cancelable) e.preventDefault();
+          });
+        }}
+        onTouchEnd={(e) => {
+          const d = dragRef.current;
+          if (!d || d.source !== 'touch') return;
+          const t = Array.from(e.changedTouches).find((item) => item.identifier === d.id);
+          endDrag('touch', d.id, t ? t.clientX : d.lastX, false);
+        }}
+        onTouchCancel={() => {
+          const d = dragRef.current;
+          if (!d || d.source !== 'touch') return;
+          endDrag('touch', d.id, d.lastX, true);
+        }}
+        onPointerDown={(e) => {
+          if (e.pointerType === 'touch' || (e.pointerType === 'mouse' && e.button !== 0)) return;
+          startDrag('pointer', e.pointerId, e.clientX, e.clientY);
+        }}
+        onPointerMove={(e) => {
+          if (e.pointerType === 'touch') return;
+          moveDrag('pointer', e.pointerId, e.clientX, e.clientY, () => {
+            if (e.cancelable) e.preventDefault();
+          });
+        }}
+        onPointerUp={(e) => {
+          if (e.pointerType === 'touch') return;
+          endDrag('pointer', e.pointerId, e.clientX, false);
+        }}
+        onPointerCancel={(e) => {
+          if (e.pointerType === 'touch') return;
+          endDrag('pointer', e.pointerId, e.clientX, true);
+        }}
+      >
+        {children}
+      </div>
+      {count > 1 && <div aria-hidden="true" className={peekClassName} />}
+    </div>
+  );
+};
 
 interface SidebarProps {
   currentFilter: string;
@@ -501,177 +734,187 @@ export const Sidebar: React.FC<SidebarProps> = memo(({
             </div>
 
             {/* CARD 3: Stacked Deck — READING NOW (Mint/Emerald card matching JivanLekh PINNED NOTES) */}
-            <div className="relative">
-              <div className="relative z-10 rounded-[22px] bg-[var(--surface)] border border-emerald-500/35 shadow-[0_2px_10px_rgba(16,185,129,0.08)] overflow-hidden">
-                <div className="flex items-center gap-2.5 px-3 py-2.5 bg-emerald-500/[0.04]">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (currentReadingBook && onSelectBook) {
-                        navigateAndClose(() => onSelectBook(currentReadingBook));
-                      } else {
-                        navigateAndClose(() => onFilterChange('reading'));
-                      }
-                    }}
-                    className="flex items-center gap-2.5 min-w-0 flex-1 text-left cursor-pointer group"
+            <StackedDeckCard
+              count={readingBooks.length}
+              activeIndex={readingDeckIdx}
+              ariaLabel="Reading Now stacked deck — swipe left or right to switch books"
+              onStep={(delta) =>
+                setReadingDeckIdx((i) => (i + delta + readingBooks.length) % readingBooks.length)
+              }
+              outerClassName="rounded-[22px] bg-[var(--surface)] border border-emerald-500/35 shadow-[0_2px_10px_rgba(16,185,129,0.08)] overflow-hidden"
+              peekClassName="mx-3.5 h-1.5 -mt-0.5 rounded-b-xl border-x border-b border-emerald-500/30 bg-emerald-500/[0.07]"
+            >
+              <div className="flex items-center gap-2.5 px-3 py-2.5 bg-emerald-500/[0.04]">
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (currentReadingBook && onSelectBook) {
+                      navigateAndClose(() => onSelectBook(currentReadingBook));
+                    } else {
+                      navigateAndClose(() => onFilterChange('reading'));
+                    }
+                  }}
+                  className="flex items-center gap-2.5 min-w-0 flex-1 text-left cursor-pointer group"
+                >
+                  <M3ShapeBadge
+                    shape="cookie8"
+                    className="w-10 h-10 shrink-0"
+                    fillClassName="fill-emerald-500/18"
+                    strokeClassName="stroke-emerald-500/35"
                   >
-                    <M3ShapeBadge
-                      shape="cookie8"
-                      className="w-10 h-10 shrink-0"
-                      fillClassName="fill-emerald-500/18"
-                      strokeClassName="stroke-emerald-500/35"
+                    <BookOpen className="w-4 h-4 text-emerald-500" />
+                  </M3ShapeBadge>
+
+                  <div className="min-w-0 flex-1">
+                    <div className="text-[10.5px] font-extrabold uppercase tracking-wider text-emerald-600 dark:text-emerald-400 leading-tight">
+                      Reading Now ({readingBooks.length})
+                    </div>
+                    {currentReadingBook ? (
+                      <>
+                        <div className="text-[12.5px] font-extrabold uppercase tracking-tight text-[var(--text)] group-hover:text-emerald-500 truncate mt-0.5 transition-colors">
+                          {currentReadingBook.title}
+                        </div>
+                        <div className="text-[11px] text-[var(--text3)] truncate mt-0.5">
+                          {currentReadingBook.author || 'Unknown Author'}
+                          {currentReadingBook.totalPages > 0
+                            ? ` · ${Math.min(
+                                100,
+                                Math.round(((currentReadingBook.pagesRead || 0) / currentReadingBook.totalPages) * 100)
+                              )}%`
+                            : ''}
+                        </div>
+                      </>
+                    ) : (
+                      <>
+                        <div className="text-[12.5px] font-bold text-[var(--text2)] mt-0.5">Nil</div>
+                        <div className="text-[11px] text-[var(--text3)] truncate">
+                          No books currently reading
+                        </div>
+                      </>
+                    )}
+                  </div>
+                </button>
+
+                {readingBooks.length > 1 && (
+                  <div className="flex flex-col items-center justify-center pl-2 border-l border-emerald-500/20 shrink-0 gap-0.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        triggerHaptic('tick');
+                        setReadingDeckIdx((i) => (i - 1 + readingBooks.length) % readingBooks.length);
+                      }}
+                      aria-label="Previous reading book"
+                      className="p-0.5 rounded-md text-[var(--text3)] hover:text-emerald-500 hover:bg-emerald-500/10 transition-colors cursor-pointer"
                     >
-                      <BookOpen className="w-4 h-4 text-emerald-500" />
-                    </M3ShapeBadge>
-
-                    <div className="min-w-0 flex-1">
-                      <div className="text-[10.5px] font-extrabold uppercase tracking-wider text-emerald-600 dark:text-emerald-400 leading-tight">
-                        Reading Now ({readingBooks.length})
-                      </div>
-                      {currentReadingBook ? (
-                        <>
-                          <div className="text-[12.5px] font-extrabold uppercase tracking-tight text-[var(--text)] group-hover:text-emerald-500 truncate mt-0.5 transition-colors">
-                            {currentReadingBook.title}
-                          </div>
-                          <div className="text-[11px] text-[var(--text3)] truncate mt-0.5">
-                            {currentReadingBook.author || 'Unknown Author'}
-                            {currentReadingBook.totalPages > 0
-                              ? ` · ${Math.min(
-                                  100,
-                                  Math.round(((currentReadingBook.pagesRead || 0) / currentReadingBook.totalPages) * 100)
-                                )}%`
-                              : ''}
-                          </div>
-                        </>
-                      ) : (
-                        <>
-                          <div className="text-[12.5px] font-bold text-[var(--text2)] mt-0.5">Nil</div>
-                          <div className="text-[11px] text-[var(--text3)] truncate">
-                            No books currently reading
-                          </div>
-                        </>
-                      )}
-                    </div>
-                  </button>
-
-                  {readingBooks.length > 1 && (
-                    <div className="flex flex-col items-center justify-center pl-2 border-l border-emerald-500/20 shrink-0 gap-0.5">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setReadingDeckIdx((i) => (i - 1 + readingBooks.length) % readingBooks.length)
-                        }
-                        aria-label="Previous reading book"
-                        className="p-0.5 rounded-md text-[var(--text3)] hover:text-emerald-500 hover:bg-emerald-500/10 transition-colors cursor-pointer"
-                      >
-                        <ChevronUp className="w-3.5 h-3.5" />
-                      </button>
-                      <span className="text-[10px] font-bold font-mono tabular-nums text-[var(--text2)] leading-none">
-                        {(readingDeckIdx % readingBooks.length) + 1}/{readingBooks.length}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => setReadingDeckIdx((i) => (i + 1) % readingBooks.length)}
-                        aria-label="Next reading book"
-                        className="p-0.5 rounded-md text-[var(--text3)] hover:text-emerald-500 hover:bg-emerald-500/10 transition-colors cursor-pointer"
-                      >
-                        <ChevronDown className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  )}
-                </div>
+                      <ChevronUp className="w-3.5 h-3.5" />
+                    </button>
+                    <span className="text-[10px] font-bold font-mono tabular-nums text-[var(--text2)] leading-none">
+                      {(readingDeckIdx % readingBooks.length) + 1}/{readingBooks.length}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        triggerHaptic('tick');
+                        setReadingDeckIdx((i) => (i + 1) % readingBooks.length);
+                      }}
+                      aria-label="Next reading book"
+                      className="p-0.5 rounded-md text-[var(--text3)] hover:text-emerald-500 hover:bg-emerald-500/10 transition-colors cursor-pointer"
+                    >
+                      <ChevronDown className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                )}
               </div>
-              {readingBooks.length > 1 && (
-                <div
-                  aria-hidden="true"
-                  className="mx-3.5 h-1.5 -mt-0.5 rounded-b-xl border-x border-b border-emerald-500/30 bg-emerald-500/[0.07]"
-                />
-              )}
-            </div>
+            </StackedDeckCard>
 
             {/* CARD 4: Stacked Deck — FAVORITES (Warm Gold/Amber card matching JivanLekh FAVORITES) */}
-            <div className="relative">
-              <div className="relative z-10 rounded-[22px] bg-[var(--surface)] border border-amber-400/40 shadow-[0_2px_10px_rgba(245,158,11,0.08)] overflow-hidden">
-                <div className="flex items-center gap-2.5 px-3 py-2.5 bg-amber-400/[0.04]">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (currentFavoriteBook && onSelectBook) {
-                        navigateAndClose(() => onSelectBook(currentFavoriteBook));
-                      } else {
-                        navigateAndClose(() => onFilterChange('favorites'));
-                      }
-                    }}
-                    className="flex items-center gap-2.5 min-w-0 flex-1 text-left cursor-pointer group"
+            <StackedDeckCard
+              count={favoriteBooks.length}
+              activeIndex={favDeckIdx}
+              ariaLabel="Favorites stacked deck — swipe left or right to switch books"
+              onStep={(delta) =>
+                setFavDeckIdx((i) => (i + delta + favoriteBooks.length) % favoriteBooks.length)
+              }
+              outerClassName="rounded-[22px] bg-[var(--surface)] border border-amber-400/40 shadow-[0_2px_10px_rgba(245,158,11,0.08)] overflow-hidden"
+              peekClassName="mx-3.5 h-1.5 -mt-0.5 rounded-b-xl border-x border-b border-amber-400/30 bg-amber-400/[0.07]"
+            >
+              <div className="flex items-center gap-2.5 px-3 py-2.5 bg-amber-400/[0.04]">
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (currentFavoriteBook && onSelectBook) {
+                      navigateAndClose(() => onSelectBook(currentFavoriteBook));
+                    } else {
+                      navigateAndClose(() => onFilterChange('favorites'));
+                    }
+                  }}
+                  className="flex items-center gap-2.5 min-w-0 flex-1 text-left cursor-pointer group"
+                >
+                  <M3ShapeBadge
+                    shape="cookie6"
+                    className="w-10 h-10 shrink-0"
+                    fillClassName="fill-amber-400/22"
+                    strokeClassName="stroke-amber-400/40"
                   >
-                    <M3ShapeBadge
-                      shape="cookie6"
-                      className="w-10 h-10 shrink-0"
-                      fillClassName="fill-amber-400/22"
-                      strokeClassName="stroke-amber-400/40"
+                    <Star className="w-4 h-4 text-amber-500 fill-amber-500" />
+                  </M3ShapeBadge>
+
+                  <div className="min-w-0 flex-1">
+                    <div className="text-[10.5px] font-extrabold uppercase tracking-wider text-amber-600 dark:text-amber-400 leading-tight">
+                      Favorites ({favoriteBooks.length})
+                    </div>
+                    {currentFavoriteBook ? (
+                      <>
+                        <div className="text-[12.5px] font-extrabold uppercase tracking-tight text-[var(--text)] group-hover:text-amber-500 truncate mt-0.5 transition-colors">
+                          {currentFavoriteBook.title}
+                        </div>
+                        <div className="text-[11px] text-[var(--text3)] truncate mt-0.5">
+                          {currentFavoriteBook.author || 'Unknown Author'}
+                          {currentFavoriteBook.rating > 0 ? ` · ★ ${currentFavoriteBook.rating}` : ''}
+                        </div>
+                      </>
+                    ) : (
+                      <>
+                        <div className="text-[12.5px] font-bold text-[var(--text2)] mt-0.5">Nil</div>
+                        <div className="text-[11px] text-[var(--text3)] truncate">
+                          No favorite books yet
+                        </div>
+                      </>
+                    )}
+                  </div>
+                </button>
+
+                {favoriteBooks.length > 1 && (
+                  <div className="flex flex-col items-center justify-center pl-2 border-l border-amber-400/25 shrink-0 gap-0.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        triggerHaptic('tick');
+                        setFavDeckIdx((i) => (i - 1 + favoriteBooks.length) % favoriteBooks.length);
+                      }}
+                      aria-label="Previous favorite book"
+                      className="p-0.5 rounded-md text-[var(--text3)] hover:text-amber-500 hover:bg-amber-500/10 transition-colors cursor-pointer"
                     >
-                      <Star className="w-4 h-4 text-amber-500 fill-amber-500" />
-                    </M3ShapeBadge>
-
-                    <div className="min-w-0 flex-1">
-                      <div className="text-[10.5px] font-extrabold uppercase tracking-wider text-amber-600 dark:text-amber-400 leading-tight">
-                        Favorites ({favoriteBooks.length})
-                      </div>
-                      {currentFavoriteBook ? (
-                        <>
-                          <div className="text-[12.5px] font-extrabold uppercase tracking-tight text-[var(--text)] group-hover:text-amber-500 truncate mt-0.5 transition-colors">
-                            {currentFavoriteBook.title}
-                          </div>
-                          <div className="text-[11px] text-[var(--text3)] truncate mt-0.5">
-                            {currentFavoriteBook.author || 'Unknown Author'}
-                            {currentFavoriteBook.rating > 0 ? ` · ★ ${currentFavoriteBook.rating}` : ''}
-                          </div>
-                        </>
-                      ) : (
-                        <>
-                          <div className="text-[12.5px] font-bold text-[var(--text2)] mt-0.5">Nil</div>
-                          <div className="text-[11px] text-[var(--text3)] truncate">
-                            No favorite books yet
-                          </div>
-                        </>
-                      )}
-                    </div>
-                  </button>
-
-                  {favoriteBooks.length > 1 && (
-                    <div className="flex flex-col items-center justify-center pl-2 border-l border-amber-400/25 shrink-0 gap-0.5">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setFavDeckIdx((i) => (i - 1 + favoriteBooks.length) % favoriteBooks.length)
-                        }
-                        aria-label="Previous favorite book"
-                        className="p-0.5 rounded-md text-[var(--text3)] hover:text-amber-500 hover:bg-amber-500/10 transition-colors cursor-pointer"
-                      >
-                        <ChevronUp className="w-3.5 h-3.5" />
-                      </button>
-                      <span className="text-[10px] font-bold font-mono tabular-nums text-[var(--text2)] leading-none">
-                        {(favDeckIdx % favoriteBooks.length) + 1}/{favoriteBooks.length}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => setFavDeckIdx((i) => (i + 1) % favoriteBooks.length)}
-                        aria-label="Next favorite book"
-                        className="p-0.5 rounded-md text-[var(--text3)] hover:text-amber-500 hover:bg-amber-500/10 transition-colors cursor-pointer"
-                      >
-                        <ChevronDown className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  )}
-                </div>
+                      <ChevronUp className="w-3.5 h-3.5" />
+                    </button>
+                    <span className="text-[10px] font-bold font-mono tabular-nums text-[var(--text2)] leading-none">
+                      {(favDeckIdx % favoriteBooks.length) + 1}/{favoriteBooks.length}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        triggerHaptic('tick');
+                        setFavDeckIdx((i) => (i + 1) % favoriteBooks.length);
+                      }}
+                      aria-label="Next favorite book"
+                      className="p-0.5 rounded-md text-[var(--text3)] hover:text-amber-500 hover:bg-amber-500/10 transition-colors cursor-pointer"
+                    >
+                      <ChevronDown className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                )}
               </div>
-              {favoriteBooks.length > 1 && (
-                <div
-                  aria-hidden="true"
-                  className="mx-3.5 h-1.5 -mt-0.5 rounded-b-xl border-x border-b border-amber-400/30 bg-amber-400/[0.07]"
-                />
-              )}
-            </div>
+            </StackedDeckCard>
 
             {/* CARD 5: Scrollable Curated Lists Card (matching JivanLekh "Notebooks > 6" card) */}
             <div className="rounded-[24px] bg-[var(--surface)] border border-[var(--border)] p-3 shadow-[0_2px_10px_rgba(0,0,0,0.05)]">

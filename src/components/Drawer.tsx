@@ -18,8 +18,19 @@ import {
 } from '../utils/motion';
 
 const BACKDROP_MAX_OPACITY = 0.55;
-const AXIS_LOCK_PX = 6;
+const EDGE_AXIS_LOCK_PX = 6;
+const INNER_AXIS_LOCK_PX = 10;
 const EDGE_TOUCH_WIDTH_PX = 44;
+
+/**
+ * Maximum X coordinate where a rightward swipe can open the closed drawer.
+ * Extends well past the phone OS Back gesture strip (~24–32 px) so users
+ * never have to pinch the left edge or accidentally trigger system Back.
+ */
+export function getDrawerOpenSwipeMaxX(viewportWidth: number): number {
+  if (!Number.isFinite(viewportWidth) || viewportWidth <= 0) return 220;
+  return Math.min(Math.max(220, Math.round(viewportWidth * 0.6)), 420);
+}
 
 export interface DrawerProps {
   isOpen: boolean;
@@ -484,6 +495,7 @@ export const Drawer: React.FC<DrawerProps> = ({
       timeMs: number;
       captureEl: HTMLElement | null;
       startedFromEdge: boolean;
+      startedFromClosed: boolean;
       locked: boolean;
       hasMoved: boolean;
     } | null = null;
@@ -513,10 +525,12 @@ export const Drawer: React.FC<DrawerProps> = ({
       const onBackdrop = Boolean(elTarget?.closest('[data-drawer-backdrop="true"]'));
       const curPhase = stateRef.current.phase;
       const isVisiblyOpen = curPhase === 'open' || curPhase === 'opening' || curPhase === 'closing';
+      const maxOpenX = getDrawerOpenSwipeMaxX(window.innerWidth);
+      const withinTouchEdge = params.clientX <= EDGE_TOUCH_WIDTH_PX;
+      const withinInnerZone = !isVisiblyOpen && params.clientX <= maxOpenX;
 
       if (!isVisiblyOpen) {
-        const withinTouchEdge = params.clientX <= EDGE_TOUCH_WIDTH_PX;
-        if (!onEdgeSensor && !withinTouchEdge) return;
+        if (!onEdgeSensor && !withinTouchEdge && !withinInnerZone) return;
       } else if (!onPanel && !onBackdrop) {
         return;
       }
@@ -540,7 +554,8 @@ export const Drawer: React.FC<DrawerProps> = ({
         startY: params.clientY,
         timeMs: performance.now(),
         captureEl,
-        startedFromEdge: onEdgeSensor || !isVisiblyOpen,
+        startedFromEdge: onEdgeSensor || (!isVisiblyOpen && withinTouchEdge),
+        startedFromClosed: !isVisiblyOpen,
         locked: false,
         hasMoved: false,
       };
@@ -562,27 +577,29 @@ export const Drawer: React.FC<DrawerProps> = ({
       const now = performance.now();
 
       if (!candidate.locked) {
-        if (absDx < AXIS_LOCK_PX && absDy < AXIS_LOCK_PX) return;
-        // Allow a slightly more forgiving diagonal thumb arc when swiping from the left screen edge.
-        const maxSlope = candidate.startedFromEdge ? 1.35 : 1.1;
+        const axisLockPx = candidate.startedFromEdge ? EDGE_AXIS_LOCK_PX : INNER_AXIS_LOCK_PX;
+        if (absDx < axisLockPx && absDy < axisLockPx) return;
+        // Edge drags allow a forgiving diagonal thumb arc; inner-screen drags require
+        // clear horizontal intent so vertical scrolling stays untouched.
+        const maxSlope = candidate.startedFromEdge ? 1.35 : candidate.startedFromClosed ? 0.72 : 1.1;
         if (absDy > absDx * maxSlope) {
           candidate = null;
           return;
         }
         const curPhase = stateRef.current.phase;
         const curOpen = curPhase === 'open' || curPhase === 'opening';
-        if (candidate.startedFromEdge && dx <= -AXIS_LOCK_PX) {
+        if (candidate.startedFromClosed && dx <= -axisLockPx) {
           candidate = null;
           return;
         }
-        if (candidate.startedFromEdge && dx <= 0) {
+        if (candidate.startedFromClosed && dx <= 0) {
           return;
         }
-        if (curOpen && !candidate.startedFromEdge && dx >= AXIS_LOCK_PX) {
+        if (curOpen && !candidate.startedFromClosed && dx >= axisLockPx) {
           candidate = null;
           return;
         }
-        if (curOpen && !candidate.startedFromEdge && dx >= 0) {
+        if (curOpen && !candidate.startedFromClosed && dx >= 0) {
           return;
         }
         if (hasHorizontalScrollableAncestor(params.target, dx)) {
@@ -831,13 +848,13 @@ export const Drawer: React.FC<DrawerProps> = ({
 
   return (
     <>
-      {/* Left-edge touch capture strip (active only while drawer is closed; below bottom dock z-30) */}
+      {/* Subtle left-edge capture strip (mouse/pointer fallback; touch works across left 60% of screen) */}
       <div
         ref={edgeSensorRef}
         data-drawer-edge-sensor="true"
         aria-hidden="true"
         title="Swipe right to open Left Panel (Ctrl+B)"
-        className="fixed top-14 bottom-0 left-0 z-[25] w-5 sm:w-4 touch-none select-none"
+        className="fixed top-14 bottom-0 left-0 z-[25] w-4 touch-none select-none"
       />
 
       {/* Opacity-only backdrop scrim (no blur, follows progress 1:1) */}

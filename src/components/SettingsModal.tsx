@@ -1689,7 +1689,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     {onToggleSwipeDrawer && (
                       <CardRow
                         title="Swipe gesture for left panel"
-                        description="Swipe from the left edge to open the sidebar drawer, and swipe left to dismiss."
+                        description="Swipe right across the left side of the screen (away from the phone's edge) to open the drawer, and swipe left to dismiss."
                         control={
                           <M3Switch
                             checked={swipeDrawerEnabled}

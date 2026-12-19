@@ -288,3 +288,47 @@ describe('motion critically damped spring', () => {
     expect(elapsedMs).toBeLessThan(50);
   });
 });
+
+describe('drawer wide open zone & stacked deck haptics', () => {
+  it('allows opening the drawer comfortably away from the phone system Back edge', async () => {
+    const { getDrawerOpenSwipeMaxX } = await import('../components/Drawer');
+    expect(getDrawerOpenSwipeMaxX(360)).toBe(220);
+    expect(getDrawerOpenSwipeMaxX(412)).toBe(247);
+    expect(getDrawerOpenSwipeMaxX(1024)).toBe(420);
+    expect(getDrawerOpenSwipeMaxX(0)).toBe(220);
+  });
+
+  it('triggers navigator.vibrate safely for stacked card haptic feedback', async () => {
+    const { vi } = await import('vitest');
+    const { getHapticDurationMs, triggerHaptic } = await import('./haptics');
+
+    expect(getHapticDurationMs('tick')).toBe(10);
+    expect(getHapticDurationMs('light')).toBe(12);
+    expect(getHapticDurationMs('medium')).toBe(22);
+
+    const vibrateMock = vi.fn().mockReturnValue(true);
+    vi.stubGlobal('navigator', { vibrate: vibrateMock });
+    expect(triggerHaptic('tick')).toBe(true);
+    expect(vibrateMock).toHaveBeenCalledWith(10);
+
+    vi.stubGlobal('navigator', {});
+    expect(triggerHaptic('tick')).toBe(false);
+    vi.unstubAllGlobals();
+  });
+
+  it('resolves horizontal thumb swipe direction on stacked decks accurately', async () => {
+    const { resolveDeckSwipeDirection } = await import('./haptics');
+
+    // Single card never swaps
+    expect(resolveDeckSwipeDirection({ dx: -80, velocityPxPerMs: -1, count: 1 })).toBe(0);
+    // Swipe left -> next (+1), swipe right -> prev (-1)
+    expect(resolveDeckSwipeDirection({ dx: -32, velocityPxPerMs: 0, count: 3 })).toBe(1);
+    expect(resolveDeckSwipeDirection({ dx: 32, velocityPxPerMs: 0, count: 3 })).toBe(-1);
+    // Fast flick overrides short drag
+    expect(resolveDeckSwipeDirection({ dx: -10, velocityPxPerMs: -0.5, count: 3 })).toBe(1);
+    expect(resolveDeckSwipeDirection({ dx: 10, velocityPxPerMs: 0.5, count: 3 })).toBe(-1);
+    // Short slow drag snaps back
+    expect(resolveDeckSwipeDirection({ dx: -12, velocityPxPerMs: -0.1, count: 3 })).toBe(0);
+  });
+});
+
