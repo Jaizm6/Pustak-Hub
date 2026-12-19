@@ -9,6 +9,7 @@ export interface Quote {
   updatedAt?: number | string;
   deletedAt?: number | string | null;
   purgedAt?: number | string | null;
+  duplicateOf?: string;
 }
 
 export type HighlightColor = 'yellow' | 'green' | 'blue' | 'pink' | 'purple';
@@ -36,6 +37,7 @@ export interface BookNote {
   tags?: string[];
   templateId?: string;
   conflictOf?: string;
+  duplicateOf?: string;
   createdAt: number;
   updatedAt?: number | string;
   deletedAt?: number | string | null;
@@ -108,6 +110,7 @@ export interface Book {
   deletedAt?: number | string | null;
   purgedAt?: number | string | null;
   conflictOf?: string;
+  mergedInto?: string;
   coverUrl?: string | null;
   coverSource?: 'manual' | 'online';
   hasLocalCover?: boolean;

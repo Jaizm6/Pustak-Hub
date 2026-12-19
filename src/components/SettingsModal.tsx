@@ -74,6 +74,7 @@ import { parseJsonOffThread, stringifyJsonOffThread } from '../utils/jsonWorker'
 
 import { DiagnosticsPanel } from './DiagnosticsPanel';
 import { UpdatesPanel } from './UpdatesPanel';
+import { DuplicateBooksPanel } from './DuplicateBooksPanel';
 import { getDiagnosticsStats } from '../utils/logger';
 import type { UpdateCheckSnapshot } from '../utils/updateChecker';
 
@@ -87,6 +88,7 @@ export type ScreenView =
   | 'storage'
   | 'behaviour'
   | 'importer'
+  | 'duplicates'
   | 'diagnostics'
   | 'updates';
 
@@ -117,6 +119,7 @@ interface SettingsModalProps {
   updateStatusMessage?: string | null;
   onCheckUpdatesNow?: () => void;
   hasAppUpdate?: boolean;
+  onMergeDuplicates?: (keepId: string, mergeIds: string[]) => Promise<void> | void;
 }
 
 interface SettingsRowDef {
@@ -486,6 +489,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   updateStatusMessage = null,
   onCheckUpdatesNow,
   hasAppUpdate = false,
+  onMergeDuplicates,
 }) => {
   const activeLogo = useAppLogo();
   const [currentScreen, setCurrentScreen] = useState<ScreenView>(initialScreen);
@@ -748,6 +752,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         icon: FileSpreadsheet,
         circleBg: 'bg-emerald-500',
         rightValue: 'JSON / CSV',
+      },
+      {
+        id: 'duplicates',
+        group: 'data',
+        title: 'Find duplicate books',
+        keywords: 'library duplicates merge cleanup isbn title author copies',
+        icon: Copy,
+        circleBg: 'bg-rose-500',
+        rightValue: 'Review',
       },
       {
         id: 'storage',
@@ -1243,6 +1256,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     sync: 'Backup & sync',
     export_share: 'Export & share notes',
     importer: 'Import & export library',
+    duplicates: 'Find duplicate books',
     storage: 'Storage & cover cache',
     diagnostics: 'Diagnostics',
     updates: 'Updates',
@@ -2308,6 +2322,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     </Suspense>
                   </div>
                 </SettingsCard>
+              )}
+
+              {/* SUBSCREEN: DUPLICATES */}
+              {currentScreen === 'duplicates' && (
+                <DuplicateBooksPanel
+                  books={books}
+                  shelves={shelves}
+                  onMergeDuplicates={onMergeDuplicates}
+                  showToast={showToast}
+                />
               )}
 
               {/* SUBSCREEN: DIAGNOSTICS */}

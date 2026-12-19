@@ -18,8 +18,8 @@ import {
 } from '../utils/motion';
 
 const BACKDROP_MAX_OPACITY = 0.55;
-const AXIS_LOCK_PX = 8;
-const EDGE_TOUCH_WIDTH_PX = 28;
+const AXIS_LOCK_PX = 6;
+const EDGE_TOUCH_WIDTH_PX = 44;
 
 export interface DrawerProps {
   isOpen: boolean;
@@ -213,8 +213,11 @@ export const Drawer: React.FC<DrawerProps> = ({
         backdrop.style.pointerEvents = p > 0.02 ? 'auto' : 'none';
       }
       if (edgeSensor) {
+        const keepActiveForDrag = stateRef.current.phase === 'dragging';
         edgeSensor.style.pointerEvents =
-          p < 0.02 && swipeEnabledRef.current && !disabledRef.current ? 'auto' : 'none';
+          (keepActiveForDrag || p < 0.02) && swipeEnabledRef.current && !disabledRef.current
+            ? 'auto'
+            : 'none';
       }
     },
     [getPanelWidth]
@@ -456,14 +459,19 @@ export const Drawer: React.FC<DrawerProps> = ({
     };
   }, [dispatch, isOpen]);
 
-  // Pointer-capture 1:1 edge swipe + panel swipe-to-close
+  // Unified 1:1 edge swipe + panel swipe-to-close:
+  // - Touch uses touchstart/touchmove (non-passive) so Android WebView/mobile browsers do not cancel
+  //   horizontal edge drags before JS locks the gesture.
+  // - Mouse & pen use Pointer Events with setPointerCapture on the active non-inert surface.
+  // Both feed the exact same Drawer state machine and spring settle path.
   useEffect(() => {
     let candidate: {
-      pointerId: number;
+      source: 'touch' | 'pointer';
+      id: number;
       startX: number;
       startY: number;
       timeMs: number;
-      captureEl: HTMLElement;
+      captureEl: HTMLElement | null;
       startedFromEdge: boolean;
       locked: boolean;
       hasMoved: boolean;
@@ -478,12 +486,17 @@ export const Drawer: React.FC<DrawerProps> = ({
       } catch {}
     };
 
-    const onPointerDown = (e: PointerEvent) => {
+    const tryStartCandidate = (params: {
+      source: 'touch' | 'pointer';
+      id: number;
+      clientX: number;
+      clientY: number;
+      target: EventTarget | null;
+    }) => {
       if (disabledRef.current || !swipeEnabledRef.current) return;
-      if (e.pointerType === 'mouse' && e.button !== 0) return;
-      if (isOptedOutTarget(e.target)) return;
+      if (isOptedOutTarget(params.target)) return;
 
-      const elTarget = e.target instanceof Element ? e.target : null;
+      const elTarget = params.target instanceof Element ? params.target : null;
       const onEdgeSensor = Boolean(elTarget?.closest('[data-drawer-edge-sensor="true"]'));
       const onPanel = Boolean(elTarget?.closest('[data-drawer-sidebar="true"]'));
       const onBackdrop = Boolean(elTarget?.closest('[data-drawer-backdrop="true"]'));
@@ -491,23 +504,29 @@ export const Drawer: React.FC<DrawerProps> = ({
       const isVisiblyOpen = curPhase === 'open' || curPhase === 'opening' || curPhase === 'closing';
 
       if (!isVisiblyOpen) {
-        const withinTouchEdge = e.clientX <= EDGE_TOUCH_WIDTH_PX;
+        const withinTouchEdge = params.clientX <= EDGE_TOUCH_WIDTH_PX;
         if (!onEdgeSensor && !withinTouchEdge) return;
       } else if (!onPanel && !onBackdrop) {
         return;
       }
 
-      const captureEl = onEdgeSensor
-        ? edgeSensorRef.current
-        : onBackdrop
-          ? backdropRef.current
-          : panelRef.current;
-      if (!captureEl) return;
+      // Never attempt pointer capture on the offscreen inert panel when starting from the page edge.
+      const captureEl =
+        params.source === 'pointer'
+          ? onEdgeSensor
+            ? edgeSensorRef.current
+            : onBackdrop
+              ? backdropRef.current
+              : onPanel
+                ? panelRef.current
+                : null
+          : null;
 
       candidate = {
-        pointerId: e.pointerId,
-        startX: e.clientX,
-        startY: e.clientY,
+        source: params.source,
+        id: params.id,
+        startX: params.clientX,
+        startY: params.clientY,
         timeMs: performance.now(),
         captureEl,
         startedFromEdge: onEdgeSensor || !isVisiblyOpen,
@@ -516,50 +535,67 @@ export const Drawer: React.FC<DrawerProps> = ({
       };
     };
 
-    const onPointerMove = (e: PointerEvent) => {
-      if (!candidate || e.pointerId !== candidate.pointerId) return;
-      const dx = e.clientX - candidate.startX;
-      const dy = e.clientY - candidate.startY;
+    const processMove = (params: {
+      source: 'touch' | 'pointer';
+      id: number;
+      clientX: number;
+      clientY: number;
+      target: EventTarget | null;
+      cancelEvent: () => void;
+    }) => {
+      if (!candidate || candidate.source !== params.source || candidate.id !== params.id) return;
+      const dx = params.clientX - candidate.startX;
+      const dy = params.clientY - candidate.startY;
       const absDx = Math.abs(dx);
       const absDy = Math.abs(dy);
       const now = performance.now();
 
       if (!candidate.locked) {
         if (absDx < AXIS_LOCK_PX && absDy < AXIS_LOCK_PX) return;
-        if (absDy > absDx * 0.9) {
+        // Allow a slightly more forgiving diagonal thumb arc when swiping from the left screen edge.
+        const maxSlope = candidate.startedFromEdge ? 1.35 : 1.1;
+        if (absDy > absDx * maxSlope) {
           candidate = null;
           return;
         }
-        const curOpen =
-          stateRef.current.phase === 'open' || stateRef.current.phase === 'opening';
+        const curPhase = stateRef.current.phase;
+        const curOpen = curPhase === 'open' || curPhase === 'opening';
+        if (candidate.startedFromEdge && dx <= -AXIS_LOCK_PX) {
+          candidate = null;
+          return;
+        }
         if (candidate.startedFromEdge && dx <= 0) {
+          return;
+        }
+        if (curOpen && !candidate.startedFromEdge && dx >= AXIS_LOCK_PX) {
           candidate = null;
           return;
         }
         if (curOpen && !candidate.startedFromEdge && dx >= 0) {
-          candidate = null;
           return;
         }
-        if (hasHorizontalScrollableAncestor(e.target, dx)) {
+        if (hasHorizontalScrollableAncestor(params.target, dx)) {
           candidate = null;
           return;
         }
 
-        // Interrupt any active settle animation smoothly from exact live transform position
+        // Interrupt any active settle animation smoothly from exact live transform position.
         const liveProgress = readLiveProgress();
         cancelActiveAnimations();
         candidate.locked = true;
         candidate.hasMoved = true;
 
-        try {
-          candidate.captureEl.setPointerCapture(e.pointerId);
-        } catch {}
+        if (candidate.captureEl && candidate.captureEl.isConnected && !candidate.captureEl.hasAttribute('inert')) {
+          try {
+            candidate.captureEl.setPointerCapture(params.id);
+          } catch {}
+        }
         document.body.style.userSelect = 'none';
 
         dispatch(
           {
             type: 'DRAG_START',
-            pointerId: e.pointerId,
+            pointerId: params.id,
             clientX: candidate.startX,
             timeMs: candidate.timeMs,
             currentProgress: liveProgress,
@@ -569,12 +605,12 @@ export const Drawer: React.FC<DrawerProps> = ({
       }
 
       if (candidate.locked) {
-        if (e.cancelable) e.preventDefault();
+        params.cancelEvent();
         dispatch(
           {
             type: 'DRAG_MOVE',
-            pointerId: e.pointerId,
-            clientX: e.clientX,
+            pointerId: params.id,
+            clientX: params.clientX,
             timeMs: now,
             panelWidthPx: getPanelWidth(),
           },
@@ -583,31 +619,141 @@ export const Drawer: React.FC<DrawerProps> = ({
       }
     };
 
-    const finishPointer = (e: PointerEvent, cancelled: boolean) => {
-      if (!candidate || e.pointerId !== candidate.pointerId) return;
+    const finishCandidate = (params: {
+      source: 'touch' | 'pointer';
+      id: number;
+      clientX: number;
+      cancelled: boolean;
+    }) => {
+      if (!candidate || candidate.source !== params.source || candidate.id !== params.id) return;
       const finished = candidate;
       candidate = null;
       document.body.style.userSelect = '';
-      releaseCapture(finished.captureEl, e.pointerId);
+      if (finished.source === 'pointer') {
+        releaseCapture(finished.captureEl, finished.id);
+      }
 
       if (!finished.locked) return;
       suppressClickUntilRef.current = performance.now() + 260;
 
-      if (cancelled) {
-        dispatch({ type: 'DRAG_CANCEL', pointerId: e.pointerId });
+      if (params.cancelled) {
+        dispatch({ type: 'DRAG_CANCEL', pointerId: finished.id });
       } else {
         dispatch({
           type: 'DRAG_END',
-          pointerId: e.pointerId,
-          clientX: e.clientX,
+          pointerId: finished.id,
+          clientX: params.clientX,
           timeMs: performance.now(),
           panelWidthPx: getPanelWidth(),
         });
       }
     };
 
-    const onPointerUp = (e: PointerEvent) => finishPointer(e, false);
-    const onPointerCancel = (e: PointerEvent) => finishPointer(e, true);
+    const onPointerDown = (e: PointerEvent) => {
+      // Touch input is driven by the touch* listeners below so mobile scrolling never cancels the drag.
+      if (e.pointerType === 'touch') return;
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
+      tryStartCandidate({
+        source: 'pointer',
+        id: e.pointerId,
+        clientX: e.clientX,
+        clientY: e.clientY,
+        target: e.target,
+      });
+    };
+
+    const onPointerMove = (e: PointerEvent) => {
+      if (e.pointerType === 'touch') return;
+      processMove({
+        source: 'pointer',
+        id: e.pointerId,
+        clientX: e.clientX,
+        clientY: e.clientY,
+        target: e.target,
+        cancelEvent: () => {
+          if (e.cancelable) e.preventDefault();
+        },
+      });
+    };
+
+    const onPointerUp = (e: PointerEvent) => {
+      if (e.pointerType === 'touch') return;
+      finishCandidate({ source: 'pointer', id: e.pointerId, clientX: e.clientX, cancelled: false });
+    };
+
+    const onPointerCancel = (e: PointerEvent) => {
+      if (e.pointerType === 'touch') return;
+      finishCandidate({ source: 'pointer', id: e.pointerId, clientX: e.clientX, cancelled: true });
+    };
+
+    const findTouchById = (list: TouchList, id: number): Touch | null => {
+      for (let i = 0; i < list.length; i += 1) {
+        const t = list.item(i);
+        if (t && t.identifier === id) return t;
+      }
+      return null;
+    };
+
+    const onTouchStart = (e: TouchEvent) => {
+      if (e.touches.length !== 1) {
+        if (candidate?.source === 'touch') {
+          finishCandidate({
+            source: 'touch',
+            id: candidate.id,
+            clientX: candidate.startX,
+            cancelled: true,
+          });
+        }
+        return;
+      }
+      const touch = e.touches[0];
+      tryStartCandidate({
+        source: 'touch',
+        id: touch.identifier,
+        clientX: touch.clientX,
+        clientY: touch.clientY,
+        target: e.target,
+      });
+    };
+
+    const onTouchMove = (e: TouchEvent) => {
+      if (!candidate || candidate.source !== 'touch') return;
+      const touch = findTouchById(e.touches, candidate.id);
+      if (!touch) return;
+      processMove({
+        source: 'touch',
+        id: touch.identifier,
+        clientX: touch.clientX,
+        clientY: touch.clientY,
+        target: e.target,
+        cancelEvent: () => {
+          if (e.cancelable) e.preventDefault();
+        },
+      });
+    };
+
+    const onTouchEnd = (e: TouchEvent) => {
+      if (!candidate || candidate.source !== 'touch') return;
+      const touch = findTouchById(e.changedTouches, candidate.id);
+      if (!touch) return;
+      finishCandidate({
+        source: 'touch',
+        id: touch.identifier,
+        clientX: touch.clientX,
+        cancelled: false,
+      });
+    };
+
+    const onTouchCancel = (e: TouchEvent) => {
+      if (!candidate || candidate.source !== 'touch') return;
+      const touch = findTouchById(e.changedTouches, candidate.id);
+      finishCandidate({
+        source: 'touch',
+        id: candidate.id,
+        clientX: touch ? touch.clientX : candidate.startX,
+        cancelled: true,
+      });
+    };
 
     const onClickCapture = (e: MouseEvent) => {
       if (performance.now() < suppressClickUntilRef.current) {
@@ -618,13 +764,13 @@ export const Drawer: React.FC<DrawerProps> = ({
 
     const onBlur = () => {
       if (candidate) {
-        const el = candidate.captureEl;
-        const pid = candidate.pointerId;
-        const wasLocked = candidate.locked;
+        const prev = candidate;
         candidate = null;
         document.body.style.userSelect = '';
-        releaseCapture(el, pid);
-        if (wasLocked) dispatch({ type: 'DRAG_CANCEL', pointerId: pid });
+        if (prev.source === 'pointer') {
+          releaseCapture(prev.captureEl, prev.id);
+        }
+        if (prev.locked) dispatch({ type: 'DRAG_CANCEL', pointerId: prev.id });
       }
     };
 
@@ -632,6 +778,10 @@ export const Drawer: React.FC<DrawerProps> = ({
     window.addEventListener('pointermove', onPointerMove, { capture: true, passive: false });
     window.addEventListener('pointerup', onPointerUp, { capture: true, passive: true });
     window.addEventListener('pointercancel', onPointerCancel, { capture: true, passive: true });
+    window.addEventListener('touchstart', onTouchStart, { capture: true, passive: true });
+    window.addEventListener('touchmove', onTouchMove, { capture: true, passive: false });
+    window.addEventListener('touchend', onTouchEnd, { capture: true, passive: true });
+    window.addEventListener('touchcancel', onTouchCancel, { capture: true, passive: true });
     window.addEventListener('click', onClickCapture, { capture: true });
     window.addEventListener('blur', onBlur);
 
@@ -641,6 +791,10 @@ export const Drawer: React.FC<DrawerProps> = ({
       window.removeEventListener('pointermove', onPointerMove, { capture: true });
       window.removeEventListener('pointerup', onPointerUp, { capture: true });
       window.removeEventListener('pointercancel', onPointerCancel, { capture: true });
+      window.removeEventListener('touchstart', onTouchStart, { capture: true });
+      window.removeEventListener('touchmove', onTouchMove, { capture: true });
+      window.removeEventListener('touchend', onTouchEnd, { capture: true });
+      window.removeEventListener('touchcancel', onTouchCancel, { capture: true });
       window.removeEventListener('click', onClickCapture, { capture: true });
       window.removeEventListener('blur', onBlur);
     };
@@ -653,13 +807,13 @@ export const Drawer: React.FC<DrawerProps> = ({
 
   return (
     <>
-      {/* Left-edge pointer capture strip (active only while drawer is closed) */}
+      {/* Left-edge touch capture strip (active only while drawer is closed; below bottom dock z-30) */}
       <div
         ref={edgeSensorRef}
         data-drawer-edge-sensor="true"
         aria-hidden="true"
         title="Swipe right to open Left Panel (Ctrl+B)"
-        className="fixed top-12 bottom-0 left-0 z-[35] w-4 sm:w-3 touch-pan-y select-none"
+        className="fixed top-14 bottom-0 left-0 z-[25] w-5 sm:w-4 touch-none select-none"
       />
 
       {/* Opacity-only backdrop scrim (no blur, follows progress 1:1) */}

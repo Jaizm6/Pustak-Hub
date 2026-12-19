@@ -58,6 +58,7 @@ import { BookshelvesView } from './components/BookshelvesView';
 import { VirtualizedCollection, getBookGridLayout, VirtualGridLayout } from './components/VirtualizedCollection';
 import type { ShowToastFn } from './components/UpdateProgressSheet';
 import { getBookProgressPercent } from './utils/bookProgress';
+import { mergeDuplicateBooks } from './utils/duplicateBooks';
 import {
   closeProgressSheet,
   syncProgressSheetBook,
@@ -1673,6 +1674,148 @@ function PustakHubAppContent() {
     [showToast]
   );
 
+  const handleOpenBookById = useCallback((bookId: string) => {
+    const found = latestLibraryStateRef.current.books.find(
+      (b) => b.id === bookId && !b.deletedAt && !b.purgedAt
+    );
+    if (found) {
+      markBookOpenStart();
+      void preloadBookDetailPage();
+      setBookDetailTarget(null);
+      setSelectedBook(found);
+    }
+  }, []);
+
+  const handleMergeDuplicates = useCallback(
+    async (keepId: string, mergeIds: string[]) => {
+      const prevState = latestLibraryStateRef.current;
+      const prevBooks = prevState.books.slice();
+      const prevShelves = prevState.shelves.slice();
+      if (mergeIds.length === 0) return;
+
+      try {
+        await createPreChangeSafetySnapshot('merge_duplicates');
+      } catch {
+        // Best-effort snapshot
+      }
+
+      const result = mergeDuplicateBooks({
+        books: prevBooks,
+        shelves: prevShelves,
+        keepId,
+        mergeIds,
+      });
+
+      setBooks(result.nextBooks);
+      setShelves(result.nextShelves);
+      logger.info('storage', 'DUPLICATE_MERGE_DONE', 'Merged duplicate books', {
+        mergedBooksCount: result.stats.mergedBooksCount,
+        keptQuotesCount: result.stats.keptQuotesCount,
+        duplicateQuotesMarked: result.stats.duplicateQuotesMarked,
+        keptNotesCount: result.stats.keptNotesCount,
+        duplicateNotesMarked: result.stats.duplicateNotesMarked,
+        mergedLinksCount: result.stats.mergedLinksCount,
+        repointedListItems: result.stats.repointedListItems,
+      });
+
+      const mergedCount = result.stats.mergedBooksCount;
+      showToast(`Merged ${mergedCount} duplicate ${mergedCount === 1 ? 'copy' : 'copies'}`, {
+        durationMs: 9000,
+        actionLabel: 'Undo',
+        onAction: () => {
+          void runLockedLibraryReplace('undo_merge_duplicates', () => ({
+            books: prevBooks,
+            shelves: prevShelves,
+            vocabWords: prevState.customVocabWords,
+            readingGoal: prevState.readingGoal,
+            theme: prevState.theme,
+          }))
+            .then(() => {
+              setBooks(prevBooks);
+              setShelves(prevShelves);
+              logger.info('storage', 'DUPLICATE_MERGE_UNDO', 'Undid duplicate book merge', {
+                revertedBooksCount: mergedCount,
+              });
+              showToast('Duplicate merge undone');
+            })
+            .catch(() => {
+              setBooks(prevBooks);
+              setShelves(prevShelves);
+              showToast('Duplicate merge undone');
+            });
+        },
+      });
+    },
+    [showToast]
+  );
+
+  const handleMergeCandidateIntoExisting = useCallback(
+    async (existingBookId: string, candidate: Book) => {
+      const prevState = latestLibraryStateRef.current;
+      const prevBooks = prevState.books.slice();
+      const prevShelves = prevState.shelves.slice();
+      if (!prevBooks.some((b) => b.id === existingBookId && !b.deletedAt && !b.purgedAt)) {
+        return;
+      }
+
+      try {
+        await createPreChangeSafetySnapshot('merge_duplicate_candidate');
+      } catch {
+        // Best-effort snapshot
+      }
+
+      const candidateId = candidate.id && candidate.id !== existingBookId
+        ? candidate.id
+        : `cand_${uid()}`;
+      const stampedCandidate: Book = { ...candidate, id: candidateId };
+      const result = mergeDuplicateBooks({
+        books: [...prevBooks, stampedCandidate],
+        shelves: prevShelves,
+        keepId: existingBookId,
+        mergeIds: [candidateId],
+      });
+      // Do not persist a synthetic tombstone for a candidate that was never in the library.
+      const nextBooks = result.nextBooks.filter((b) => b.id !== candidateId);
+
+      setBooks(nextBooks);
+      setShelves(result.nextShelves);
+      logger.info('storage', 'DUPLICATE_MERGE_DONE', 'Merged incoming duplicate into existing book', {
+        mergedBooksCount: 1,
+        keptQuotesCount: result.stats.keptQuotesCount,
+        duplicateQuotesMarked: result.stats.duplicateQuotesMarked,
+        keptNotesCount: result.stats.keptNotesCount,
+        duplicateNotesMarked: result.stats.duplicateNotesMarked,
+        mergedLinksCount: result.stats.mergedLinksCount,
+        repointedListItems: result.stats.repointedListItems,
+      });
+
+      showToast('Merged into existing book', {
+        durationMs: 9000,
+        actionLabel: 'Undo',
+        onAction: () => {
+          void runLockedLibraryReplace('undo_merge_duplicate_candidate', () => ({
+            books: prevBooks,
+            shelves: prevShelves,
+            vocabWords: prevState.customVocabWords,
+            readingGoal: prevState.readingGoal,
+            theme: prevState.theme,
+          }))
+            .then(() => {
+              setBooks(prevBooks);
+              setShelves(prevShelves);
+              showToast('Merge undone');
+            })
+            .catch(() => {
+              setBooks(prevBooks);
+              setShelves(prevShelves);
+              showToast('Merge undone');
+            });
+        },
+      });
+    },
+    [showToast]
+  );
+
   const handleCommitExchangeImport = useCallback(
     async (committed: ExchangeImportCommitResult, meta: ExchangeCommitMeta) => {
       const prevState = latestLibraryStateRef.current;
@@ -3148,6 +3291,8 @@ function PustakHubAppContent() {
               initialFocusSection={addModalFocusSection}
               shelves={activeShelves}
               libraryBooks={books}
+              onOpenExistingBook={handleOpenBookById}
+              onMergeCandidateIntoExisting={handleMergeCandidateIntoExisting}
               showToast={showToast}
             />
           </Suspense>
@@ -3224,6 +3369,7 @@ function PustakHubAppContent() {
                 });
               }}
               onCommitExchangeImport={handleCommitExchangeImport}
+              onMergeDuplicates={handleMergeDuplicates}
               theme={theme}
               onThemeChange={setTheme}
               appLogoId={appLogoId}

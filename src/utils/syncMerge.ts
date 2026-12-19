@@ -3,6 +3,7 @@ import { CURRENT_SYNC_PAYLOAD_VERSION, PustakSyncPayload, SyncConflictRecord } f
 import { mergeBookSources, normalizeBookSource } from './bookSources';
 import { mergeBookNoteItems } from './bookNotes';
 import { mergeCuratedShelves, normalizeShelfListItem } from './curatedLists';
+import { repointShelfItemsForMergedBooks } from './duplicateBooks';
 import { generateUuidV4, runLockedLibraryReplace } from './storage';
 
 const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
@@ -87,6 +88,41 @@ function mergeStickyPurged<
     return { ...purgedWinner, deletedAt, purgedAt, updatedAt };
   }
   return null;
+}
+
+function mergeStickyMergedTombstone(localBook: Book, remoteBook: Book): Book | null {
+  const localDeleted = toTimestampMs(localBook.deletedAt);
+  const remoteDeleted = toTimestampMs(remoteBook.deletedAt);
+  const localMerged = Boolean(localBook.mergedInto && localDeleted > 0);
+  const remoteMerged = Boolean(remoteBook.mergedInto && remoteDeleted > 0);
+  if (!localMerged && !remoteMerged) return null;
+
+  let winner: Book;
+  let loser: Book;
+  if (localMerged && remoteMerged) {
+    if (localDeleted < remoteDeleted) {
+      winner = localBook;
+      loser = remoteBook;
+    } else if (remoteDeleted < localDeleted) {
+      winner = remoteBook;
+      loser = localBook;
+    } else {
+      winner = String(localBook.mergedInto) <= String(remoteBook.mergedInto) ? localBook : remoteBook;
+      loser = winner === localBook ? remoteBook : localBook;
+    }
+  } else {
+    winner = remoteMerged ? remoteBook : localBook;
+    loser = remoteMerged ? localBook : remoteBook;
+  }
+
+  const deletedAt = toTimestampMs(winner.deletedAt) || Math.max(localDeleted, remoteDeleted);
+  const updatedAt = Math.max(getEntityTimestampMs(localBook), getEntityTimestampMs(remoteBook), deletedAt);
+  return {
+    ...preserveUnknownFields(winner, loser),
+    deletedAt,
+    updatedAt,
+    mergedInto: winner.mergedInto,
+  };
 }
 
 export function ensureQuoteIdentity(quote: Quote, fallbackMs?: number | string): Quote {
@@ -338,6 +374,12 @@ export function mergeBooksSilent(
       continue;
     }
 
+    const stickyMerged = mergeStickyMergedTombstone(localBook, remoteBook);
+    if (stickyMerged) {
+      map.set(remoteBook.id, stickyMerged);
+      continue;
+    }
+
     const localMs = getEntityTimestampMs(localBook);
     const remoteMs = getEntityTimestampMs(remoteBook);
 
@@ -464,10 +506,55 @@ export function mergePustakData(
     local.books || [],
     remote.books || []
   );
-  const mergedShelves = mergeCuratedShelves(
+  const mergedShelvesInitial = mergeCuratedShelves(
     (local.shelves || []).map((s) => ensureShelfTimestamp(s)),
     (remote.shelves || []).map((s) => ensureShelfTimestamp(s))
   );
+
+  // Resolve mergedInto redirect chains (cycle-safe) so synced list items & conflict copies repoint cleanly
+  const rawRedirect = new Map<string, string>();
+  for (const b of mergedBooks) {
+    if (b.mergedInto && b.mergedInto !== b.id && toTimestampMs(b.deletedAt) > 0) {
+      rawRedirect.set(b.id, b.mergedInto);
+    }
+  }
+  const resolveRedirect = (id: string): string => {
+    let cur = id;
+    const visited = new Set<string>([id]);
+    while (rawRedirect.has(cur)) {
+      const next = rawRedirect.get(cur)!;
+      if (visited.has(next)) break;
+      visited.add(next);
+      cur = next;
+    }
+    return cur;
+  };
+  let finalBooks = mergedBooks;
+  let mergedShelves = mergedShelvesInitial;
+  if (rawRedirect.size > 0) {
+    const mergeIdsByTarget = new Map<string, Set<string>>();
+    rawRedirect.forEach((_rawTarget, fromId) => {
+      const targetId = resolveRedirect(fromId);
+      if (targetId === fromId) return;
+      const set = mergeIdsByTarget.get(targetId) || new Set<string>();
+      set.add(fromId);
+      mergeIdsByTarget.set(targetId, set);
+    });
+    const repointNow = Math.max(Date.now(), toTimestampMs(local.updatedAt), toTimestampMs(remote.updatedAt));
+    mergeIdsByTarget.forEach((mergeIds, keepId) => {
+      mergedShelves = repointShelfItemsForMergedBooks(mergedShelves, keepId, mergeIds, repointNow).nextShelves;
+    });
+    let booksChanged = false;
+    finalBooks = mergedBooks.map((b) => {
+      if (!b.conflictOf || !rawRedirect.has(b.conflictOf)) return b;
+      const nextConflictOf = resolveRedirect(b.conflictOf);
+      if (nextConflictOf === b.conflictOf) return b;
+      booksChanged = true;
+      return { ...b, conflictOf: nextConflictOf };
+    });
+    if (!booksChanged) finalBooks = mergedBooks;
+  }
+
   const mergedVocab = mergeEntityList(
     (local.vocabWords || []).map((v) => ensureVocabTimestamp(v)),
     (remote.vocabWords || []).map((v) => ensureVocabTimestamp(v))
@@ -488,7 +575,7 @@ export function mergePustakData(
     version: CURRENT_SYNC_PAYLOAD_VERSION,
     updatedAt: new Date(Math.max(Date.now(), localPayloadMs, remotePayloadMs)).toISOString(),
     deviceId: local.deviceId,
-    books: mergedBooks,
+    books: finalBooks,
     shelves: mergedShelves,
     vocabWords: mergedVocab,
     readingGoal: mergedGoal,

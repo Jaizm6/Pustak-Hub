@@ -11,8 +11,9 @@ import {
   BookOpen,
   ListChecks,
 } from 'lucide-react';
-import { BookStatus, Shelf } from '../types/book';
+import { Book, BookStatus, Shelf } from '../types/book';
 import { PreviewImportRow } from '../utils/bookImportSchema';
+import { findExistingDuplicateMatch } from '../utils/duplicateBooks';
 import { GLOBAL_GENRES } from '../utils/genres';
 import { M3ExpressiveLoader } from './M3Shapes';
 
@@ -29,6 +30,9 @@ interface ImportPreviewPanelProps {
   onChangeCuratedListDraft: React.Dispatch<React.SetStateAction<CuratedListPreviewDraft | null>>;
   availableGenres: string[];
   customShelves: Shelf[];
+  libraryBooks?: Book[];
+  onOpenExistingBook?: (bookId: string) => void;
+  onMergeRowIntoExisting?: (existingBookId: string, row: PreviewImportRow) => Promise<void> | void;
   isCommitting: boolean;
   commitProgress: { done: number; total: number; stage: string } | null;
   onBack: () => void;
@@ -43,6 +47,9 @@ export const ImportPreviewPanel: React.FC<ImportPreviewPanelProps> = ({
   onChangeCuratedListDraft,
   availableGenres,
   customShelves,
+  libraryBooks = [],
+  onOpenExistingBook,
+  onMergeRowIntoExisting,
   isCommitting,
   commitProgress,
   onBack,
@@ -239,7 +246,7 @@ export const ImportPreviewPanel: React.FC<ImportPreviewPanelProps> = ({
                               : 'text-emerald-400 border-emerald-500/35 bg-emerald-500/10'
                           }`}
                         >
-                          {isDup ? row.duplicateReason || 'Duplicate' : 'New Book'}
+                          {isDup ? 'Already in your library' : 'New Book'}
                         </span>
                         <div className="flex items-center gap-1.5 text-[10px] text-[var(--text3)]">
                           {row.sourceLabel && <span>{row.sourceLabel}</span>}
@@ -267,6 +274,59 @@ export const ImportPreviewPanel: React.FC<ImportPreviewPanelProps> = ({
                           </button>
                         </div>
                       </div>
+
+                      {(() => {
+                        const match =
+                          isDup && libraryBooks.length > 0
+                            ? findExistingDuplicateMatch(
+                                { title: row.title, author: row.author, isbn: row.isbn },
+                                libraryBooks
+                              )
+                            : null;
+                        if (!isDup && !match) return null;
+                        return (
+                          <div className="flex flex-wrap items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-amber-500/10 border border-amber-500/30 text-[11px]">
+                            <span className="text-[var(--text2)] truncate">
+                              Already in your library
+                              {match ? ` · ${match.confidenceLabel}` : row.duplicateReason ? ` · ${row.duplicateReason}` : ''}
+                            </span>
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              {match && onOpenExistingBook && (
+                                <button
+                                  type="button"
+                                  disabled={isCommitting}
+                                  onClick={() => onOpenExistingBook(match.book.id)}
+                                  className="px-2 py-0.5 rounded bg-[var(--surface)] border border-[var(--border)] text-[var(--text)] font-semibold cursor-pointer"
+                                >
+                                  Open
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                disabled={isCommitting}
+                                onClick={() => updateRow(row.rowId, { include: true })}
+                                className="px-2 py-0.5 rounded bg-[var(--surface)] border border-[var(--border)] text-[var(--text2)] font-semibold cursor-pointer"
+                              >
+                                Add anyway
+                              </button>
+                              {match && onMergeRowIntoExisting && (
+                                <button
+                                  type="button"
+                                  disabled={isCommitting}
+                                  onClick={() => {
+                                    void Promise.resolve(onMergeRowIntoExisting(match.book.id, row)).then(() => {
+                                      removeRow(row.rowId);
+                                    });
+                                  }}
+                                  className="px-2 py-0.5 rounded bg-[var(--amber)] text-[var(--amber-contrast)] font-bold cursor-pointer"
+                                >
+                                  Merge
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })()}
 
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                         <input

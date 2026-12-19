@@ -38,6 +38,10 @@ import {
   UpdateBookProgressResult,
 } from '../utils/bookProgress';
 import {
+  findExistingDuplicateMatch,
+  type DuplicateMatchResult,
+} from '../utils/duplicateBooks';
+import {
   MAX_SOURCES_PER_BOOK,
   migrateBookLegacyLinks,
   normalizeAndValidateSourceUrl,
@@ -106,6 +110,8 @@ interface AddBookModalProps {
   initialFocusSection?: 'links' | null;
   shelves?: Shelf[];
   libraryBooks?: Book[];
+  onOpenExistingBook?: (bookId: string) => void;
+  onMergeCandidateIntoExisting?: (existingBookId: string, candidate: Book) => Promise<void> | void;
 }
 
 export const AddBookModal: React.FC<AddBookModalProps> = ({
@@ -121,6 +127,8 @@ export const AddBookModal: React.FC<AddBookModalProps> = ({
   initialFocusSection = null,
   shelves = [],
   libraryBooks = [],
+  onOpenExistingBook,
+  onMergeCandidateIntoExisting,
 }) => {
   const [activeTab, setActiveTab] = useState<AddModalTab>(editingBook ? 'manual' : initialTab);
 
@@ -167,6 +175,10 @@ export const AddBookModal: React.FC<AddBookModalProps> = ({
   const [onlineResults, setOnlineResults] = useState<GoogleBookResult[]>([]);
   const [isCompressingCover, setIsCompressingCover] = useState(false);
   const [pendingConfirm, setPendingConfirm] = useState<UpdateBookProgressResult | null>(null);
+  const [pendingDuplicate, setPendingDuplicate] = useState<{
+    match: DuplicateMatchResult;
+    candidate: Book;
+  } | null>(null);
 
   // Unified Public Catalog Search State
   const [catalogQuery, setCatalogQuery] = useState('');
@@ -214,6 +226,7 @@ export const AddBookModal: React.FC<AddBookModalProps> = ({
 
   useEffect(() => {
     setPendingConfirm(null);
+    setPendingDuplicate(null);
     setCatalogError(null);
     setAiPasteError(null);
     if (editingBook) {
@@ -646,7 +659,7 @@ export const AddBookModal: React.FC<AddBookModalProps> = ({
   };
 
   // Manual Submit (routes all progress/status/date changes through updateBookProgress)
-  const submitManualBook = async (confirmed: boolean = false) => {
+  const submitManualBook = async (confirmed: boolean = false, bypassDuplicateCheck: boolean = false) => {
     const baseBook = await buildManualCandidateBook();
     if (!baseBook) return;
 
@@ -678,7 +691,16 @@ export const AddBookModal: React.FC<AddBookModalProps> = ({
       return;
     }
 
+    if (!editingBook && !bypassDuplicateCheck && libraryBooks.length > 0) {
+      const dupMatch = findExistingDuplicateMatch(res.book, libraryBooks);
+      if (dupMatch) {
+        setPendingDuplicate({ match: dupMatch, candidate: res.book });
+        return;
+      }
+    }
+
     setPendingConfirm(null);
+    setPendingDuplicate(null);
     if (!editingBook && onCommitQuickImport) {
       await onCommitQuickImport({
         addedBooks: [res.book],
@@ -1844,6 +1866,69 @@ export const AddBookModal: React.FC<AddBookModalProps> = ({
               </div>
             )}
 
+            {/* Duplicate Match Prompt */}
+            {pendingDuplicate && (
+              <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/40 space-y-2.5">
+                <div className="flex items-start gap-2">
+                  <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                  <div className="text-xs text-[var(--text)] leading-relaxed min-w-0">
+                    <div className="font-bold">Already in your library</div>
+                    <div className="text-[var(--text2)] mt-0.5 truncate">
+                      {pendingDuplicate.match.book.title}
+                      {pendingDuplicate.match.book.author
+                        ? ` — ${pendingDuplicate.match.book.author}`
+                        : ''}
+                    </div>
+                    <div className="text-[11px] text-[var(--text3)] mt-0.5">
+                      {pendingDuplicate.match.confidenceLabel} · {pendingDuplicate.match.book.status}
+                      {pendingDuplicate.match.book.totalPages > 0
+                        ? ` · ${pendingDuplicate.match.book.pagesRead || 0}/${pendingDuplicate.match.book.totalPages} pp`
+                        : ''}
+                    </div>
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-center justify-end gap-2">
+                  {onOpenExistingBook && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const targetId = pendingDuplicate.match.book.id;
+                        setPendingDuplicate(null);
+                        onClose();
+                        onOpenExistingBook(targetId);
+                      }}
+                      className="m3-press px-3 py-1.5 rounded-full bg-[var(--surface)] border border-[var(--border)] text-[var(--text)] text-xs font-semibold cursor-pointer"
+                    >
+                      Open
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => void submitManualBook(true, true)}
+                    className="m3-press px-3 py-1.5 rounded-full bg-[var(--surface2)] text-[var(--text2)] text-xs font-semibold cursor-pointer"
+                  >
+                    Add anyway
+                  </button>
+                  {onMergeCandidateIntoExisting && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const targetId = pendingDuplicate.match.book.id;
+                        const candidate = pendingDuplicate.candidate;
+                        setPendingDuplicate(null);
+                        void Promise.resolve(onMergeCandidateIntoExisting(targetId, candidate)).then(() => {
+                          onClose();
+                        });
+                      }}
+                      className="m3-press px-4 py-1.5 rounded-full bg-[var(--amber)] text-[var(--amber-contrast)] text-xs font-extrabold cursor-pointer"
+                    >
+                      Merge
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+
             {/* Drop Confirmation Dialog */}
             {pendingConfirm && (
               <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/40 space-y-2">
@@ -1919,6 +2004,46 @@ export const AddBookModal: React.FC<AddBookModalProps> = ({
             onChangeCuratedListDraft={setCuratedListDraft}
             availableGenres={existingGenres}
             customShelves={customShelves}
+            libraryBooks={libraryBooks}
+            onOpenExistingBook={
+              onOpenExistingBook
+                ? (bookId) => {
+                    onClose();
+                    onOpenExistingBook(bookId);
+                  }
+                : undefined
+            }
+            onMergeRowIntoExisting={
+              onMergeCandidateIntoExisting
+                ? async (existingBookId, row) => {
+                    const now = Date.now();
+                    const candidate: Book = {
+                      id: `cand_${uid()}`,
+                      title: row.title.trim(),
+                      author: row.author.trim(),
+                      genre: row.genre.trim() || 'Others',
+                      totalPages: Math.max(0, row.totalPages || 0),
+                      pagesRead: row.status === 'completed' ? Math.max(0, row.totalPages || 0) : 0,
+                      status: row.status,
+                      notes: '',
+                      rating: row.rating || 0,
+                      format: row.format,
+                      series: row.series?.trim() || undefined,
+                      publishedYear: row.publishedYear,
+                      isbn: row.isbn.trim() || undefined,
+                      synopsis: row.synopsis?.trim().slice(0, 600) || undefined,
+                      coverUrl: row.coverUrl || undefined,
+                      shelves: row.selectedShelfId ? [row.selectedShelfId] : [],
+                      addedAt: now,
+                      updatedAt: now,
+                      deletedAt: null,
+                      purgedAt: null,
+                      quotes: [],
+                    };
+                    await onMergeCandidateIntoExisting(existingBookId, candidate);
+                  }
+                : undefined
+            }
             isCommitting={isCommittingImport}
             commitProgress={commitProgress}
             onBack={() => setActiveTab('lookup')}
