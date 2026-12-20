@@ -294,6 +294,9 @@ function PustakHubAppContent() {
 
   // Pagination Batching
   const [visibleCount, setVisibleCount] = useState<number>(24);
+  const visibleCountByTabRef = useRef<Record<string, number>>({});
+  const scrollTopByTabRef = useRef<Record<string, number>>({});
+  const prevTabKeyRef = useRef<string>('all');
 
   // Modals state
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
@@ -1194,9 +1197,28 @@ function PustakHubAppContent() {
     });
   }, [pushNavSnapshot]);
 
+  // Remember & restore per-tab pagination count and scroll position instead of resetting every switch
   useEffect(() => {
+    const prevKey = prevTabKeyRef.current;
+    if (prevKey !== currentFilter) {
+      prevTabKeyRef.current = currentFilter;
+      setVisibleCount(visibleCountByTabRef.current[currentFilter] ?? 24);
+      const savedScroll = scrollTopByTabRef.current[currentFilter] ?? 0;
+      window.requestAnimationFrame(() => {
+        if (mainScrollRef.current) {
+          mainScrollRef.current.scrollTop = savedScroll;
+        }
+      });
+    } else {
+      visibleCountByTabRef.current[currentFilter] = visibleCount;
+    }
+  }, [currentFilter, visibleCount]);
+
+  useEffect(() => {
+    visibleCountByTabRef.current = {};
+    scrollTopByTabRef.current = {};
     setVisibleCount(24);
-  }, [currentFilter, deferredSearchQuery, sortBy, personalRatingFilter, goodreadsRatingFilter, yearFilter, genreFilter]);
+  }, [deferredSearchQuery, sortBy, personalRatingFilter, goodreadsRatingFilter, yearFilter, genreFilter]);
 
   // Preload all bottom-tab chunks on browser idle so tab switches are instant
   useEffect(() => {
@@ -1553,72 +1575,9 @@ function PustakHubAppContent() {
     showToast('Reset all filters');
   };
 
-  // Filtered & Sorted Books (Cached Zero-Alloc Search & Filter)
-  const filteredBooks = useMemo(() => {
-    const q = deferredSearchQuery.toLowerCase().trim();
-    let result = activeBooks.filter((b) => {
-      if (q && !bookMatchesQuery(b, q)) {
-        return false;
-      }
-
-      // Sidebar & Horizontal Status Filter (including Favorites, Curated Lists & Series)
-      if (currentFilter !== 'all') {
-        if (currentFilter === 'favorites') {
-          if (!b.isFavorite) return false;
-        } else if (currentFilter.startsWith('genre:')) {
-          const target = normalizeGenre(currentFilter.slice(6));
-          if (normalizeGenre(b.genre) !== target) return false;
-        } else if (currentFilter.startsWith('series:')) {
-          const target = currentFilter.slice(7);
-          if (b.series !== target) return false;
-        } else if (currentFilter.startsWith('shelf:')) {
-          const targetShelf = shelves.find((s) => s.id === currentFilter);
-          if (targetShelf) {
-            if (targetShelf.rule === 'quick') {
-              if (!(b.totalPages > 0 && b.totalPages < 250)) return false;
-            } else if (targetShelf.rule === 'top') {
-              if (!(b.rating === 5 || (b.globalRating && b.globalRating >= 4.5))) return false;
-            } else if (targetShelf.rule === 'tomes') {
-              if (!(b.totalPages >= 500)) return false;
-            } else if (targetShelf.rule === 'backlog') {
-              if (!(b.pagesRead === 0 && (b.status === 'planned' || b.status === 'paused'))) return false;
-            } else {
-              if (!b.shelves || !b.shelves.includes(targetShelf.id)) return false;
-            }
-          }
-        } else {
-          if (b.status !== currentFilter) return false;
-        }
-      }
-
-      // Personal Rating Filter
-      if (personalRatingFilter === '5' && b.rating !== 5) return false;
-      if (personalRatingFilter === '4+' && b.rating < 4) return false;
-      if (personalRatingFilter === '3+' && b.rating < 3) return false;
-      if (personalRatingFilter === '0' && b.rating > 0) return false;
-
-      // Goodreads Rating Filter
-      if (goodreadsRatingFilter === '4.5+' && (!b.globalRating || b.globalRating < 4.5)) return false;
-      if (goodreadsRatingFilter === '4.0+' && (!b.globalRating || b.globalRating < 4.0)) return false;
-      if (goodreadsRatingFilter === '3.5+' && (!b.globalRating || b.globalRating < 3.5)) return false;
-
-      // Year Filter
-      if (yearFilter !== 'all') {
-        const bookYear = b.startDate ? b.startDate.substring(0, 4) : (b.publishedYear ? String(b.publishedYear) : '');
-        if (yearFilter === 'older') {
-          if (bookYear && parseInt(bookYear) >= 2024) return false;
-        } else if (bookYear !== yearFilter) {
-          return false;
-        }
-      }
-
-      // Specific Genre Filter
-      if (genreFilter !== 'all' && normalizeGenre(b.genre) !== normalizeGenre(genreFilter)) return false;
-
-      return true;
-    });
-
-    result.sort((a, b) => {
+  // Sort once per [activeBooks, sortBy] and bucket by status/favorites for O(1) instant tab switches
+  const baseTabBuckets = useMemo(() => {
+    const sorted = activeBooks.slice().sort((a, b) => {
       if (sortBy === 'title' || sortBy === 'a_to_z' || sortBy === 'atoz') {
         return compareAlphaStrings(a.title, b.title, 'title', false);
       }
@@ -1638,13 +1597,92 @@ function PustakHubAppContent() {
       if (sortBy === 'start') return (b.startDate || '').localeCompare(a.startDate || '');
       return (b.addedAt || 0) - (a.addedAt || 0);
     });
+    const buckets: Record<string, Book[]> = {
+      all: sorted,
+      reading: [],
+      planned: [],
+      completed: [],
+      paused: [],
+      abandoned: [],
+      favorites: [],
+    };
+    for (let i = 0; i < sorted.length; i += 1) {
+      const b = sorted[i];
+      if (b.isFavorite) buckets.favorites.push(b);
+      if (b.status && buckets[b.status]) buckets[b.status].push(b);
+    }
+    return buckets;
+  }, [activeBooks, sortBy]);
 
-    return result;
+  // Filtered & Sorted Books (O(1) bucket hit when switching status tabs without search/advanced filters)
+  const filteredBooks = useMemo(() => {
+    const q = deferredSearchQuery.toLowerCase().trim();
+    const hasExtraFilters =
+      Boolean(q) ||
+      personalRatingFilter !== 'all' ||
+      goodreadsRatingFilter !== 'all' ||
+      yearFilter !== 'all' ||
+      genreFilter !== 'all';
+
+    if (!hasExtraFilters && baseTabBuckets[currentFilter]) {
+      return baseTabBuckets[currentFilter];
+    }
+
+    return baseTabBuckets.all.filter((b) => {
+      if (q && !bookMatchesQuery(b, q)) return false;
+
+      if (currentFilter !== 'all') {
+        if (currentFilter === 'favorites') {
+          if (!b.isFavorite) return false;
+        } else if (currentFilter.startsWith('genre:')) {
+          const target = normalizeGenre(currentFilter.slice(6));
+          if (normalizeGenre(b.genre) !== target) return false;
+        } else if (currentFilter.startsWith('series:')) {
+          if (b.series !== currentFilter.slice(7)) return false;
+        } else if (currentFilter.startsWith('shelf:')) {
+          const targetShelf = shelves.find((s) => s.id === currentFilter);
+          if (targetShelf) {
+            if (targetShelf.rule === 'quick') {
+              if (!(b.totalPages > 0 && b.totalPages < 250)) return false;
+            } else if (targetShelf.rule === 'top') {
+              if (!(b.rating === 5 || (b.globalRating && b.globalRating >= 4.5))) return false;
+            } else if (targetShelf.rule === 'tomes') {
+              if (!(b.totalPages >= 500)) return false;
+            } else if (targetShelf.rule === 'backlog') {
+              if (!(b.pagesRead === 0 && (b.status === 'planned' || b.status === 'paused'))) return false;
+            } else if (!b.shelves || !b.shelves.includes(targetShelf.id)) {
+              return false;
+            }
+          }
+        } else if (b.status !== currentFilter) {
+          return false;
+        }
+      }
+
+      if (personalRatingFilter === '5' && b.rating !== 5) return false;
+      if (personalRatingFilter === '4+' && b.rating < 4) return false;
+      if (personalRatingFilter === '3+' && b.rating < 3) return false;
+      if (personalRatingFilter === '0' && b.rating > 0) return false;
+      if (goodreadsRatingFilter === '4.5+' && (!b.globalRating || b.globalRating < 4.5)) return false;
+      if (goodreadsRatingFilter === '4.0+' && (!b.globalRating || b.globalRating < 4.0)) return false;
+      if (goodreadsRatingFilter === '3.5+' && (!b.globalRating || b.globalRating < 3.5)) return false;
+
+      if (yearFilter !== 'all') {
+        const bookYear = b.startDate ? b.startDate.substring(0, 4) : (b.publishedYear ? String(b.publishedYear) : '');
+        if (yearFilter === 'older') {
+          if (bookYear && parseInt(bookYear) >= 2024) return false;
+        } else if (bookYear !== yearFilter) {
+          return false;
+        }
+      }
+
+      if (genreFilter !== 'all' && normalizeGenre(b.genre) !== normalizeGenre(genreFilter)) return false;
+      return true;
+    });
   }, [
-    activeBooks,
+    baseTabBuckets,
     deferredSearchQuery,
     currentFilter,
-    sortBy,
     personalRatingFilter,
     goodreadsRatingFilter,
     yearFilter,
@@ -1671,14 +1709,14 @@ function PustakHubAppContent() {
 
   const handleAlphaJump = useCallback(
     (itemIndex: number) => {
-      if (filteredBooks.length <= 60 && itemIndex >= visibleCount) {
+      if (activeBooks.length <= 60 && itemIndex >= visibleCount) {
         pendingAlphaJumpRef.current = itemIndex;
         setVisibleCount(filteredBooks.length);
         return;
       }
       listControllerRef.current?.scrollToIndex(itemIndex);
     },
-    [filteredBooks.length, visibleCount]
+    [activeBooks.length, filteredBooks.length, visibleCount]
   );
 
   useEffect(() => {
@@ -2886,6 +2924,9 @@ function PustakHubAppContent() {
                     key={tab.id}
                     type="button"
                     onClick={() => {
+                      if (mainScrollRef.current) {
+                        scrollTopByTabRef.current[currentFilter] = mainScrollRef.current.scrollTop;
+                      }
                       if (currentFilter !== tab.id || viewMode === 'shelves' || viewMode === 'hubs' || viewMode === 'dashboard') {
                         pushNavSnapshot();
                       }
@@ -3176,7 +3217,8 @@ function PustakHubAppContent() {
             <>
               {viewMode === 'grid' ? (
                 <VirtualizedCollection
-                  items={filteredBooks.length > 60 ? filteredBooks : displayedBooks}
+                  items={activeBooks.length > 60 ? filteredBooks : displayedBooks}
+                  virtualizeThreshold={activeBooks.length > 60 ? 0 : 60}
                   scrollElementRef={mainScrollRef}
                   controllerRef={listControllerRef}
                   mode="grid"
@@ -3194,7 +3236,8 @@ function PustakHubAppContent() {
                 />
               ) : (
                 <VirtualizedCollection
-                  items={filteredBooks.length > 60 ? filteredBooks : displayedBooks}
+                  items={activeBooks.length > 60 ? filteredBooks : displayedBooks}
+                  virtualizeThreshold={activeBooks.length > 60 ? 0 : 60}
                   scrollElementRef={mainScrollRef}
                   controllerRef={listControllerRef}
                   mode="list"
@@ -3210,8 +3253,8 @@ function PustakHubAppContent() {
                 />
               )}
 
-              {/* M3 Capsule Load More Pagination Button (for <= 60 books; > 60 uses virtual scroll) */}
-              {filteredBooks.length <= 60 && visibleCount < filteredBooks.length && (
+              {/* M3 Capsule Load More Pagination Button (only for small <= 60-book libraries) */}
+              {activeBooks.length <= 60 && visibleCount < filteredBooks.length && (
                 <div className="flex flex-col items-center justify-center pt-5 pb-3">
                   <button
                     onClick={() => setVisibleCount((prev) => prev + 24)}

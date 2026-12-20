@@ -137,7 +137,7 @@ export const BookCardGrid: React.FC<BookCardGridProps> = memo(
               alt={book.title}
               width={160}
               height={224}
-              loading="lazy"
+              loading={index < 18 ? 'eager' : 'lazy'}
               decoding="async"
               referrerPolicy="no-referrer"
               onError={() => setImgFailed(true)}

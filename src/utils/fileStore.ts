@@ -7,7 +7,7 @@ const STORE_NAME = 'book_files';
 const ASSETS_STORE = 'book_assets';
 const DB_VERSION = 2;
 
-const COVER_LRU_MAX = 60;
+const COVER_LRU_MAX = 200;
 
 interface StoredFileRecord {
   bookId: string;
@@ -17,7 +17,7 @@ interface StoredFileRecord {
   updatedAt: number;
 }
 
-// In-memory LRU cache for book covers (max 60)
+// In-memory LRU cache for book covers (max 200)
 const coverLruCache = new Map<string, string | null>();
 const inFlightCoverLoads = new Map<string, Promise<string | null>>();
 const coverSubscribers = new Map<string, Set<() => void>>();
@@ -364,20 +364,24 @@ export function useBookCover(
   const hasLocalCover = Boolean(book?.hasLocalCover);
   const needsLocal = Boolean(bookId && hasLocalCover && !inlineUrl);
 
-  const [localCover, setLocalCover] = useState<string | null | undefined>(() =>
-    bookId && hasLocalCover ? getCachedBookCover(bookId) : undefined
-  );
+  const [localState, setLocalState] = useState<{
+    bookId: string;
+    value: string | null | undefined;
+  }>(() => ({
+    bookId,
+    value: bookId && hasLocalCover ? getCachedBookCover(bookId) : undefined,
+  }));
 
   useEffect(() => {
     if (!bookId) {
-      setLocalCover(undefined);
+      setLocalState({ bookId: '', value: undefined });
       return;
     }
 
     let cancelled = false;
     const syncFromCache = () => {
       if (!cancelled) {
-        setLocalCover(getCachedBookCover(bookId));
+        setLocalState({ bookId, value: getCachedBookCover(bookId) });
       }
     };
 
@@ -386,17 +390,23 @@ export function useBookCover(
     if (hasLocalCover) {
       const cached = getCachedBookCover(bookId);
       if (cached !== undefined) {
-        setLocalCover(cached);
+        setLocalState((prev) =>
+          prev.bookId === bookId && prev.value === cached ? prev : { bookId, value: cached }
+        );
       } else if (needsLocal) {
-        setLocalCover(undefined);
+        setLocalState((prev) =>
+          prev.bookId === bookId && prev.value === undefined ? prev : { bookId, value: undefined }
+        );
         void getBookCover(bookId).then((loaded) => {
           if (!cancelled) {
-            setLocalCover(loaded);
+            setLocalState({ bookId, value: loaded });
           }
         });
       }
     } else {
-      setLocalCover(undefined);
+      setLocalState((prev) =>
+        prev.bookId === bookId && prev.value === undefined ? prev : { bookId, value: undefined }
+      );
     }
 
     return () => {
@@ -404,6 +414,14 @@ export function useBookCover(
       unsubscribe();
     };
   }, [bookId, hasLocalCover, needsLocal]);
+
+  // Synchronous cache lookup when a reused card slot switches to a different bookId
+  const localCover =
+    localState.bookId === bookId
+      ? localState.value
+      : bookId && hasLocalCover
+        ? getCachedBookCover(bookId)
+        : undefined;
 
   const src =
     (typeof localCover === 'string' && localCover ? localCover : null) || inlineUrl || null;
