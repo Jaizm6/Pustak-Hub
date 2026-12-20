@@ -357,5 +357,28 @@ describe('createDeckSettleController WAAPI cancellation & strict haptic gating',
 
     vi.unstubAllGlobals();
   });
+
+  it('uses an opaque single foreground card without overlapping ghost text and attaches non-passive touchmove', async () => {
+    const deckSrc = fs.readFileSync(
+      path.resolve(process.cwd(), 'src/components/StackedDeckCard.tsx'),
+      'utf8'
+    );
+    expect(deckSrc).not.toContain('data-deck-slot="prev"');
+    expect(deckSrc).not.toContain('data-deck-slot="next"');
+    expect(deckSrc).toContain("addEventListener('touchmove', handleTouchMove, { passive: false })");
+    expect(deckSrc).toContain('bg-[var(--surface)]');
+    expect(deckSrc).toContain('touch-pan-x');
+    expect(deckSrc).not.toContain('data-no-drawer-swipe');
+
+    const { computeDeckPreviewOffset } = await import('../components/StackedDeckCard');
+    expect(computeDeckPreviewOffset(0, 5)).toBe(0);
+    expect(computeDeckPreviewOffset(200, 5)).toBe(28);
+    expect(computeDeckPreviewOffset(-200, 5)).toBe(-28);
+    expect(computeDeckPreviewOffset(20, 5)).toBeCloseTo(9);
+    // Single-card elastic bounce clamped strictly to [-14, 14]
+    expect(computeDeckPreviewOffset(200, 1)).toBe(14);
+    expect(computeDeckPreviewOffset(-200, 1)).toBe(-14);
+    expect(computeDeckPreviewOffset(10, 1)).toBeCloseTo(2.8);
+  });
 });
 

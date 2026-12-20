@@ -6,20 +6,34 @@ import { triggerHaptic } from '../utils/haptics';
 import { MOTION_DURATION, resolveMotionConfig } from '../utils/motion';
 import {
   buildDeckSettleKeyframes,
-  clampDeckDragOffset,
   computeDeckListKey,
   createDeckSettleController,
   createInitialDeckState,
   deckTransition,
   formatDeckCounter,
   getDeckNeighbors,
-  getUnderCardVisuals,
   lockDeckAxis,
   type DeckAxis,
   type StackedDeckState,
 } from '../utils/stackedDeck';
 
 export type DeckVariant = 'reading' | 'favorites';
+
+const MULTI_DRAG_FACTOR = 0.45;
+const MULTI_DRAG_MAX_PX = 28;
+const SINGLE_BOUNCE_FACTOR = 0.28;
+const SINGLE_BOUNCE_MAX_PX = 14;
+const SWIPE_SWAP_MIN_PX = 18;
+const CLICK_SUPPRESS_MS = 350;
+
+/** Computes damped GPU drag preview offset so swipes feel crisp without exposing empty space. */
+export function computeDeckPreviewOffset(dy: number, count: number): number {
+  if (!Number.isFinite(dy) || dy === 0) return 0;
+  if (count <= 1) {
+    return Math.max(-SINGLE_BOUNCE_MAX_PX, Math.min(SINGLE_BOUNCE_MAX_PX, dy * SINGLE_BOUNCE_FACTOR));
+  }
+  return Math.max(-MULTI_DRAG_MAX_PX, Math.min(MULTI_DRAG_MAX_PX, dy * MULTI_DRAG_FACTOR));
+}
 
 interface StackedDeckCardProps {
   books: Book[];
@@ -68,6 +82,16 @@ const DeckCoverThumb: React.FC<DeckCoverThumbProps> = ({
     </span>
   );
 };
+
+/** Silently warms the next book cover without rendering any visible text layer behind the active card. */
+const SilentCoverPreload: React.FC<{ book: Book; fallbackIcon: React.ReactNode }> = ({
+  book,
+  fallbackIcon,
+}) => (
+  <div aria-hidden="true" className="hidden">
+    <DeckCoverThumb book={book} lazy={true} fallbackIcon={fallbackIcon} badgeClassName="" />
+  </div>
+);
 
 interface CardFaceProps {
   book: Book;
@@ -136,11 +160,12 @@ const CardFace: React.FC<CardFaceProps> = ({
 
 /**
  * Vertically swipeable stacked card deck (Reading Now / Favorites):
- * - Renders ONLY 3 card slots (prev, current, next); lazy-loads the next cover.
- * - 8 px axis lock: vertical (`touch-pan-x`) belongs to the card; horizontal passes straight to Drawer.
- * - Release by velocity (> 0.5 px/ms) or distance (> 30% of card height); clamped critically damped spring settle.
- * - Gentle <= 24 px rubber-band at first/last boundary.
- * - Preserves index while drawer is closed; resets index to 0 when the list changes.
+ * - Single opaque foreground card with clean decorative deck-edge peek underneath (zero ghost/residual text bleed).
+ * - Native non-passive `touchmove` listener cancels outer sidebar vertical scroll after 8 px vertical axis lock,
+ *   while keeping `touch-pan-x` so horizontal drawer close-swipes always pass straight to Drawer.
+ * - Damped drag preview (`[-28, 28]` px multi-card, `[-14, 14]` px single-card bounce) with GPU `translate3d` settle.
+ * - Swaps cleanly on `>= 18 px` swipe, flick velocity (`> 0.5 px/ms`), chevrons, or ArrowUp/ArrowDown.
+ * - Emits subtle haptic tick strictly on settle finish when the active card index actually changes.
  */
 export const StackedDeckCard: React.FC<StackedDeckCardProps> = ({
   books,
@@ -163,8 +188,6 @@ export const StackedDeckCard: React.FC<StackedDeckCardProps> = ({
 
   const viewportRef = useRef<HTMLDivElement>(null);
   const currentCardRef = useRef<HTMLDivElement>(null);
-  const prevCardRef = useRef<HTMLDivElement>(null);
-  const nextCardRef = useRef<HTMLDivElement>(null);
   const settleControllerRef = useRef<ReturnType<typeof createDeckSettleController> | null>(null);
   if (!settleControllerRef.current) {
     settleControllerRef.current = createDeckSettleController();
@@ -206,75 +229,58 @@ export const StackedDeckCard: React.FC<StackedDeckCardProps> = ({
 
   useEffect(() => () => cancelSettle(), [cancelSettle]);
 
-  const applyDragTransforms = useCallback((offsetY: number, cardHeight: number) => {
-    liveOffsetYRef.current = offsetY;
-    const h = Math.max(1, cardHeight);
-    const progress = Math.min(1, Math.abs(offsetY) / h);
-    const under = getUnderCardVisuals(progress);
-
-    if (currentCardRef.current) {
-      currentCardRef.current.style.transform = `translate3d(0, ${offsetY.toFixed(2)}px, 0)`;
-      currentCardRef.current.style.opacity = '1';
-    }
-    if (nextCardRef.current) {
-      const active = offsetY < -0.5;
-      nextCardRef.current.style.transform = active
-        ? `scale(${under.scale.toFixed(4)})`
-        : 'scale(0.92)';
-      nextCardRef.current.style.opacity = active ? String(under.opacity) : '0';
-    }
-    if (prevCardRef.current) {
-      const active = offsetY > 0.5;
-      prevCardRef.current.style.transform = active
-        ? `scale(${under.scale.toFixed(4)})`
-        : 'scale(0.92)';
-      prevCardRef.current.style.opacity = active ? String(under.opacity) : '0';
+  const applyDragTransform = useCallback((rawDeltaY: number, itemCount: number) => {
+    const clamped = computeDeckPreviewOffset(rawDeltaY, itemCount);
+    liveOffsetYRef.current = clamped;
+    const el = currentCardRef.current;
+    if (el) {
+      el.style.transition = 'none';
+      el.style.transform = `translate3d(0, ${clamped.toFixed(2)}px, 0)`;
     }
   }, []);
 
   const resetTransforms = useCallback(() => {
     liveOffsetYRef.current = 0;
-    if (currentCardRef.current) {
-      currentCardRef.current.style.transform = 'translate3d(0, 0px, 0)';
-      currentCardRef.current.style.opacity = '1';
-    }
-    if (nextCardRef.current) {
-      nextCardRef.current.style.transform = 'scale(0.92)';
-      nextCardRef.current.style.opacity = '0';
-    }
-    if (prevCardRef.current) {
-      prevCardRef.current.style.transform = 'scale(0.92)';
-      prevCardRef.current.style.opacity = '0';
+    const el = currentCardRef.current;
+    if (el) {
+      el.style.transition = '';
+      el.style.transform = '';
     }
   }, []);
 
   const runSettle = useCallback(
-    (fromOffsetY: number, targetOffsetY: number, onDone: () => void, emitHaptic: boolean) => {
+    (fromOffsetY: number, onDone: () => void, emitHaptic: boolean) => {
       const cfg = resolveMotionConfig();
       const durationMs =
         cfg.profile === 'reduced'
           ? MOTION_DURATION.reducedFade
           : cfg.profile === 'lite'
             ? MOTION_DURATION.perfLite
-            : MOTION_DURATION.panelClose;
+            : 180;
+
+      const el = currentCardRef.current;
+      if (el) {
+        el.style.transition = 'none';
+        el.style.transform = 'translate3d(0, 0, 0)';
+      }
 
       const keyframes =
         cfg.profile === 'reduced'
-          ? [{ opacity: 0.45 }, { opacity: 1 }]
+          ? [{ opacity: 0.65 }, { opacity: 1 }]
           : cfg.profile === 'lite'
             ? [
-                { transform: `translate3d(0, ${fromOffsetY.toFixed(2)}px, 0)`, opacity: 0.85 },
-                { transform: `translate3d(0, ${targetOffsetY.toFixed(2)}px, 0)`, opacity: 1 },
+                { transform: `translate3d(0, ${fromOffsetY.toFixed(2)}px, 0)` },
+                { transform: 'translate3d(0, 0px, 0)' },
               ]
-            : buildDeckSettleKeyframes(fromOffsetY, targetOffsetY, 18, durationMs);
+            : buildDeckSettleKeyframes(fromOffsetY, 0, 16, durationMs);
 
       settleControllerRef.current?.settle({
-        el: currentCardRef.current,
+        el,
         fromOffsetY,
-        targetOffsetY,
+        targetOffsetY: 0,
         keyframes,
         durationMs,
-        easing: cfg.profile === 'full' ? 'linear' : 'ease-out',
+        easing: cfg.profile === 'full' ? 'linear' : 'cubic-bezier(0.22, 1, 0.36, 1)',
         resetTransforms,
         onDone,
         emitHaptic,
@@ -297,12 +303,10 @@ export const StackedDeckCard: React.FC<StackedDeckCardProps> = ({
       stateRef.current = next;
       setDeckState(next);
 
-      const height = viewportRef.current?.getBoundingClientRect().height || 66;
-      const incomingFromY = delta > 0 ? Math.min(28, height * 0.4) : -Math.min(28, height * 0.4);
-      applyDragTransforms(incomingFromY, height);
+      const nudgeFromY = delta > 0 ? 18 : -18;
+      liveOffsetYRef.current = nudgeFromY;
       runSettle(
-        incomingFromY,
-        0,
+        nudgeFromY,
         () => {
           const settled = deckTransition(stateRef.current, { type: 'SETTLE_COMPLETE' });
           stateRef.current = settled;
@@ -311,142 +315,216 @@ export const StackedDeckCard: React.FC<StackedDeckCardProps> = ({
         true
       );
     },
-    [applyDragTransforms, cancelSettle, runSettle]
+    [cancelSettle, runSettle]
   );
 
-  const startGesture = (source: 'touch' | 'pointer', id: number, x: number, y: number) => {
-    if (count <= 1) return;
-    const rectHeight = viewportRef.current?.getBoundingClientRect().height || 66;
-    gestureRef.current = {
-      source,
-      id,
-      startX: x,
-      startY: y,
-      lastY: y,
-      lastTime: performance.now(),
-      velocityY: 0,
-      axis: 'none',
-      cardHeight: Math.max(48, rectHeight),
-    };
-  };
+  const startGesture = useCallback(
+    (source: 'touch' | 'pointer', id: number, x: number, y: number) => {
+      const rectHeight = viewportRef.current?.getBoundingClientRect().height || 66;
+      gestureRef.current = {
+        source,
+        id,
+        startX: x,
+        startY: y,
+        lastY: y,
+        lastTime: performance.now(),
+        velocityY: 0,
+        axis: 'none',
+        cardHeight: Math.max(48, rectHeight),
+      };
+    },
+    []
+  );
 
-  const moveGesture = (
-    source: 'touch' | 'pointer',
-    id: number,
-    x: number,
-    y: number,
-    cancelNative: () => void
-  ) => {
-    const g = gestureRef.current;
-    if (!g || g.source !== source || g.id !== id) return;
+  const moveGesture = useCallback(
+    (
+      source: 'touch' | 'pointer',
+      id: number,
+      x: number,
+      y: number,
+      cancelNative: () => void
+    ) => {
+      const g = gestureRef.current;
+      if (!g || g.source !== source || g.id !== id) return;
 
-    const dx = x - g.startX;
-    const dy = y - g.startY;
-    const now = performance.now();
-    const dt = Math.max(1, now - g.lastTime);
-    g.velocityY = (y - g.lastY) / dt;
-    g.lastY = y;
-    g.lastTime = now;
+      const dx = x - g.startX;
+      const dy = y - g.startY;
+      const now = performance.now();
+      const dt = Math.max(1, now - g.lastTime);
+      g.velocityY = (y - g.lastY) / dt;
+      g.lastY = y;
+      g.lastTime = now;
 
-    if (g.axis === 'none') {
-      const locked = lockDeckAxis(dx, dy);
-      if (locked === 'none') return;
-      if (locked === 'horizontal') {
-        // Horizontal movement passes cleanly to Drawer close swipe
-        gestureRef.current = null;
+      if (g.axis === 'none') {
+        const locked = lockDeckAxis(dx, dy);
+        if (locked === 'none') return;
+        if (locked === 'horizontal') {
+          // Horizontal movement passes cleanly to Drawer close swipe
+          gestureRef.current = null;
+          return;
+        }
+        g.axis = 'vertical';
+        cancelSettle();
+        const cur = stateRef.current;
+        if (cur.count > 1) {
+          stateRef.current = deckTransition(cur, {
+            type: 'DRAG_START',
+            currentOffsetY: liveOffsetYRef.current,
+          });
+        }
+      }
+
+      if (g.axis === 'vertical') {
+        cancelNative();
+        const cur = stateRef.current;
+        if (cur.count > 1) {
+          stateRef.current = deckTransition(cur, {
+            type: 'DRAG_MOVE',
+            deltaY: dy,
+            cardHeightPx: g.cardHeight,
+          });
+        }
+        applyDragTransform(dy, cur.count);
+      }
+    },
+    [applyDragTransform, cancelSettle]
+  );
+
+  const endGesture = useCallback(
+    (source: 'touch' | 'pointer', id: number, y: number, cancelled: boolean) => {
+      const g = gestureRef.current;
+      if (!g || g.source !== source || g.id !== id) return;
+      gestureRef.current = null;
+
+      if (g.axis !== 'vertical') return;
+      const deltaY = y - g.startY;
+      if (Math.abs(deltaY) >= 12) {
+        suppressClickUntilRef.current = performance.now() + CLICK_SUPPRESS_MS;
+      }
+
+      if (cancelled) {
+        const cur = stateRef.current;
+        if (cur.count > 1) {
+          stateRef.current = deckTransition(cur, { type: 'DRAG_CANCEL' });
+        }
+        runSettle(
+          liveOffsetYRef.current,
+          () => {
+            const settled = deckTransition(stateRef.current, { type: 'SETTLE_COMPLETE' });
+            stateRef.current = settled;
+            setDeckState(settled);
+          },
+          false
+        );
         return;
       }
-      g.axis = 'vertical';
-      // Interrupt any mid-flight settle seamlessly from its live vertical offset
-      const liveY = liveOffsetYRef.current;
-      cancelSettle();
-      const dragState = deckTransition(stateRef.current, {
-        type: 'DRAG_START',
-        currentOffsetY: liveY,
-      });
-      stateRef.current = dragState;
-    }
 
-    if (g.axis === 'vertical') {
-      cancelNative();
       const cur = stateRef.current;
-      const clamped = clampDeckDragOffset(dy, cur.index, cur.count, g.cardHeight);
+      if (cur.count <= 1) {
+        runSettle(
+          liveOffsetYRef.current,
+          () => {
+            const settled = deckTransition(stateRef.current, { type: 'SETTLE_COMPLETE' });
+            stateRef.current = settled;
+            setDeckState(settled);
+          },
+          false
+        );
+        return;
+      }
+
+      const prevIdx = cur.index;
+      // Ensure >= 18 px vertical drags always swap responsively (matching the deck feel)
+      const effectiveDeltaY =
+        Math.abs(deltaY) >= SWIPE_SWAP_MIN_PX
+          ? Math.sign(deltaY) * Math.max(Math.abs(deltaY), g.cardHeight * 0.35)
+          : deltaY;
       const next = deckTransition(cur, {
-        type: 'DRAG_MOVE',
-        deltaY: dy,
+        type: 'DRAG_END',
+        deltaY: effectiveDeltaY,
+        velocityY: g.velocityY,
         cardHeightPx: g.cardHeight,
       });
+      const didSwap = next.index !== prevIdx;
+
       stateRef.current = next;
-      applyDragTransforms(clamped.offsetY, g.cardHeight);
-    }
-  };
+      setDeckState(next);
 
-  const endGesture = (source: 'touch' | 'pointer', id: number, y: number, cancelled: boolean) => {
-    const g = gestureRef.current;
-    if (!g || g.source !== source || g.id !== id) return;
-    gestureRef.current = null;
+      const fromOffsetY = didSwap
+        ? next.settleDirection > 0
+          ? 18
+          : -18
+        : liveOffsetYRef.current;
 
-    if (g.axis !== 'vertical') return;
-    suppressClickUntilRef.current = performance.now() + 260;
-
-    if (cancelled) {
-      const next = deckTransition(stateRef.current, { type: 'DRAG_CANCEL' });
-      stateRef.current = next;
       runSettle(
-        liveOffsetYRef.current,
-        0,
+        fromOffsetY,
         () => {
           const settled = deckTransition(stateRef.current, { type: 'SETTLE_COMPLETE' });
           stateRef.current = settled;
           setDeckState(settled);
         },
-        false
+        didSwap
       );
-      return;
-    }
+    },
+    [runSettle]
+  );
 
-    const deltaY = y - g.startY;
-    const prevIdx = stateRef.current.index;
-    const next = deckTransition(stateRef.current, {
-      type: 'DRAG_END',
-      deltaY,
-      velocityY: g.velocityY,
-      cardHeightPx: g.cardHeight,
-    });
-    const didSwap = next.index !== prevIdx;
+  // Attach native non-passive touch listeners so vertical drags reliably cancel outer sidebar scrolling
+  // while horizontal drags pass straight through to Drawer close-swipe.
+  useEffect(() => {
+    const el = viewportRef.current;
+    if (!el) return;
 
-    // Update index and counter immediately
-    stateRef.current = next;
-    setDeckState(next);
+    const handleTouchStart = (e: TouchEvent) => {
+      if (e.touches.length !== 1) return;
+      if ((e.target as Element | null)?.closest('[data-deck-controls="true"]')) return;
+      const t = e.touches[0];
+      startGesture('touch', t.identifier, t.clientX, t.clientY);
+    };
 
-    const incomingFromY = didSwap
-      ? next.settleDirection > 0
-        ? Math.min(28, g.cardHeight * 0.42)
-        : -Math.min(28, g.cardHeight * 0.42)
-      : liveOffsetYRef.current;
+    const handleTouchMove = (e: TouchEvent) => {
+      const g = gestureRef.current;
+      if (!g || g.source !== 'touch') return;
+      const t = Array.from(e.touches).find((item) => item.identifier === g.id);
+      if (!t) return;
+      moveGesture('touch', t.identifier, t.clientX, t.clientY, () => {
+        if (e.cancelable) e.preventDefault();
+        e.stopPropagation();
+      });
+    };
 
-    if (didSwap) {
-      applyDragTransforms(incomingFromY, g.cardHeight);
-    }
+    const handleTouchEnd = (e: TouchEvent) => {
+      const g = gestureRef.current;
+      if (!g || g.source !== 'touch') return;
+      const t = Array.from(e.changedTouches).find((item) => item.identifier === g.id);
+      endGesture('touch', g.id, t ? t.clientY : g.lastY, false);
+    };
 
-    runSettle(
-      incomingFromY,
-      0,
-      () => {
-        const settled = deckTransition(stateRef.current, { type: 'SETTLE_COMPLETE' });
-        stateRef.current = settled;
-        setDeckState(settled);
-      },
-      didSwap
-    );
-  };
+    const handleTouchCancel = () => {
+      const g = gestureRef.current;
+      if (!g || g.source !== 'touch') return;
+      endGesture('touch', g.id, g.lastY, true);
+    };
 
-  const borderClass = isReading ? 'border-emerald-500/35' : 'border-amber-400/40';
-  const tintBgClass = isReading ? 'bg-emerald-500/[0.04]' : 'bg-amber-400/[0.04]';
+    el.addEventListener('touchstart', handleTouchStart, { passive: true });
+    el.addEventListener('touchmove', handleTouchMove, { passive: false });
+    el.addEventListener('touchend', handleTouchEnd, { passive: true });
+    el.addEventListener('touchcancel', handleTouchCancel, { passive: true });
+
+    return () => {
+      el.removeEventListener('touchstart', handleTouchStart);
+      el.removeEventListener('touchmove', handleTouchMove);
+      el.removeEventListener('touchend', handleTouchEnd);
+      el.removeEventListener('touchcancel', handleTouchCancel);
+    };
+  }, [count, startGesture, moveGesture, endGesture]);
+
+  const borderClass = isReading ? 'border-emerald-500/40' : 'border-amber-400/45';
+  const tintOverlayClass = isReading ? 'bg-emerald-500/[0.06]' : 'bg-amber-400/[0.06]';
   const dividerClass = isReading ? 'border-emerald-500/20' : 'border-amber-400/25';
   const peekClass = isReading
-    ? 'border-emerald-500/30 bg-emerald-500/[0.07]'
-    : 'border-amber-400/30 bg-amber-400/[0.07]';
+    ? 'border-emerald-500/30 bg-emerald-500/[0.08]'
+    : 'border-amber-400/30 bg-amber-400/[0.08]';
   const chevronHover = isReading
     ? 'hover:text-emerald-500 hover:bg-emerald-500/10'
     : 'hover:text-amber-500 hover:bg-amber-500/10';
@@ -474,17 +552,28 @@ export const StackedDeckCard: React.FC<StackedDeckCardProps> = ({
     );
   }
 
-  const { prevIndex, currentIndex, nextIndex } = getDeckNeighbors(deckState.index, count);
+  const { currentIndex, nextIndex } = getDeckNeighbors(deckState.index, count);
   const currentBook = books[currentIndex];
-  const prevBook = prevIndex !== null ? books[prevIndex] : null;
   const nextBook = nextIndex !== null ? books[nextIndex] : null;
 
   return (
     <div
-      className="relative"
+      className={`relative ${count > 1 ? 'pb-1' : ''}`}
       data-stacked-deck="true"
       data-deck-variant={variant}
     >
+      {/* Hidden preload for next cover so swaps feel instant with zero ghosted text bleed */}
+      {nextBook && <SilentCoverPreload book={nextBook} fallbackIcon={fallbackIcon} />}
+
+      {/* Clean decorative back-deck peek edge (no overlapping text!) */}
+      {count > 1 && (
+        <div
+          aria-hidden="true"
+          className={`pointer-events-none absolute inset-x-2.5 bottom-0 h-3 rounded-b-[16px] border ${peekClass} z-0`}
+        />
+      )}
+
+      {/* Opaque foreground swipeable card */}
       <div
         ref={viewportRef}
         tabIndex={count > 1 ? 0 : undefined}
@@ -505,32 +594,6 @@ export const StackedDeckCard: React.FC<StackedDeckCardProps> = ({
             e.preventDefault();
             e.stopPropagation();
           }
-        }}
-        onTouchStart={(e) => {
-          if (e.touches.length !== 1) return;
-          if ((e.target as Element | null)?.closest('[data-deck-controls="true"]')) return;
-          const t = e.touches[0];
-          startGesture('touch', t.identifier, t.clientX, t.clientY);
-        }}
-        onTouchMove={(e) => {
-          const g = gestureRef.current;
-          if (!g || g.source !== 'touch') return;
-          const t = Array.from(e.touches).find((item) => item.identifier === g.id);
-          if (!t) return;
-          moveGesture('touch', t.identifier, t.clientX, t.clientY, () => {
-            if (e.cancelable) e.preventDefault();
-          });
-        }}
-        onTouchEnd={(e) => {
-          const g = gestureRef.current;
-          if (!g || g.source !== 'touch') return;
-          const t = Array.from(e.changedTouches).find((item) => item.identifier === g.id);
-          endGesture('touch', g.id, t ? t.clientY : g.lastY, false);
-        }}
-        onTouchCancel={() => {
-          const g = gestureRef.current;
-          if (!g || g.source !== 'touch') return;
-          endGesture('touch', g.id, g.lastY, true);
         }}
         onPointerDown={(e) => {
           if (e.pointerType === 'touch' || (e.pointerType === 'mouse' && e.button !== 0)) return;
@@ -564,111 +627,69 @@ export const StackedDeckCard: React.FC<StackedDeckCardProps> = ({
           } catch {}
           endGesture('pointer', e.pointerId, e.clientY, true);
         }}
-        className={`relative z-10 h-[66px] rounded-[18px] bg-[var(--surface)] border ${borderClass} overflow-hidden touch-pan-x outline-none focus-visible:ring-2 focus-visible:ring-[var(--amber)]`}
+        className="relative z-10 h-[66px] touch-pan-x outline-none focus-visible:ring-2 focus-visible:ring-[var(--amber)] rounded-[18px]"
       >
-        {/* Previous card underneath (only rendered when available; max 3 DOM cards total) */}
-        {prevBook && (
-          <div
-            ref={prevCardRef}
-            aria-hidden="true"
-            data-deck-slot="prev"
-            style={{ opacity: 0, transform: 'scale(0.92)' }}
-            className={`absolute inset-0 flex items-center pl-2.5 pr-12 ${tintBgClass} pointer-events-none will-change-[transform,opacity]`}
-          >
-            <CardFace
-              book={prevBook}
-              variant={variant}
-              title={title}
-              count={count}
-              lazyCover={true}
-              fallbackIcon={fallbackIcon}
-              onTap={() => {}}
-            />
-          </div>
-        )}
-
-        {/* Next card underneath (lazy-loaded cover) */}
-        {nextBook && (
-          <div
-            ref={nextCardRef}
-            aria-hidden="true"
-            data-deck-slot="next"
-            style={{ opacity: 0, transform: 'scale(0.92)' }}
-            className={`absolute inset-0 flex items-center pl-2.5 pr-12 ${tintBgClass} pointer-events-none will-change-[transform,opacity]`}
-          >
-            <CardFace
-              book={nextBook}
-              variant={variant}
-              title={title}
-              count={count}
-              lazyCover={true}
-              fallbackIcon={fallbackIcon}
-              onTap={() => {}}
-            />
-          </div>
-        )}
-
-        {/* Active front card (moves 1:1 with thumb translateY) */}
         <div
           ref={currentCardRef}
           data-deck-slot="current"
-          className={`absolute inset-0 flex items-center px-2.5 ${count > 1 ? 'pr-12' : ''} ${tintBgClass} will-change-[transform,opacity]`}
+          className={`relative h-full w-full rounded-[18px] bg-[var(--surface)] border ${borderClass} overflow-hidden flex items-center will-change-transform shadow-2xs`}
         >
-          <CardFace
-            book={currentBook}
-            variant={variant}
-            title={title}
-            count={count}
-            lazyCover={false}
-            fallbackIcon={fallbackIcon}
-            onTap={() => onSelectBook(currentBook)}
-          />
-        </div>
-
-        {/* Fixed right-edge chevron controls & instant counter */}
-        {count > 1 && (
+          {/* Subtle tonal surface tint over opaque var(--surface) */}
           <div
-            data-deck-controls="true"
-            className={`absolute right-0 inset-y-0 w-11 flex flex-col items-center justify-center border-l ${dividerClass} bg-[var(--surface)]/95 z-20`}
-          >
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                stepDeck(-1, true);
-              }}
-              aria-label={isReading ? 'Previous reading book' : 'Previous favorite book'}
-              className={`p-0.5 rounded-md text-[var(--text3)] ${chevronHover} transition-colors cursor-pointer`}
-            >
-              <ChevronUp className="w-3.5 h-3.5" />
-            </button>
-            <span
-              data-deck-counter="true"
-              className="text-[10px] font-bold font-mono tabular-nums text-[var(--text2)] leading-none my-0.5"
-            >
-              {formatDeckCounter(currentIndex, count)}
-            </span>
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                stepDeck(1, true);
-              }}
-              aria-label={isReading ? 'Next reading book' : 'Next favorite book'}
-              className={`p-0.5 rounded-md text-[var(--text3)] ${chevronHover} transition-colors cursor-pointer`}
-            >
-              <ChevronDown className="w-3.5 h-3.5" />
-            </button>
-          </div>
-        )}
-      </div>
+            aria-hidden="true"
+            className={`pointer-events-none absolute inset-0 ${tintOverlayClass}`}
+          />
 
-      {count > 1 && (
-        <div
-          aria-hidden="true"
-          className={`mx-3 h-1 -mt-px rounded-b-lg border-x border-b ${peekClass}`}
-        />
-      )}
+          <div className={`relative z-10 flex items-center flex-1 min-w-0 px-2.5 ${count > 1 ? 'pr-1' : ''}`}>
+            <CardFace
+              book={currentBook}
+              variant={variant}
+              title={title}
+              count={count}
+              lazyCover={false}
+              fallbackIcon={fallbackIcon}
+              onTap={() => onSelectBook(currentBook)}
+            />
+          </div>
+
+          {/* Fixed right-edge chevron controls & instant counter */}
+          {count > 1 && (
+            <div
+              data-deck-controls="true"
+              className={`relative z-20 shrink-0 w-11 h-full flex flex-col items-center justify-center border-l ${dividerClass} bg-[var(--surface)]`}
+            >
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  stepDeck(-1, true);
+                }}
+                aria-label={isReading ? 'Previous reading book' : 'Previous favorite book'}
+                className={`p-0.5 rounded-md text-[var(--text3)] ${chevronHover} transition-colors cursor-pointer`}
+              >
+                <ChevronUp className="w-3.5 h-3.5" />
+              </button>
+              <span
+                data-deck-counter="true"
+                className="text-[10px] font-bold font-mono tabular-nums text-[var(--text2)] leading-none my-0.5"
+              >
+                {formatDeckCounter(currentIndex, count)}
+              </span>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  stepDeck(1, true);
+                }}
+                aria-label={isReading ? 'Next reading book' : 'Next favorite book'}
+                className={`p-0.5 rounded-md text-[var(--text3)] ${chevronHover} transition-colors cursor-pointer`}
+              >
+                <ChevronDown className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
+        </div>
+      </div>
     </div>
   );
 };
