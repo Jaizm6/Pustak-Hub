@@ -19,7 +19,7 @@ export function resolveSearchViewTransition(params: {
   const { currentViewMode, preSearchViewMode, hasActiveSearchOrFilter, currentFilter } = params;
 
   if (hasActiveSearchOrFilter) {
-    if (currentViewMode === 'shelves' || currentViewMode === 'hubs') {
+    if (currentViewMode === 'shelves' || currentViewMode === 'hubs' || currentViewMode === 'dashboard') {
       return {
         viewMode: 'grid',
         preSearchViewMode: preSearchViewMode ?? currentViewMode,

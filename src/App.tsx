@@ -104,6 +104,7 @@ import {
   Edit2,
   Tag,
   LayoutGrid,
+  LayoutDashboard,
   Library,
   List,
   Users,
@@ -159,6 +160,12 @@ import {
 } from './utils/preloadChunks';
 import { WorkspacePage, WorkspaceViewport } from './utils/bottomTabNav';
 import { resolveSearchViewTransition } from './utils/librarySearch';
+import {
+  loadDashboardSettings,
+  saveDashboardSettings,
+  type DashboardSettings,
+} from './utils/dashboardSettings';
+import { backfillReadingActivityOnce, loadReadingActivity } from './utils/readingActivity';
 
 // Lazy-loaded heavy modals, sheets & dedicated pages (excluded from initial JS bundle)
 const AddBookModal = lazy(() => preloadAddBookModal().then((m) => ({ default: m.AddBookModal })));
@@ -168,6 +175,7 @@ const UpdateProgressSheet = lazy(() => import('./components/UpdateProgressSheet'
 const AddLinkSheet = lazy(() => import('./components/AddLinkSheet').then((m) => ({ default: m.AddLinkSheet })));
 const ViewMenuSheet = lazy(() => import('./components/ViewMenuSheet').then((m) => ({ default: m.ViewMenuSheet })));
 const AuthorSeriesHubsView = lazy(() => import('./components/AuthorSeriesHubsView').then((m) => ({ default: m.AuthorSeriesHubsView })));
+const DashboardView = lazy(() => import('./components/DashboardView').then((m) => ({ default: m.DashboardView })));
 const UnifiedSyncBackupCoordinator = lazy(() => import('./components/UnifiedSyncBackupCoordinator').then((m) => ({ default: m.UnifiedSyncBackupCoordinator })));
 const ReadingGoalsModal = lazy(() => import('./components/ReadingGoalsModal').then((m) => ({ default: m.ReadingGoalsModal })));
 const SettingsModal = lazy(() => import('./components/SettingsModal').then((m) => ({ default: m.SettingsModal })));
@@ -231,7 +239,16 @@ function PustakHubAppContent() {
   const [currentFilter, setCurrentFilter] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const deferredSearchQuery = useDeferredValue(searchQuery);
-  const [viewMode, setViewMode] = useState<LibraryViewMode>('shelves');
+  const [dashboardSettings, setDashboardSettings] = useState<DashboardSettings>(() =>
+    loadDashboardSettings()
+  );
+  const handleDashboardSettingsChange = useCallback((next: DashboardSettings) => {
+    setDashboardSettings(next);
+    saveDashboardSettings(next);
+  }, []);
+  const [viewMode, setViewMode] = useState<LibraryViewMode>(() =>
+    loadDashboardSettings().openOnDashboard ? 'dashboard' : 'shelves'
+  );
   const [sortBy, setSortBy] = useState<string>('added');
   const [navHistory, setNavHistory] = useState<
     Array<{
@@ -617,6 +634,33 @@ function PustakHubAppContent() {
       .catch(() => {});
     return () => {
       active = false;
+    };
+  }, []);
+
+  // Load reading_activity store & run one-time non-destructive backfill on idle
+  useEffect(() => {
+    let active = true;
+    let timerId: number | null = null;
+    void loadReadingActivity()
+      .then(() => {
+        if (!active) return;
+        const runBackfill = () => {
+          if (!active) return;
+          void backfillReadingActivityOnce(latestLibraryStateRef.current.books).catch(() => {});
+        };
+        const w = window as Window & {
+          requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+        };
+        if (typeof w.requestIdleCallback === 'function') {
+          w.requestIdleCallback(runBackfill, { timeout: 2500 });
+        } else {
+          timerId = window.setTimeout(runBackfill, 1200);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+      if (timerId !== null) window.clearTimeout(timerId);
     };
   }, []);
 
@@ -1120,7 +1164,7 @@ function PustakHubAppContent() {
   );
 
   const handleViewModeChange = useCallback((nextMode: LibraryViewMode) => {
-    if (nextMode === 'shelves' || nextMode === 'hubs') {
+    if (nextMode === 'shelves' || nextMode === 'hubs' || nextMode === 'dashboard') {
       preSearchViewModeRef.current = null;
     }
     if (nextMode === navStateRef.current.viewMode) return;
@@ -1144,7 +1188,7 @@ function PustakHubAppContent() {
       setCurrentFilter(filter);
       if (nextViewMode) {
         setViewMode(nextViewMode);
-      } else if (snap.viewMode === 'shelves' || snap.viewMode === 'hubs') {
+      } else if (snap.viewMode === 'shelves' || snap.viewMode === 'hubs' || snap.viewMode === 'dashboard') {
         setViewMode('grid');
       }
     });
@@ -2836,18 +2880,18 @@ function PustakHubAppContent() {
                 { id: 'paused', label: 'On Hold', count: counts['paused'] || 0 },
                 { id: 'favorites', label: 'Favorites', count: counts['favorites'] || 0 },
               ].map((tab) => {
-                const isActive = currentFilter === tab.id && viewMode !== 'shelves';
+                const isActive = currentFilter === tab.id && viewMode !== 'shelves' && viewMode !== 'dashboard';
                 return (
                   <button
                     key={tab.id}
                     type="button"
                     onClick={() => {
-                      if (currentFilter !== tab.id || viewMode === 'shelves' || viewMode === 'hubs') {
+                      if (currentFilter !== tab.id || viewMode === 'shelves' || viewMode === 'hubs' || viewMode === 'dashboard') {
                         pushNavSnapshot();
                       }
                       startTransition(() => {
                         setCurrentFilter(tab.id);
-                        if (viewMode === 'shelves' || viewMode === 'hubs') {
+                        if (viewMode === 'shelves' || viewMode === 'hubs' || viewMode === 'dashboard') {
                           setViewMode('grid');
                         }
                       });
@@ -2886,6 +2930,7 @@ function PustakHubAppContent() {
               title={`View: ${viewMode} — Tap to choose`}
               className="sm:hidden m3-press min-w-[44px] min-h-[44px] px-2 rounded-[var(--rad-md,12px)] bg-[var(--surface)] border border-[var(--border)] text-[var(--amber)] flex items-center justify-center gap-1 shrink-0 cursor-pointer"
             >
+              {viewMode === 'dashboard' && <LayoutDashboard className="w-4 h-4" />}
               {viewMode === 'shelves' && <Library className="w-4 h-4" />}
               {viewMode === 'grid' && <LayoutGrid className="w-4 h-4" />}
               {viewMode === 'list' && <List className="w-4 h-4" />}
@@ -2895,10 +2940,11 @@ function PustakHubAppContent() {
               </span>
             </button>
 
-            {/* Tablet/Desktop (sm+): 4-Mode Layout Switcher on the same row */}
+            {/* Tablet/Desktop (sm+): 5-Mode Layout Switcher on the same row */}
             <div className="hidden sm:flex items-center gap-0.5 bg-[var(--surface)] border border-[var(--border)] px-0.5 rounded-[var(--rad-md,12px)] shrink-0">
               {(
                 [
+                  { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
                   { id: 'shelves', label: 'Shelves', icon: Library },
                   { id: 'grid', label: 'Poster', icon: LayoutGrid },
                   { id: 'list', label: 'List', icon: List },
@@ -2959,7 +3005,7 @@ function PustakHubAppContent() {
           )}
 
           {/* Books List / Poster Grid / Tactile Shelves / Author-Series Hubs */}
-          {isSeedingLibrary && filteredBooks.length === 0 && viewMode !== 'shelves' && viewMode !== 'hubs' ? (
+          {isSeedingLibrary && filteredBooks.length === 0 && viewMode !== 'shelves' && viewMode !== 'hubs' && viewMode !== 'dashboard' ? (
             <div className="grid grid-cols-[repeat(auto-fill,minmax(84px,1fr))] sm:grid-cols-[repeat(auto-fill,minmax(98px,1fr))] lg:grid-cols-[repeat(auto-fill,minmax(106px,1fr))] gap-x-2.5 gap-y-3.5 sm:gap-x-3 sm:gap-y-4">
               {Array.from({ length: 16 }).map((_, i) => (
                 <div key={i} className="space-y-1.5">
@@ -2970,6 +3016,7 @@ function PustakHubAppContent() {
               ))}
             </div>
           ) : filteredBooks.length === 0 &&
+            viewMode !== 'dashboard' &&
             (searchQuery.trim().length > 0 ||
               activeFilterCount > 0 ||
               currentFilter !== 'all' ||
@@ -3087,6 +3134,21 @@ function PustakHubAppContent() {
                 </div>
               )}
             </div>
+          ) : viewMode === 'dashboard' ? (
+            <Suspense fallback={null}>
+              <DashboardView
+                books={activeBooks}
+                readingGoal={readingGoal}
+                settings={dashboardSettings}
+                onSettingsChange={handleDashboardSettingsChange}
+                onSelectBook={handleSelectBook}
+                onUpdateBook={handleSaveBook}
+                onOpenGoalsModal={() => setIsGoalModalOpen(true)}
+                onOpenInsightsModal={() => setIsInsightsOpen(true)}
+                onSeeAllReading={() => handleSelectFilter('reading', 'grid')}
+                showToast={showToast}
+              />
+            </Suspense>
           ) : viewMode === 'shelves' ? (
             <BookshelvesView
               books={filteredBooks}
@@ -3565,6 +3627,10 @@ function PustakHubAppContent() {
               onThemeChange={setTheme}
               densityMode={densityMode}
               onDensityChange={setDensityMode}
+              openOnDashboard={dashboardSettings.openOnDashboard}
+              onOpenOnDashboardChange={(enabled) =>
+                handleDashboardSettingsChange({ ...dashboardSettings, openOnDashboard: enabled })
+              }
               appLogoId={appLogoId}
               onAppLogoChange={setAppLogoId}
               showToast={showToast}

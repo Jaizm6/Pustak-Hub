@@ -1,6 +1,6 @@
 import React from 'react';
 import { createPortal } from 'react-dom';
-import { Check, LayoutGrid, Library, List, Users, X } from 'lucide-react';
+import { Check, LayoutDashboard, LayoutGrid, Library, List, Users, X } from 'lucide-react';
 import type { LibraryViewMode } from './Topbar';
 import { BottomSheet } from './BottomSheet';
 
@@ -17,6 +17,7 @@ const VIEW_OPTIONS: Array<{
   description: string;
   icon: React.ComponentType<{ className?: string }>;
 }> = [
+  { id: 'dashboard', label: 'Dashboard', description: 'Reading streak, pace, picks & activity', icon: LayoutDashboard },
   { id: 'shelves', label: 'Shelves', description: 'Grouped wooden reading shelves', icon: Library },
   { id: 'grid', label: 'Poster', description: 'Compact 5:7 cover grid', icon: LayoutGrid },
   { id: 'list', label: 'List', description: 'Dense rows with status & progress', icon: List },

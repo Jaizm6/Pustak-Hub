@@ -1,22 +1,26 @@
 /**
  * IndexedDB storage engine for the Pustak-Hub library (one record per item).
  * Stores:
- *   - books   (keyPath: 'id')
- *   - shelves (keyPath: 'id')
- *   - vocab   (keyPath: 'id')
- *   - meta    (keyPath: 'key')
+ *   - books            (keyPath: 'id')
+ *   - shelves          (keyPath: 'id')
+ *   - vocab            (keyPath: 'id')
+ *   - meta             (keyPath: 'key')
+ *   - reading_activity (keyPath: 'date') [v2]
  */
+
+import type { ReadingActivityEntry } from '../types/book';
 
 export type LibraryStoreName = 'books' | 'shelves' | 'vocab';
 
 export const LIBRARY_DB_NAME = 'pustak_library_db_v1';
-export const LIBRARY_DB_VERSION = 1;
+export const LIBRARY_DB_VERSION = 2;
 
 export const LIBRARY_STORES = {
   BOOKS: 'books' as const,
   SHELVES: 'shelves' as const,
   VOCAB: 'vocab' as const,
   META: 'meta' as const,
+  READING_ACTIVITY: 'reading_activity' as const,
 };
 
 export interface LibraryMetaFlags {
@@ -41,6 +45,7 @@ export interface LibraryStorageMetrics {
   booksCount: number;
   shelvesCount: number;
   vocabCount: number;
+  readingActivityCount?: number;
   totalRecords: number;
   totalBytes: number;
 }
@@ -81,6 +86,9 @@ export function openLibraryDb(): Promise<IDBDatabase> {
       }
       if (!db.objectStoreNames.contains(LIBRARY_STORES.META)) {
         db.createObjectStore(LIBRARY_STORES.META, { keyPath: 'key' });
+      }
+      if (!db.objectStoreNames.contains(LIBRARY_STORES.READING_ACTIVITY)) {
+        db.createObjectStore(LIBRARY_STORES.READING_ACTIVITY, { keyPath: 'date' });
       }
     };
     request.onsuccess = () => resolve(request.result);
@@ -232,11 +240,105 @@ export async function idbSetMeta<T extends { key: string }>(record: T): Promise<
   );
 }
 
+export async function idbGetAllReadingActivity(): Promise<ReadingActivityEntry[]> {
+  return withDb(
+    (db) =>
+      new Promise<ReadingActivityEntry[]>((resolve, reject) => {
+        if (!db.objectStoreNames.contains(LIBRARY_STORES.READING_ACTIVITY)) {
+          resolve([]);
+          return;
+        }
+        const tx = db.transaction(LIBRARY_STORES.READING_ACTIVITY, 'readonly');
+        const req = tx.objectStore(LIBRARY_STORES.READING_ACTIVITY).getAll();
+        req.onsuccess = () =>
+          resolve(Array.isArray(req.result) ? (req.result as ReadingActivityEntry[]) : []);
+        req.onerror = () => reject(req.error || new Error('Failed reading reading_activity'));
+      })
+  );
+}
+
+export async function idbGetReadingActivity(date: string): Promise<ReadingActivityEntry | null> {
+  return withDb(
+    (db) =>
+      new Promise<ReadingActivityEntry | null>((resolve, reject) => {
+        if (!db.objectStoreNames.contains(LIBRARY_STORES.READING_ACTIVITY)) {
+          resolve(null);
+          return;
+        }
+        const tx = db.transaction(LIBRARY_STORES.READING_ACTIVITY, 'readonly');
+        const req = tx.objectStore(LIBRARY_STORES.READING_ACTIVITY).get(date);
+        req.onsuccess = () => resolve((req.result as ReadingActivityEntry | undefined) ?? null);
+        req.onerror = () => reject(req.error || new Error(`Failed reading reading_activity:${date}`));
+      })
+  );
+}
+
+export async function idbPutReadingActivity(entry: ReadingActivityEntry): Promise<void> {
+  await withDb(
+    (db) =>
+      new Promise<void>((resolve, reject) => {
+        const tx = db.transaction(LIBRARY_STORES.READING_ACTIVITY, 'readwrite');
+        tx.objectStore(LIBRARY_STORES.READING_ACTIVITY).put(entry);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error || new Error(`Failed writing reading_activity:${entry.date}`));
+        tx.onabort = () => reject(tx.error || new Error(`Aborted writing reading_activity:${entry.date}`));
+      })
+  );
+}
+
+export async function idbDeleteReadingActivity(date: string): Promise<void> {
+  await withDb(
+    (db) =>
+      new Promise<void>((resolve, reject) => {
+        const tx = db.transaction(LIBRARY_STORES.READING_ACTIVITY, 'readwrite');
+        tx.objectStore(LIBRARY_STORES.READING_ACTIVITY).delete(date);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error || new Error(`Failed deleting reading_activity:${date}`));
+        tx.onabort = () => reject(tx.error || new Error(`Aborted deleting reading_activity:${date}`));
+      })
+  );
+}
+
+export async function idbPutAllReadingActivity(entries: ReadingActivityEntry[]): Promise<void> {
+  if (entries.length === 0) return;
+  await withDb(
+    (db) =>
+      new Promise<void>((resolve, reject) => {
+        const tx = db.transaction(LIBRARY_STORES.READING_ACTIVITY, 'readwrite');
+        const store = tx.objectStore(LIBRARY_STORES.READING_ACTIVITY);
+        for (const entry of entries) {
+          store.put(entry);
+        }
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error || new Error('Failed writing reading_activity batch'));
+        tx.onabort = () => reject(tx.error || new Error('Aborted writing reading_activity batch'));
+      })
+  );
+}
+
+export async function idbReplaceAllReadingActivity(entries: ReadingActivityEntry[]): Promise<void> {
+  await withDb(
+    (db) =>
+      new Promise<void>((resolve, reject) => {
+        const tx = db.transaction(LIBRARY_STORES.READING_ACTIVITY, 'readwrite');
+        const store = tx.objectStore(LIBRARY_STORES.READING_ACTIVITY);
+        store.clear();
+        for (const entry of entries) {
+          store.put(entry);
+        }
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error || new Error('Failed replacing reading_activity'));
+        tx.onabort = () => reject(tx.error || new Error('Aborted replacing reading_activity'));
+      })
+  );
+}
+
 export async function idbMeasureLibraryStorage(): Promise<LibraryStorageMetrics> {
-  const [books, shelves, vocab] = await Promise.all([
+  const [books, shelves, vocab, readingActivity] = await Promise.all([
     idbGetAllRecords<unknown>('books'),
     idbGetAllRecords<unknown>('shelves'),
     idbGetAllRecords<unknown>('vocab'),
+    idbGetAllReadingActivity().catch(() => [] as ReadingActivityEntry[]),
   ]);
   const measureBytes = (arr: unknown[]): number => {
     let total = 0;
@@ -251,7 +353,8 @@ export async function idbMeasureLibraryStorage(): Promise<LibraryStorageMetrics>
     booksCount: books.length,
     shelvesCount: shelves.length,
     vocabCount: vocab.length,
+    readingActivityCount: readingActivity.length,
     totalRecords: books.length + shelves.length + vocab.length,
-    totalBytes: measureBytes(books) + measureBytes(shelves) + measureBytes(vocab),
+    totalBytes: measureBytes(books) + measureBytes(shelves) + measureBytes(vocab) + measureBytes(readingActivity),
   };
 }

@@ -1,4 +1,4 @@
-import { Book, ReadingGoal, Shelf, ThemeMode, VocabWord } from './book';
+import { Book, ReadingActivityEntry, ReadingGoal, Shelf, ThemeMode, VocabWord } from './book';
 
 export type SyncProviderId =
   | 'gdrive'
@@ -119,6 +119,7 @@ export interface PustakSyncPayload {
   theme?: ThemeMode;
   appLogoId?: string;
   conflicts?: SyncConflictRecord[];
+  readingActivity?: ReadingActivityEntry[];
 }
 
 export interface ProReceipt {

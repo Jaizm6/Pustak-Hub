@@ -73,6 +73,21 @@ export interface ProgressLogEntry {
   status: BookStatus;
 }
 
+export interface ReadingActivityEntry {
+  /** Local calendar date YYYY-MM-DD (device local time). */
+  date: string;
+  /** Positive pages read recorded on this local date. */
+  pages: number;
+  /** Unique book IDs updated or finished on this local date. */
+  bookIds: string[];
+  /** Unique book IDs finished on this local date. */
+  finishedIds: string[];
+  /** Epoch ms when this day's entry was last updated. */
+  updatedAt: number;
+  /** True for entries created by the one-time backfill migration. */
+  estimated?: boolean;
+}
+
 export interface BookSource {
   id: string;
   title: string;

@@ -12,6 +12,7 @@ import {
 } from './storage';
 import { getBookCover, getCachedBookCover, inspectBookAssetsReadOnly } from './fileStore';
 import { loadProviderStatuses } from './syncStorage';
+import { getReadingActivityList, isValidLocalDateKey } from './readingActivity';
 
 export type HealthLineStatus = 'PASS' | 'WARN' | 'FAIL';
 
@@ -50,6 +51,8 @@ export interface HealthCheckData {
     vocab: number;
     quotes: number;
     notes: number;
+    readingActivityDays?: number;
+    invalidActivityKeys?: number;
   };
   integrity: {
     duplicateBookIds: number;
@@ -158,11 +161,23 @@ export function buildLibraryHealthReport(data: HealthCheckData): HealthCheckRepo
   }
 
   // 2. Counts
+  const activitySuffix =
+    typeof data.counts.readingActivityDays === 'number'
+      ? `, activityDays=${data.counts.readingActivityDays}`
+      : '';
   push(
     'PASS',
     'Counts',
-    `liveBooks=${data.counts.liveBooks}, binned=${data.counts.binnedBooks}, purged=${data.counts.purgedBooks}, shelves=${data.counts.shelves}, vocab=${data.counts.vocab}, quotes=${data.counts.quotes}, notes=${data.counts.notes}`
+    `liveBooks=${data.counts.liveBooks}, binned=${data.counts.binnedBooks}, purged=${data.counts.purgedBooks}, shelves=${data.counts.shelves}, vocab=${data.counts.vocab}, quotes=${data.counts.quotes}, notes=${data.counts.notes}${activitySuffix}`
   );
+  if (typeof data.counts.readingActivityDays === 'number') {
+    const badKeys = data.counts.invalidActivityKeys ?? 0;
+    push(
+      badKeys === 0 ? 'PASS' : 'WARN',
+      'ReadingActivity',
+      `days=${data.counts.readingActivityDays}, invalidKeys=${badKeys}`
+    );
+  }
 
   // 3. Integrity
   const totalDups =
@@ -574,6 +589,20 @@ export async function runLibraryHealthCheck(): Promise<HealthCheckReport> {
     };
   });
 
+  // Reading activity days check (read-only)
+  let readingActivityDays = 0;
+  let invalidActivityKeys = 0;
+  try {
+    const activityRows =
+      backend === 'indexeddb' && libraryDb.isLibraryIdbAvailable()
+        ? await libraryDb.idbGetAllReadingActivity()
+        : getReadingActivityList();
+    readingActivityDays = activityRows.length;
+    for (const row of activityRows) {
+      if (!isValidLocalDateKey(row?.date)) invalidActivityKeys += 1;
+    }
+  } catch {}
+
   return buildLibraryHealthReport({
     checkedAtIso,
     backend,
@@ -587,6 +616,8 @@ export async function runLibraryHealthCheck(): Promise<HealthCheckReport> {
       vocab: liveVocab.length,
       quotes,
       notes,
+      readingActivityDays,
+      invalidActivityKeys,
     },
     integrity: {
       duplicateBookIds,

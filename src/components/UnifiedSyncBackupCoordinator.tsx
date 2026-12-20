@@ -21,6 +21,7 @@ import {
   ensureShelfTimestamp,
   ensureVocabTimestamp,
 } from '../utils/syncMerge';
+import { getReadingActivityList } from '../utils/readingActivity';
 import {
   BACKGROUND_SYNC_MIN_INTERVAL_MS,
   formatShortRelativeSyncTime,
@@ -142,6 +143,7 @@ export const UnifiedSyncBackupCoordinator: React.FC<CoordinatorProps> = ({
       shelves: s.shelves.map((shelf) => ensureShelfTimestamp(shelf)),
       vocabWords: s.vocabWords.map((v) => ensureVocabTimestamp(v)),
       readingGoal: s.readingGoal,
+      readingActivity: getReadingActivityList(),
       theme: s.theme,
       appLogoId: s.appLogoId,
     };

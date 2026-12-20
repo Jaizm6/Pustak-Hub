@@ -13,10 +13,11 @@ import {
   User as UserIcon,
   Quote as QuoteIcon,
   Library,
+  LayoutDashboard,
 } from 'lucide-react';
 import { PushtakLogo, PushtakBrandWordmark } from './PushtakLogo';
 
-export type LibraryViewMode = 'shelves' | 'grid' | 'list' | 'hubs';
+export type LibraryViewMode = 'dashboard' | 'shelves' | 'grid' | 'list' | 'hubs';
 
 interface TopbarProps {
   title: string;
@@ -213,7 +214,7 @@ export const Topbar: React.FC<TopbarProps> = memo(({
         {/* View cycle kept on md+ only to eliminate duplicate view toolbar on mobile */}
         <button
           onClick={() => {
-            const order: LibraryViewMode[] = ['shelves', 'grid', 'list', 'hubs'];
+            const order: LibraryViewMode[] = ['dashboard', 'shelves', 'grid', 'list', 'hubs'];
             const next = order[(order.indexOf(viewMode) + 1) % order.length];
             onViewModeChange(next);
           }}
@@ -221,6 +222,7 @@ export const Topbar: React.FC<TopbarProps> = memo(({
           aria-label="Cycle Library View Mode"
           className="hidden md:flex m3-press min-w-[44px] min-h-[44px] w-11 h-11 rounded-full text-[var(--text2)] hover:text-[var(--amber)] hover:bg-[var(--surface2)] items-center justify-center transition-colors cursor-pointer shrink-0"
         >
+          {viewMode === 'dashboard' && <LayoutDashboard className="w-[18px] h-[18px]" />}
           {viewMode === 'shelves' && <Library className="w-[18px] h-[18px]" />}
           {viewMode === 'grid' && <LayoutGrid className="w-[18px] h-[18px]" />}
           {viewMode === 'list' && <List className="w-[18px] h-[18px]" />}

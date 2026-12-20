@@ -38,6 +38,11 @@ import { formatSyncStatusSummary } from '../utils/backgroundSyncThrottle';
 import { loadProviderStatuses, loadSyncRules } from '../utils/syncStorage';
 import { getGoogleNeedsReconnect } from '../lib/googleOAuth';
 import {
+  getReadingActivityList,
+  mergeAndPersistReadingActivity,
+  parseLibraryBackupPayload,
+} from '../utils/readingActivity';
+import {
   getLibraryStorageMetrics,
   getLibraryStorageMetricsSync,
   getStoragePersistenceStatus,
@@ -123,6 +128,8 @@ interface SettingsModalProps {
   onMergeDuplicates?: (keepId: string, mergeIds: string[]) => Promise<void> | void;
   densityMode?: DensityMode;
   onDensityChange?: (mode: DensityMode) => void;
+  openOnDashboard?: boolean;
+  onOpenOnDashboardChange?: (enabled: boolean) => void;
 }
 
 interface SettingsRowDef {
@@ -495,6 +502,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onMergeDuplicates,
   densityMode = 'compact',
   onDensityChange,
+  openOnDashboard = false,
+  onOpenOnDashboardChange,
 }) => {
   const activeLogo = useAppLogo();
   const [currentScreen, setCurrentScreen] = useState<ScreenView>(initialScreen);
@@ -893,7 +902,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         vocabWords: b.vocabWords?.filter((v) => !v.deletedAt),
       }));
     const exportable = await prepareBooksForJsonExport(filtered);
-    const jsonText = await stringifyJsonOffThread(exportable, 2);
+    const backupPayload = {
+      format: 'pustak_backup_v2',
+      exportedAt: new Date().toISOString(),
+      books: exportable,
+      readingActivity: getReadingActivityList(),
+    };
+    const jsonText = await stringifyJsonOffThread(backupPayload, 2);
     const blob = new Blob([jsonText], { type: 'application/json;charset=utf-8' });
     const objectUrl = URL.createObjectURL(blob);
     const downloadAnchor = document.createElement('a');
@@ -950,8 +965,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           throw new Error('Backup file is empty or exceeds size limit.');
         }
         const parsed = await parseJsonOffThread<unknown>(rawText);
-        if (!Array.isArray(parsed)) throw new Error('Invalid backup file structure.');
-        const sanitized = parsed
+        const envelope = parseLibraryBackupPayload(parsed);
+        if (!envelope) throw new Error('Invalid backup file structure.');
+        const sanitized = envelope.books
           .slice(0, 5000)
           .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object' && !Array.isArray(item)))
           .map((item) => {
@@ -976,6 +992,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           .filter((b): b is Book => b !== null);
         if (sanitized.length === 0) throw new Error('No valid books found in backup file.');
         const cleaned = await ingestBookAssets(sanitized);
+        if (envelope.readingActivity && envelope.readingActivity.length > 0) {
+          await mergeAndPersistReadingActivity(envelope.readingActivity);
+        }
         onImportBooks(cleaned, { replaceAll: true });
         showToast(`Imported ${cleaned.length} books successfully!`);
         onClose();
@@ -1498,6 +1517,42 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           );
                         })}
                       </div>
+                    </SettingsCard>
+                  )}
+
+                  {/* Startup View: Open on Dashboard (default OFF) */}
+                  {onOpenOnDashboardChange && (
+                    <SettingsCard caption="Start Screen">
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={openOnDashboard}
+                        data-open-on-dashboard-toggle="true"
+                        onClick={() => {
+                          const next = !openOnDashboard;
+                          onOpenOnDashboardChange(next);
+                          showToast(next ? 'App will open on Dashboard' : 'App will open on Library Shelves');
+                        }}
+                        className="m3-press w-full min-h-[52px] px-3.5 py-2.5 flex items-center justify-between gap-3 text-left cursor-pointer hover:bg-[var(--surface2)]/60 transition-colors"
+                      >
+                        <div className="min-w-0">
+                          <div className="text-[13px] font-bold text-[var(--text)]">Open on Dashboard</div>
+                          <div className="text-[11px] text-[var(--text3)] leading-snug">
+                            Launch into your streak, pace &amp; reading picks instead of Shelves
+                          </div>
+                        </div>
+                        <span
+                          className={`relative w-11 h-6 rounded-full shrink-0 transition-colors ${
+                            openOnDashboard ? 'bg-[var(--amber)]' : 'bg-[var(--surface3)]'
+                          }`}
+                        >
+                          <span
+                            className={`absolute top-0.5 left-0.5 w-5 h-5 rounded-full bg-[var(--bg)] shadow-sm transition-transform duration-150 ${
+                              openOnDashboard ? 'translate-x-5' : 'translate-x-0'
+                            }`}
+                          />
+                        </span>
+                      </button>
                     </SettingsCard>
                   )}
 

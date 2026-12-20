@@ -4,6 +4,12 @@ import { mergeBookSources, normalizeBookSource } from './bookSources';
 import { mergeBookNoteItems } from './bookNotes';
 import { mergeCuratedShelves, normalizeShelfListItem } from './curatedLists';
 import { repointShelfItemsForMergedBooks } from './duplicateBooks';
+import {
+  getReadingActivityList,
+  mergeReadingActivity,
+  replaceAndPersistReadingActivity,
+  sanitizeActivityList,
+} from './readingActivity';
 import { generateUuidV4, runLockedLibraryReplace } from './storage';
 
 const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
@@ -560,6 +566,11 @@ export function mergePustakData(
     (remote.vocabWords || []).map((v) => ensureVocabTimestamp(v))
   );
   const mergedGoal = mergeReadingGoals(local.readingGoal, remote.readingGoal);
+  const hasActivity =
+    Array.isArray(local.readingActivity) || Array.isArray(remote.readingActivity);
+  const mergedReadingActivity = hasActivity
+    ? mergeReadingActivity(local.readingActivity, remote.readingActivity)
+    : undefined;
 
   const conflictMap = new Map<string, SyncConflictRecord>();
   [...(local.conflicts || []), ...(remote.conflicts || []), ...newConflicts].forEach((c) =>
@@ -579,6 +590,7 @@ export function mergePustakData(
     shelves: mergedShelves,
     vocabWords: mergedVocab,
     readingGoal: mergedGoal,
+    ...(mergedReadingActivity !== undefined ? { readingActivity: mergedReadingActivity } : {}),
     theme: remotePayloadMs > localPayloadMs && remote.theme ? remote.theme : local.theme,
     appLogoId: remotePayloadMs > localPayloadMs && remote.appLogoId ? remote.appLogoId : local.appLogoId,
     conflicts: Array.from(conflictMap.values()).slice(-20),
@@ -600,6 +612,7 @@ export async function applyMergedPayloadSafely(
       shelves: currentStored.shelves,
       vocabWords: currentStored.vocabWords,
       readingGoal: currentStored.readingGoal,
+      readingActivity: getReadingActivityList(),
       theme: currentStored.theme,
       appLogoId: inMemoryLocal?.appLogoId,
     };
@@ -612,6 +625,7 @@ export async function applyMergedPayloadSafely(
           shelves: inMemoryLocal.shelves ?? currentStored.shelves,
           vocabWords: inMemoryLocal.vocabWords ?? currentStored.vocabWords,
           readingGoal: inMemoryLocal.readingGoal ?? currentStored.readingGoal,
+          readingActivity: inMemoryLocal.readingActivity ?? storedPayload.readingActivity,
           theme: inMemoryLocal.theme ?? currentStored.theme,
           appLogoId: inMemoryLocal.appLogoId,
         })
@@ -625,6 +639,10 @@ export async function applyMergedPayloadSafely(
       theme: finalMerged.theme || currentStored.theme,
     };
   });
+  if (Array.isArray(finalMerged.readingActivity)) {
+    const cleanActivity = sanitizeActivityList(finalMerged.readingActivity);
+    await replaceAndPersistReadingActivity(cleanActivity);
+  }
   return {
     ...finalMerged,
     books: saved.books,

@@ -35,3 +35,11 @@ Audit date: 2026-12-19
 - **Motion, Haptics & Perf**: Animates only `transform` (`translate3d` bubble + active letter scale) and `opacity` (idle fade after `1600 ms`, wake on scroll/drag), zero `backdrop-filter`, respects `prefers-reduced-motion` and Performance mode (`data-perf="lite"`), fires `triggerHaptic('tick')` once per letter change (uses existing safe `navigator.vibrate` helper; `@capacitor/haptics` is not installed). Index is memoized once per `[filteredBooks, alphaSortField, isAlphaDescending]`. No data or sync schema changes.
 - **Tests**: Added `src/utils/alphaIndex.test.ts` covering sort visibility, leading articles, accents, punctuation, digits/symbols/empty values, ascending/descending monotonicity, empty-letter forward jump & fallback, pointer-Y mapping, 900-book indexing speed (`< 50 ms`), and no-backdrop/drawer-guard invariants.
 
+
+
+## Dashboard View & Real Reading Activity (BookOrbit-inspired)
+- **Navigation**: Added `Dashboard` inside existing view-switcher popover (`ViewMenuSheet`) and `sm+` 5-mode switcher; no new bottom-bar tab. Setting `Open on Dashboard` defaults OFF in Settings → Display & Appearance.
+- **Bundle & Perf**: `DashboardView` + `DashboardCustomizeSheet` are lazy-loaded; cards animate via `transform`/`opacity` only (`scaleX` bars, `m3-press`) with zero `backdrop-filter`.
+- **Single Source of Truth**: Shared pure selectors in `src/utils/dashboardSelectors.ts` drive both `DashboardView` and `ReadingInsightsModal`, removing hardcoded streak (`5`), fake weekly minutes, and hardcoded `~240 WPM`.
+- **Data Integrity**: New IDB v2 `reading_activity` store (`YYYY-MM-DD`) records only inside `updateBookProgress`, supports exact Undo reversal, performs a snapshot→verify→flag-last one-time backfill marked `estimated: true`, merges per-day across sync/backups, and keeps legacy `Book[]` imports & JivanLekh exchange untouched.
+- **Settings Isolation**: Card order and visibility (`pustak_dashboard_settings_v1`) live in `localStorage` only, never inside library records or sync payloads.

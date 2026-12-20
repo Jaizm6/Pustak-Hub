@@ -1,4 +1,10 @@
 import type { Book, BookStatus, ProgressLogEntry } from '../types/book';
+import {
+  recordReadingActivityDelta,
+  revertReadingActivityDelta,
+  toLocalDateKey,
+  type ReadingActivityUndoToken,
+} from './readingActivity';
 
 export const MAX_PROGRESS_LOG_ENTRIES = 30;
 
@@ -26,6 +32,7 @@ export interface BookProgressUndoSnapshot {
   previousProgressPercent?: number;
   previousStatus?: BookStatus;
   progressLog?: ProgressLogEntry[];
+  activityUndoToken?: ReadingActivityUndoToken | null;
 }
 
 export interface UpdateBookProgressResult {
@@ -79,6 +86,9 @@ export function applyProgressUndo(
   snapshot: BookProgressUndoSnapshot,
   now: number = Date.now()
 ): Book {
+  if (snapshot.activityUndoToken) {
+    revertReadingActivityDelta(snapshot.activityUndoToken, now);
+  }
   return {
     ...book,
     pagesRead: snapshot.pagesRead,
@@ -336,6 +346,21 @@ export function updateBookProgress(
     progressLog: nextProgressLog,
     updatedAt: now,
   };
+
+  // Record daily reading activity (ONLY inside this single mutation path)
+  const pagesDelta =
+    nextTotalPages > 0 && nextPagesRead > oldPages ? nextPagesRead - oldPages : 0;
+  const finishedAdded = oldStatus !== 'completed' && nextStatus === 'completed';
+  if (changed && book.id && (pagesDelta > 0 || finishedAdded)) {
+    const token = recordReadingActivityDelta({
+      date: toLocalDateKey(now),
+      bookId: book.id,
+      pagesDelta,
+      finishedAdded,
+      now,
+    });
+    undoSnapshot.activityUndoToken = token;
+  }
 
   return {
     book: updatedBook,
