@@ -147,11 +147,19 @@ function VirtualizedInner<T>({
     updateMeasurements();
     const el = containerRef.current;
     if (!el || typeof ResizeObserver === 'undefined') return;
+    let rafId: number | null = null;
     const ro = new ResizeObserver(() => {
-      updateMeasurements();
+      if (rafId !== null) return;
+      rafId = window.requestAnimationFrame(() => {
+        rafId = null;
+        updateMeasurements();
+      });
     });
     ro.observe(el);
-    return () => ro.disconnect();
+    return () => {
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
+      ro.disconnect();
+    };
   }, [updateMeasurements]);
 
   const layout = useMemo<VirtualGridLayout>(() => {
@@ -178,7 +186,10 @@ function VirtualizedInner<T>({
   });
 
   useEffect(() => {
-    virtualizer.measure();
+    const rafId = window.requestAnimationFrame(() => {
+      virtualizer.measure();
+    });
+    return () => window.cancelAnimationFrame(rafId);
   }, [cols, virtualizer]);
 
   useEffect(() => {
@@ -206,7 +217,7 @@ function VirtualizedInner<T>({
       ref={containerRef}
       data-virtualized="true"
       className={`relative w-full ${className}`.trim()}
-      style={{ height: `${totalHeight}px` }}
+      style={{ height: `${totalHeight}px`, overflowAnchor: 'none' }}
     >
       {virtualRows.map((virtualRow) => {
         const startIdx = virtualRow.index * cols;

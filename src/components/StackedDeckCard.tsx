@@ -8,6 +8,7 @@ import {
   buildDeckSettleKeyframes,
   clampDeckDragOffset,
   computeDeckListKey,
+  createDeckSettleController,
   createInitialDeckState,
   deckTransition,
   formatDeckCounter,
@@ -164,13 +165,15 @@ export const StackedDeckCard: React.FC<StackedDeckCardProps> = ({
   const currentCardRef = useRef<HTMLDivElement>(null);
   const prevCardRef = useRef<HTMLDivElement>(null);
   const nextCardRef = useRef<HTMLDivElement>(null);
-  const activeAnimRef = useRef<Animation | null>(null);
-  const animTokenRef = useRef(0);
+  const settleControllerRef = useRef<ReturnType<typeof createDeckSettleController> | null>(null);
+  if (!settleControllerRef.current) {
+    settleControllerRef.current = createDeckSettleController();
+  }
   const suppressClickUntilRef = useRef(0);
   const liveOffsetYRef = useRef(0);
 
   const gestureRef = useRef<{
-    source: 'touch' | 'pointer';
+    source: 'touch' | 'pointer' | null;
     id: number;
     startX: number;
     startY: number;
@@ -182,13 +185,7 @@ export const StackedDeckCard: React.FC<StackedDeckCardProps> = ({
   } | null>(null);
 
   const cancelSettle = useCallback(() => {
-    animTokenRef.current += 1;
-    if (activeAnimRef.current) {
-      try {
-        activeAnimRef.current.cancel();
-      } catch {}
-      activeAnimRef.current = null;
-    }
+    settleControllerRef.current?.cancel();
   }, []);
 
   // Reset position to 0 when the list changes; keep position while panel simply closes/reopens
@@ -253,18 +250,7 @@ export const StackedDeckCard: React.FC<StackedDeckCardProps> = ({
 
   const runSettle = useCallback(
     (fromOffsetY: number, targetOffsetY: number, onDone: () => void, emitHaptic: boolean) => {
-      cancelSettle();
-      const token = animTokenRef.current;
-      const el = currentCardRef.current;
       const cfg = resolveMotionConfig();
-
-      if (!el || typeof el.animate !== 'function' || Math.abs(targetOffsetY - fromOffsetY) < 0.5) {
-        resetTransforms();
-        if (emitHaptic) triggerHaptic('tick');
-        onDone();
-        return;
-      }
-
       const durationMs =
         cfg.profile === 'reduced'
           ? MOTION_DURATION.reducedFade
@@ -282,25 +268,22 @@ export const StackedDeckCard: React.FC<StackedDeckCardProps> = ({
               ]
             : buildDeckSettleKeyframes(fromOffsetY, targetOffsetY, 18, durationMs);
 
-      const anim = el.animate(keyframes, {
-        duration: durationMs,
+      settleControllerRef.current?.settle({
+        el: currentCardRef.current,
+        fromOffsetY,
+        targetOffsetY,
+        keyframes,
+        durationMs,
         easing: cfg.profile === 'full' ? 'linear' : 'ease-out',
-        fill: 'forwards',
+        resetTransforms,
+        onDone,
+        emitHaptic,
+        onHaptic: () => {
+          triggerHaptic('tick');
+        },
       });
-      activeAnimRef.current = anim;
-
-      anim.onfinish = () => {
-        if (animTokenRef.current !== token) return;
-        try {
-          anim.cancel();
-        } catch {}
-        activeAnimRef.current = null;
-        resetTransforms();
-        if (emitHaptic) triggerHaptic('tick');
-        onDone();
-      };
     },
-    [cancelSettle, resetTransforms]
+    [resetTransforms]
   );
 
   const stepDeck = useCallback(
@@ -525,6 +508,7 @@ export const StackedDeckCard: React.FC<StackedDeckCardProps> = ({
         }}
         onTouchStart={(e) => {
           if (e.touches.length !== 1) return;
+          if ((e.target as Element | null)?.closest('[data-deck-controls="true"]')) return;
           const t = e.touches[0];
           startGesture('touch', t.identifier, t.clientX, t.clientY);
         }}
@@ -550,7 +534,11 @@ export const StackedDeckCard: React.FC<StackedDeckCardProps> = ({
         }}
         onPointerDown={(e) => {
           if (e.pointerType === 'touch' || (e.pointerType === 'mouse' && e.button !== 0)) return;
+          if ((e.target as Element | null)?.closest('[data-deck-controls="true"]')) return;
           startGesture('pointer', e.pointerId, e.clientX, e.clientY);
+          try {
+            e.currentTarget.setPointerCapture?.(e.pointerId);
+          } catch {}
         }}
         onPointerMove={(e) => {
           if (e.pointerType === 'touch') return;
@@ -560,10 +548,20 @@ export const StackedDeckCard: React.FC<StackedDeckCardProps> = ({
         }}
         onPointerUp={(e) => {
           if (e.pointerType === 'touch') return;
+          try {
+            if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
+              e.currentTarget.releasePointerCapture?.(e.pointerId);
+            }
+          } catch {}
           endGesture('pointer', e.pointerId, e.clientY, false);
         }}
         onPointerCancel={(e) => {
           if (e.pointerType === 'touch') return;
+          try {
+            if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
+              e.currentTarget.releasePointerCapture?.(e.pointerId);
+            }
+          } catch {}
           endGesture('pointer', e.pointerId, e.clientY, true);
         }}
         className={`relative z-10 h-[66px] rounded-[18px] bg-[var(--surface)] border ${borderClass} overflow-hidden touch-pan-x outline-none focus-visible:ring-2 focus-visible:ring-[var(--amber)]`}
@@ -630,6 +628,7 @@ export const StackedDeckCard: React.FC<StackedDeckCardProps> = ({
         {/* Fixed right-edge chevron controls & instant counter */}
         {count > 1 && (
           <div
+            data-deck-controls="true"
             className={`absolute right-0 inset-y-0 w-11 flex flex-col items-center justify-center border-l ${dividerClass} bg-[var(--surface)]/95 z-20`}
           >
             <button

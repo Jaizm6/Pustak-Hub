@@ -330,3 +330,99 @@ export function buildDeckSettleKeyframes(
     };
   });
 }
+
+export interface DeckAnimatableElement {
+  animate?: (keyframes: Keyframe[], options?: KeyframeAnimationOptions) => Animation;
+}
+
+export interface DeckSettleRequest {
+  el: DeckAnimatableElement | null;
+  fromOffsetY: number;
+  targetOffsetY: number;
+  keyframes: Keyframe[];
+  durationMs: number;
+  easing: string;
+  resetTransforms: () => void;
+  onDone: () => void;
+  emitHaptic: boolean;
+  onHaptic: () => void;
+}
+
+/**
+ * Cancellation-token-guarded WAAPI settle controller:
+ * - Suppresses AbortError rejections via `.finished?.catch(() => {})`.
+ * - Ignores stale `onfinish` callbacks after interruption/unmount/list change.
+ * - Falls back cleanly to immediate settle if `el.animate` is unavailable or throws.
+ */
+export function createDeckSettleController() {
+  let token = 0;
+  let activeAnim: Animation | null = null;
+
+  const cancel = () => {
+    token += 1;
+    const anim = activeAnim;
+    activeAnim = null;
+    if (anim) {
+      try {
+        void (anim as { finished?: Promise<unknown> }).finished?.catch(() => {});
+      } catch {}
+      try {
+        anim.cancel();
+      } catch {}
+    }
+  };
+
+  const settle = (req: DeckSettleRequest) => {
+    cancel();
+    const myToken = token;
+
+    const finishImmediate = () => {
+      req.resetTransforms();
+      if (req.emitHaptic) req.onHaptic();
+      req.onDone();
+    };
+
+    if (
+      !req.el ||
+      typeof req.el.animate !== 'function' ||
+      Math.abs(req.targetOffsetY - req.fromOffsetY) < 0.5
+    ) {
+      finishImmediate();
+      return;
+    }
+
+    try {
+      const anim = req.el.animate(req.keyframes, {
+        duration: req.durationMs,
+        easing: req.easing,
+        fill: 'none',
+      });
+      try {
+        void (anim as { finished?: Promise<unknown> }).finished?.catch(() => {});
+      } catch {}
+      activeAnim = anim;
+
+      anim.onfinish = () => {
+        if (token !== myToken) return;
+        if (activeAnim === anim) activeAnim = null;
+        req.resetTransforms();
+        if (req.emitHaptic) req.onHaptic();
+        req.onDone();
+      };
+
+      anim.oncancel = () => {
+        if (activeAnim === anim) activeAnim = null;
+      };
+    } catch {
+      finishImmediate();
+    }
+  };
+
+  return {
+    cancel,
+    settle,
+    getToken: () => token,
+    hasActiveAnimation: () => activeAnim !== null,
+  };
+}
+

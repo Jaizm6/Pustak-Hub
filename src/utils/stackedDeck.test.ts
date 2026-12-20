@@ -219,3 +219,143 @@ describe('Quick Status chips & compact Sidebar wiring', () => {
     expect(elapsedMs).toBeLessThan(50);
   });
 });
+
+describe('createDeckSettleController WAAPI cancellation & strict haptic gating', () => {
+  it('defers haptic until anim.onfinish and blocks stale onfinish haptics after cancel()', async () => {
+    const { vi } = await import('vitest');
+    const { createDeckSettleController } = await import('./stackedDeck');
+    const { triggerHaptic } = await import('./haptics');
+
+    const vibrateMock = vi.fn().mockReturnValue(true);
+    vi.stubGlobal('navigator', { vibrate: vibrateMock });
+
+    const createdAnims: Array<{
+      onfinish: (() => void) | null;
+      oncancel: (() => void) | null;
+      cancel: () => void;
+      finished: Promise<void>;
+      rejectFinished: (err: Error) => void;
+    }> = [];
+
+    const fakeEl = {
+      animate: vi.fn(() => {
+        let rejectFinished!: (err: Error) => void;
+        const finished = new Promise<void>((_, reject) => {
+          rejectFinished = reject;
+        });
+        const anim = {
+          onfinish: null as (() => void) | null,
+          oncancel: null as (() => void) | null,
+          finished,
+          rejectFinished,
+          cancel() {
+            rejectFinished(new Error('AbortError'));
+            this.oncancel?.();
+          },
+        };
+        createdAnims.push(anim);
+        return anim as unknown as Animation;
+      }),
+    };
+
+    const controller = createDeckSettleController();
+    const resetTransforms = vi.fn();
+    const onDone = vi.fn();
+
+    // Normal swap: haptic MUST NOT fire before anim.onfinish()
+    controller.settle({
+      el: fakeEl,
+      fromOffsetY: -28,
+      targetOffsetY: 0,
+      keyframes: [{ transform: 'translate3d(0, -28px, 0)' }, { transform: 'translate3d(0, 0, 0)' }],
+      durationMs: 180,
+      easing: 'linear',
+      resetTransforms,
+      onDone,
+      emitHaptic: true,
+      onHaptic: () => {
+        triggerHaptic('tick');
+      },
+    });
+    expect(vibrateMock).not.toHaveBeenCalled();
+    expect(onDone).not.toHaveBeenCalled();
+    expect(controller.hasActiveAnimation()).toBe(true);
+
+    // Finish first settle -> fires navigator.vibrate(10) exactly once
+    createdAnims[0].onfinish?.();
+    expect(vibrateMock).toHaveBeenCalledTimes(1);
+    expect(vibrateMock).toHaveBeenCalledWith(10);
+    expect(resetTransforms).toHaveBeenCalledTimes(1);
+    expect(onDone).toHaveBeenCalledTimes(1);
+    expect(controller.hasActiveAnimation()).toBe(false);
+
+    // Start second settle, interrupt via cancel() (simulating new gesture / unmount / list change)
+    controller.settle({
+      el: fakeEl,
+      fromOffsetY: 28,
+      targetOffsetY: 0,
+      keyframes: [{ transform: 'translate3d(0, 28px, 0)' }, { transform: 'translate3d(0, 0, 0)' }],
+      durationMs: 180,
+      easing: 'linear',
+      resetTransforms,
+      onDone,
+      emitHaptic: true,
+      onHaptic: () => {
+        triggerHaptic('tick');
+      },
+    });
+    controller.cancel();
+    // Stale onfinish must NOT trigger haptic or onDone
+    createdAnims[1].onfinish?.();
+    await Promise.resolve();
+    expect(vibrateMock).toHaveBeenCalledTimes(1);
+    expect(onDone).toHaveBeenCalledTimes(1);
+    expect(controller.hasActiveAnimation()).toBe(false);
+
+    // Snap-back / cancel / 1-card bounce (emitHaptic: false) -> zero haptics
+    controller.settle({
+      el: fakeEl,
+      fromOffsetY: -12,
+      targetOffsetY: 0,
+      keyframes: [{ transform: 'translate3d(0, -12px, 0)' }, { transform: 'translate3d(0, 0, 0)' }],
+      durationMs: 180,
+      easing: 'linear',
+      resetTransforms,
+      onDone,
+      emitHaptic: false,
+      onHaptic: () => {
+        triggerHaptic('tick');
+      },
+    });
+    createdAnims[2].onfinish?.();
+    expect(vibrateMock).toHaveBeenCalledTimes(1);
+    expect(onDone).toHaveBeenCalledTimes(2);
+
+    // el.animate throwing falls back safely to immediate settle + haptic
+    const throwingEl = {
+      animate: vi.fn(() => {
+        throw new Error('WAAPI unsupported');
+      }),
+    };
+    controller.settle({
+      el: throwingEl,
+      fromOffsetY: -20,
+      targetOffsetY: 0,
+      keyframes: [],
+      durationMs: 180,
+      easing: 'linear',
+      resetTransforms,
+      onDone,
+      emitHaptic: true,
+      onHaptic: () => {
+        triggerHaptic('tick');
+      },
+    });
+    expect(vibrateMock).toHaveBeenCalledTimes(2);
+    expect(vibrateMock).toHaveBeenLastCalledWith(10);
+    expect(onDone).toHaveBeenCalledTimes(3);
+
+    vi.unstubAllGlobals();
+  });
+});
+

@@ -313,6 +313,13 @@ describe('drawer wide open zone & stacked deck haptics', () => {
 
     vi.stubGlobal('navigator', {});
     expect(triggerHaptic('tick')).toBe(false);
+
+    vi.stubGlobal('navigator', {
+      vibrate: () => {
+        throw new Error('Blocked');
+      },
+    });
+    expect(triggerHaptic('tick')).toBe(false);
     vi.unstubAllGlobals();
   });
 });
