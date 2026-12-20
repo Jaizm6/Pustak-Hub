@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, memo } from 'react';
+import React, { useState, memo } from 'react';
 import {
   BookOpen,
   Clock,
@@ -29,243 +29,11 @@ import {
 import { Book, ReadingGoal, Shelf, ThemeMode } from '../types/book';
 import { GLOBAL_GENRES, normalizeGenre } from '../utils/genres';
 import { PushtakLogo, PushtakBrandWordmark } from './PushtakLogo';
-import { M3ShapeBadge } from './M3Shapes';
 import type { LibraryViewMode } from './Topbar';
 import { preloadWorkspaceTab } from '../utils/preloadChunks';
 import { Drawer } from './Drawer';
-import { resolveDeckSwipeDirection, triggerHaptic } from '../utils/haptics';
-import { MOTION_DURATION, MOTION_EASING, resolveMotionConfig } from '../utils/motion';
-
-interface StackedDeckCardProps {
-  count: number;
-  activeIndex: number;
-  onStep: (delta: -1 | 1) => void;
-  ariaLabel: string;
-  outerClassName: string;
-  peekClassName: string;
-  children: React.ReactNode;
-}
-
-const StackedDeckCard: React.FC<StackedDeckCardProps> = ({
-  count,
-  activeIndex,
-  onStep,
-  ariaLabel,
-  outerClassName,
-  peekClassName,
-  children,
-}) => {
-  const cardRef = useRef<HTMLDivElement>(null);
-  const dragRef = useRef<{
-    id: number;
-    source: 'touch' | 'pointer';
-    startX: number;
-    startY: number;
-    lastX: number;
-    lastTime: number;
-    velocityPxPerMs: number;
-    locked: boolean;
-  } | null>(null);
-  const suppressClickUntilRef = useRef(0);
-  const prevIndexRef = useRef(activeIndex);
-  const swipeDirRef = useRef<-1 | 1>(1);
-
-  useEffect(() => {
-    const prev = prevIndexRef.current;
-    prevIndexRef.current = activeIndex;
-    if (prev === activeIndex || count <= 1) return;
-    const el = cardRef.current;
-    if (!el || typeof el.animate !== 'function') return;
-
-    const cfg = resolveMotionConfig();
-    if (cfg.profile === 'reduced') {
-      el.animate([{ opacity: 0.45 }, { opacity: 1 }], {
-        duration: MOTION_DURATION.reducedFade,
-        easing: 'ease-out',
-      });
-      return;
-    }
-
-    const fromX = swipeDirRef.current * 24;
-    el.animate(
-      [
-        { opacity: 0.65, transform: `translate3d(${fromX}px, 0, 0) scale(0.98)` },
-        { opacity: 1, transform: 'translate3d(0px, 0, 0) scale(1)' },
-      ],
-      {
-        duration: cfg.profile === 'lite' ? MOTION_DURATION.perfLite : 200,
-        easing: cfg.profile === 'lite' ? MOTION_EASING.liteEaseOut : MOTION_EASING.decelerate,
-      }
-    );
-  }, [activeIndex, count]);
-
-  const resetCardTransform = (animate: boolean) => {
-    const el = cardRef.current;
-    if (!el) return;
-    if (animate && typeof el.animate === 'function') {
-      const cfg = resolveMotionConfig();
-      const from = el.style.transform || 'translate3d(0px, 0, 0)';
-      el.style.transform = '';
-      el.style.opacity = '';
-      if (from !== 'translate3d(0px, 0, 0)') {
-        el.animate(
-          [
-            { transform: from, opacity: 0.9 },
-            { transform: 'translate3d(0px, 0, 0) rotate(0deg)', opacity: 1 },
-          ],
-          {
-            duration: cfg.profile === 'reduced' ? MOTION_DURATION.reducedFade : cfg.profile === 'lite' ? MOTION_DURATION.perfLite : 180,
-            easing: cfg.profile === 'full' ? MOTION_EASING.decelerate : MOTION_EASING.liteEaseOut,
-          }
-        );
-      }
-      return;
-    }
-    el.style.transform = '';
-    el.style.opacity = '';
-  };
-
-  const startDrag = (source: 'touch' | 'pointer', id: number, x: number, y: number) => {
-    if (count <= 1) return;
-    dragRef.current = {
-      id,
-      source,
-      startX: x,
-      startY: y,
-      lastX: x,
-      lastTime: performance.now(),
-      velocityPxPerMs: 0,
-      locked: false,
-    };
-  };
-
-  const moveDrag = (source: 'touch' | 'pointer', id: number, x: number, y: number, cancel: () => void) => {
-    const d = dragRef.current;
-    if (!d || d.source !== source || d.id !== id) return;
-    const dx = x - d.startX;
-    const dy = y - d.startY;
-    const now = performance.now();
-    const dt = Math.max(1, now - d.lastTime);
-    d.velocityPxPerMs = (x - d.lastX) / dt;
-    d.lastX = x;
-    d.lastTime = now;
-
-    if (!d.locked) {
-      if (Math.abs(dx) < 6 && Math.abs(dy) < 6) return;
-      if (Math.abs(dy) > Math.abs(dx) * 1.1) {
-        dragRef.current = null;
-        return;
-      }
-      d.locked = true;
-    }
-
-    cancel();
-    const el = cardRef.current;
-    if (el) {
-      const clampedX = Math.max(-72, Math.min(72, dx));
-      const tiltDeg = Math.max(-4, Math.min(4, clampedX * 0.045));
-      const fade = Math.max(0.72, 1 - Math.abs(clampedX) / 260);
-      el.style.transform = `translate3d(${clampedX.toFixed(1)}px, 0, 0) rotate(${tiltDeg.toFixed(2)}deg)`;
-      el.style.opacity = fade.toFixed(2);
-    }
-  };
-
-  const endDrag = (source: 'touch' | 'pointer', id: number, x: number, cancelled: boolean) => {
-    const d = dragRef.current;
-    if (!d || d.source !== source || d.id !== id) return;
-    dragRef.current = null;
-
-    if (!d.locked) return;
-    suppressClickUntilRef.current = performance.now() + 260;
-
-    if (cancelled) {
-      resetCardTransform(true);
-      return;
-    }
-
-    const dx = x - d.startX;
-    const dir = resolveDeckSwipeDirection({
-      dx,
-      velocityPxPerMs: d.velocityPxPerMs,
-      count,
-    });
-
-    if (dir !== 0) {
-      swipeDirRef.current = dir;
-      resetCardTransform(false);
-      triggerHaptic('tick');
-      onStep(dir);
-    } else {
-      resetCardTransform(true);
-    }
-  };
-
-  return (
-    <div
-      className="relative"
-      data-no-drawer-swipe="true"
-      data-stacked-deck="true"
-      aria-label={ariaLabel}
-    >
-      <div
-        ref={cardRef}
-        className={`relative z-10 touch-pan-y will-change-transform ${outerClassName}`}
-        onClickCapture={(e) => {
-          if (performance.now() < suppressClickUntilRef.current) {
-            e.preventDefault();
-            e.stopPropagation();
-          }
-        }}
-        onTouchStart={(e) => {
-          if (e.touches.length !== 1) return;
-          const t = e.touches[0];
-          startDrag('touch', t.identifier, t.clientX, t.clientY);
-        }}
-        onTouchMove={(e) => {
-          const d = dragRef.current;
-          if (!d || d.source !== 'touch') return;
-          const t = Array.from(e.touches).find((item) => item.identifier === d.id);
-          if (!t) return;
-          moveDrag('touch', t.identifier, t.clientX, t.clientY, () => {
-            if (e.cancelable) e.preventDefault();
-          });
-        }}
-        onTouchEnd={(e) => {
-          const d = dragRef.current;
-          if (!d || d.source !== 'touch') return;
-          const t = Array.from(e.changedTouches).find((item) => item.identifier === d.id);
-          endDrag('touch', d.id, t ? t.clientX : d.lastX, false);
-        }}
-        onTouchCancel={() => {
-          const d = dragRef.current;
-          if (!d || d.source !== 'touch') return;
-          endDrag('touch', d.id, d.lastX, true);
-        }}
-        onPointerDown={(e) => {
-          if (e.pointerType === 'touch' || (e.pointerType === 'mouse' && e.button !== 0)) return;
-          startDrag('pointer', e.pointerId, e.clientX, e.clientY);
-        }}
-        onPointerMove={(e) => {
-          if (e.pointerType === 'touch') return;
-          moveDrag('pointer', e.pointerId, e.clientX, e.clientY, () => {
-            if (e.cancelable) e.preventDefault();
-          });
-        }}
-        onPointerUp={(e) => {
-          if (e.pointerType === 'touch') return;
-          endDrag('pointer', e.pointerId, e.clientX, false);
-        }}
-        onPointerCancel={(e) => {
-          if (e.pointerType === 'touch') return;
-          endDrag('pointer', e.pointerId, e.clientX, true);
-        }}
-      >
-        {children}
-      </div>
-      {count > 1 && <div aria-hidden="true" className={peekClassName} />}
-    </div>
-  );
-};
+import { StackedDeckCard } from './StackedDeckCard';
+import { buildQuickStatusChips } from '../utils/quickStatus';
 
 interface SidebarProps {
   currentFilter: string;
@@ -386,21 +154,6 @@ export const Sidebar: React.FC<SidebarProps> = memo(({
   const [isAddingShelf, setIsAddingShelf] = useState(false);
   const [newShelfName, setNewShelfName] = useState('');
   const [newShelfIcon, setNewShelfIcon] = useState('📚');
-  const [readingDeckIdx, setReadingDeckIdx] = useState(0);
-  const [favDeckIdx, setFavDeckIdx] = useState(0);
-  const [hoveredDotLabel, setHoveredDotLabel] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (readingDeckIdx >= readingBooks.length) {
-      setReadingDeckIdx(0);
-    }
-  }, [readingBooks.length, readingDeckIdx]);
-
-  useEffect(() => {
-    if (favDeckIdx >= favoriteBooks.length) {
-      setFavDeckIdx(0);
-    }
-  }, [favoriteBooks.length, favDeckIdx]);
 
   const closeDrawer = () => {
     if (onSetOpen) onSetOpen(false);
@@ -425,8 +178,7 @@ export const Sidebar: React.FC<SidebarProps> = memo(({
   const genreTotalCount = populatedGenres.length > 0 ? populatedGenres.length : GLOBAL_GENRES.length;
 
   const allShelves = shelves || [];
-  const currentReadingBook = readingBooks.length > 0 ? readingBooks[readingDeckIdx % readingBooks.length] : null;
-  const currentFavoriteBook = favoriteBooks.length > 0 ? favoriteBooks[favDeckIdx % favoriteBooks.length] : null;
+  const visibleShelves = allShelves.slice(0, 4);
 
   const isLightTheme = theme === 'light' || theme === 'white' || theme === 'parchment';
 
@@ -483,70 +235,23 @@ export const Sidebar: React.FC<SidebarProps> = memo(({
                     ? 'Hubs'
                     : 'Library';
 
-  // 7 Color-Coded Quick Filter Circles (mirroring JivanLekh's Colors card)
-  const colorDots = [
-    {
-      id: 'all',
-      label: 'All Books',
-      count: totalBooksCount,
-      color: '#F43F5E',
-      isActive: activePage === 'library' && currentFilter === 'all',
-      onClick: () => navigateAndClose(() => onFilterChange('all')),
-    },
-    {
-      id: 'reading',
-      label: 'Reading',
-      count: counts['reading'] || 0,
-      color: '#F97316',
-      isActive: activePage === 'library' && currentFilter === 'reading',
-      onClick: () => navigateAndClose(() => onFilterChange('reading')),
-    },
-    {
-      id: 'planned',
-      label: 'To Read',
-      count: counts['planned'] || 0,
-      color: '#EAB308',
-      isActive: activePage === 'library' && currentFilter === 'planned',
-      onClick: () => navigateAndClose(() => onFilterChange('planned')),
-    },
-    {
-      id: 'completed',
-      label: 'Finished',
-      count: completedCount,
-      color: '#10B981',
-      isActive: activePage === 'library' && currentFilter === 'completed',
-      onClick: () => navigateAndClose(() => onFilterChange('completed')),
-    },
-    {
-      id: 'paused',
-      label: 'On Hold',
-      count: counts['paused'] || 0,
-      color: '#0EA5E9',
-      isActive: activePage === 'library' && currentFilter === 'paused',
-      onClick: () => navigateAndClose(() => onFilterChange('paused')),
-    },
-    {
-      id: 'quotes',
-      label: 'Quotes',
-      count: quotesCount,
-      color: '#8B5CF6',
-      isActive: activePage === 'quotes',
-      onClick: () => navigateAndClose(() => (onOpenQuotesHub ? onOpenQuotesHub() : onFilterChange('all'))),
-    },
-    {
-      id: 'genres',
-      label: 'Genres',
-      count: genreTotalCount,
-      color: '#64748B',
-      isActive: activePage === 'genres',
-      onClick: () => navigateAndClose(() => (onOpenGenres ? onOpenGenres() : onFilterChange('all'))),
-    },
-  ];
+  const quickStatusChips = buildQuickStatusChips({
+    counts,
+    quotesCount,
+    genreCount: genreTotalCount,
+    activePage,
+    currentFilter,
+  });
 
-  const activeDotLabel =
-    hoveredDotLabel || colorDots.find((d) => d.isActive)?.label || 'All Books';
-
-  const formatCompactCount = (n: number) => (n > 999 ? '999+' : String(n));
+  const handleQuickStatusClick = (id: (typeof quickStatusChips)[number]['id']) => {
+    if (id === 'quotes') {
+      navigateAndClose(() => (onOpenQuotesHub ? onOpenQuotesHub() : onFilterChange('all')));
+    } else if (id === 'genres') {
+      navigateAndClose(() => (onOpenGenres ? onOpenGenres() : onFilterChange('all')));
+    } else {
+      navigateAndClose(() => onFilterChange(id));
+    }
+  };
 
   return (
     <>
@@ -562,19 +267,20 @@ export const Sidebar: React.FC<SidebarProps> = memo(({
         pinned={pinned}
         backgroundRef={backgroundRef}
       >
-        <div className="flex flex-col h-full min-h-0 p-[var(--page-py,8px)] px-2.5 pb-[max(0.75rem,env(safe-area-inset-bottom))] gap-[var(--section-gap,8px)] overflow-hidden">
-          {/* CARD 1: Brand Header Card (No back arrow — PanelLeftClose on top-right just like JivanLekh) */}
-          <div className="shrink-0 rounded-[24px] bg-[var(--surface)] border border-[var(--border)] px-3 py-2.5 shadow-[0_2px_10px_rgba(0,0,0,0.06)] flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2.5 min-w-0 flex-1">
-              <PushtakLogo variant="tile" className="w-10 h-10 shrink-0" />
+        {/* Single scrollable column so the whole panel fits cleanly on 360x640 or scrolls as one piece (zero nested scrollbars) */}
+        <div className="flex flex-col h-full min-h-0 overflow-y-auto overscroll-contain no-scrollbar p-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] gap-1.5">
+          {/* CARD 1: Compact Brand Header */}
+          <div className="shrink-0 rounded-[18px] bg-[var(--surface)] border border-[var(--border)] px-2.5 py-2 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0 flex-1">
+              <PushtakLogo variant="tile" className="w-8 h-8 shrink-0" />
               <div className="min-w-0">
-                <div className="font-serif-title font-extrabold text-[17.5px] leading-tight text-[var(--text)] truncate">
+                <div className="font-serif-title font-extrabold text-[15.5px] leading-tight text-[var(--text)] truncate">
                   <PushtakBrandWordmark />
                 </div>
                 <button
                   type="button"
                   onClick={() => navigateAndClose(() => onOpenSettings?.('sync'))}
-                  className="text-[11px] text-[var(--text3)] hover:text-[var(--amber)] font-medium truncate mt-0.5 block max-w-full text-left transition-colors cursor-pointer"
+                  className="text-[11px] text-[var(--text3)] hover:text-[var(--amber)] font-medium truncate block max-w-full text-left transition-colors cursor-pointer leading-tight"
                   title="Open Cloud Sync & Backup"
                 >
                   {syncStatusLabel}
@@ -582,14 +288,14 @@ export const Sidebar: React.FC<SidebarProps> = memo(({
               </div>
             </div>
 
-            <div className="flex items-center gap-1.5 shrink-0">
+            <div className="flex items-center gap-1 shrink-0">
               {onOpenInsights && (
                 <button
                   type="button"
                   onClick={() => navigateAndClose(() => onOpenInsights())}
                   title="Reading Insights & Reports"
                   aria-label="Reading Insights"
-                  className="m3-press w-9 h-9 rounded-full bg-[var(--surface2)] hover:bg-[var(--surface3)] text-[var(--text2)] hover:text-[var(--text)] flex items-center justify-center transition-colors cursor-pointer"
+                  className="m3-press min-w-[44px] min-h-[44px] w-11 h-11 rounded-full bg-[var(--surface2)] hover:bg-[var(--surface3)] text-[var(--text2)] hover:text-[var(--text)] flex items-center justify-center transition-colors cursor-pointer"
                 >
                   <BarChart3 className="w-4 h-4" />
                 </button>
@@ -608,14 +314,13 @@ export const Sidebar: React.FC<SidebarProps> = memo(({
             </div>
           </div>
 
-          {/* SCROLLABLE MIDDLE CARDS STACK */}
-          <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain space-y-2.5 pr-0.5 no-scrollbar">
-            {/* CARD 2: Expandable Workspace / Library Switcher Pill (JivanLekh "Personal [9] v" pattern) */}
-            <div className="rounded-[24px] bg-[var(--surface)] border border-[var(--border)] shadow-[0_2px_10px_rgba(0,0,0,0.05)] overflow-hidden">
+          <div className="flex flex-col gap-1.5 flex-1">
+            {/* CARD 2: Compact Expandable Workspace Switcher */}
+            <div className="rounded-[18px] bg-[var(--surface)] border border-[var(--border)] overflow-hidden">
               <button
                 type="button"
                 onClick={() => setIsWorkspaceOpen((prev) => !prev)}
-                className="w-full px-2.5 py-2 flex items-center justify-between gap-2 hover:bg-[var(--surface2)]/40 transition-colors cursor-pointer"
+                className="w-full min-h-[44px] px-2.5 py-1.5 flex items-center justify-between gap-2 hover:bg-[var(--surface2)]/40 transition-colors cursor-pointer"
               >
                 <div className="flex items-center gap-2.5 min-w-0">
                   <span className="w-8 h-8 rounded-full bg-emerald-500/15 text-emerald-500 flex items-center justify-center shrink-0">
@@ -733,224 +438,80 @@ export const Sidebar: React.FC<SidebarProps> = memo(({
               )}
             </div>
 
-            {/* CARD 3: Stacked Deck — READING NOW (Mint/Emerald card matching JivanLekh PINNED NOTES) */}
+            {/* CARD 3: Vertically Swipeable Stacked Deck — READING NOW */}
             <StackedDeckCard
-              count={readingBooks.length}
-              activeIndex={readingDeckIdx}
-              ariaLabel="Reading Now stacked deck — swipe left or right to switch books"
-              onStep={(delta) =>
-                setReadingDeckIdx((i) => (i + delta + readingBooks.length) % readingBooks.length)
-              }
-              outerClassName="rounded-[22px] bg-[var(--surface)] border border-emerald-500/35 shadow-[0_2px_10px_rgba(16,185,129,0.08)] overflow-hidden"
-              peekClassName="mx-3.5 h-1.5 -mt-0.5 rounded-b-xl border-x border-b border-emerald-500/30 bg-emerald-500/[0.07]"
-            >
-              <div className="flex items-center gap-2.5 px-3 py-2.5 bg-emerald-500/[0.04]">
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (currentReadingBook && onSelectBook) {
-                      navigateAndClose(() => onSelectBook(currentReadingBook));
-                    } else {
-                      navigateAndClose(() => onFilterChange('reading'));
-                    }
-                  }}
-                  className="flex items-center gap-2.5 min-w-0 flex-1 text-left cursor-pointer group"
-                >
-                  <M3ShapeBadge
-                    shape="cookie8"
-                    className="w-10 h-10 shrink-0"
-                    fillClassName="fill-emerald-500/18"
-                    strokeClassName="stroke-emerald-500/35"
-                  >
-                    <BookOpen className="w-4 h-4 text-emerald-500" />
-                  </M3ShapeBadge>
+              books={readingBooks}
+              variant="reading"
+              title="Reading Now"
+              emptyTitle="Nil"
+              emptySubtitle="No books currently reading"
+              fallbackIcon={<BookOpen className="w-4 h-4 text-emerald-500" />}
+              onSelectBook={(book) => {
+                if (onSelectBook) navigateAndClose(() => onSelectBook(book));
+                else navigateAndClose(() => onFilterChange('reading'));
+              }}
+              onEmptyClick={() => navigateAndClose(() => onFilterChange('reading'))}
+            />
 
-                  <div className="min-w-0 flex-1">
-                    <div className="text-[10.5px] font-extrabold uppercase tracking-wider text-emerald-600 dark:text-emerald-400 leading-tight">
-                      Reading Now ({readingBooks.length})
-                    </div>
-                    {currentReadingBook ? (
-                      <>
-                        <div className="text-[12.5px] font-extrabold uppercase tracking-tight text-[var(--text)] group-hover:text-emerald-500 truncate mt-0.5 transition-colors">
-                          {currentReadingBook.title}
-                        </div>
-                        <div className="text-[11px] text-[var(--text3)] truncate mt-0.5">
-                          {currentReadingBook.author || 'Unknown Author'}
-                          {currentReadingBook.totalPages > 0
-                            ? ` · ${Math.min(
-                                100,
-                                Math.round(((currentReadingBook.pagesRead || 0) / currentReadingBook.totalPages) * 100)
-                              )}%`
-                            : ''}
-                        </div>
-                      </>
-                    ) : (
-                      <>
-                        <div className="text-[12.5px] font-bold text-[var(--text2)] mt-0.5">Nil</div>
-                        <div className="text-[11px] text-[var(--text3)] truncate">
-                          No books currently reading
-                        </div>
-                      </>
-                    )}
-                  </div>
-                </button>
+            {/* CARD 4: FAVORITES (One-line row when empty; full stacked card only when 1+ favorites) */}
+            {favoriteBooks.length === 0 ? (
+              <button
+                type="button"
+                onClick={() => navigateAndClose(() => onFilterChange('favorites'))}
+                className="m3-press w-full rounded-[14px] bg-[var(--surface)] border border-amber-400/35 px-3 py-2 flex items-center gap-2 text-left text-[12px] text-[var(--text2)] hover:bg-[var(--surface2)]/45 transition-colors cursor-pointer"
+              >
+                <Star className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+                <span className="truncate">Favorites · none yet</span>
+              </button>
+            ) : (
+              <StackedDeckCard
+                books={favoriteBooks}
+                variant="favorites"
+                title="Favorites"
+                fallbackIcon={<Star className="w-4 h-4 text-amber-500 fill-amber-500" />}
+                onSelectBook={(book) => {
+                  if (onSelectBook) navigateAndClose(() => onSelectBook(book));
+                  else navigateAndClose(() => onFilterChange('favorites'));
+                }}
+                onEmptyClick={() => navigateAndClose(() => onFilterChange('favorites'))}
+              />
+            )}
 
-                {readingBooks.length > 1 && (
-                  <div className="flex flex-col items-center justify-center pl-2 border-l border-emerald-500/20 shrink-0 gap-0.5">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        triggerHaptic('tick');
-                        setReadingDeckIdx((i) => (i - 1 + readingBooks.length) % readingBooks.length);
-                      }}
-                      aria-label="Previous reading book"
-                      className="p-0.5 rounded-md text-[var(--text3)] hover:text-emerald-500 hover:bg-emerald-500/10 transition-colors cursor-pointer"
-                    >
-                      <ChevronUp className="w-3.5 h-3.5" />
-                    </button>
-                    <span className="text-[10px] font-bold font-mono tabular-nums text-[var(--text2)] leading-none">
-                      {(readingDeckIdx % readingBooks.length) + 1}/{readingBooks.length}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        triggerHaptic('tick');
-                        setReadingDeckIdx((i) => (i + 1) % readingBooks.length);
-                      }}
-                      aria-label="Next reading book"
-                      className="p-0.5 rounded-md text-[var(--text3)] hover:text-emerald-500 hover:bg-emerald-500/10 transition-colors cursor-pointer"
-                    >
-                      <ChevronDown className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                )}
-              </div>
-            </StackedDeckCard>
-
-            {/* CARD 4: Stacked Deck — FAVORITES (Warm Gold/Amber card matching JivanLekh FAVORITES) */}
-            <StackedDeckCard
-              count={favoriteBooks.length}
-              activeIndex={favDeckIdx}
-              ariaLabel="Favorites stacked deck — swipe left or right to switch books"
-              onStep={(delta) =>
-                setFavDeckIdx((i) => (i + delta + favoriteBooks.length) % favoriteBooks.length)
-              }
-              outerClassName="rounded-[22px] bg-[var(--surface)] border border-amber-400/40 shadow-[0_2px_10px_rgba(245,158,11,0.08)] overflow-hidden"
-              peekClassName="mx-3.5 h-1.5 -mt-0.5 rounded-b-xl border-x border-b border-amber-400/30 bg-amber-400/[0.07]"
-            >
-              <div className="flex items-center gap-2.5 px-3 py-2.5 bg-amber-400/[0.04]">
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (currentFavoriteBook && onSelectBook) {
-                      navigateAndClose(() => onSelectBook(currentFavoriteBook));
-                    } else {
-                      navigateAndClose(() => onFilterChange('favorites'));
-                    }
-                  }}
-                  className="flex items-center gap-2.5 min-w-0 flex-1 text-left cursor-pointer group"
-                >
-                  <M3ShapeBadge
-                    shape="cookie6"
-                    className="w-10 h-10 shrink-0"
-                    fillClassName="fill-amber-400/22"
-                    strokeClassName="stroke-amber-400/40"
-                  >
-                    <Star className="w-4 h-4 text-amber-500 fill-amber-500" />
-                  </M3ShapeBadge>
-
-                  <div className="min-w-0 flex-1">
-                    <div className="text-[10.5px] font-extrabold uppercase tracking-wider text-amber-600 dark:text-amber-400 leading-tight">
-                      Favorites ({favoriteBooks.length})
-                    </div>
-                    {currentFavoriteBook ? (
-                      <>
-                        <div className="text-[12.5px] font-extrabold uppercase tracking-tight text-[var(--text)] group-hover:text-amber-500 truncate mt-0.5 transition-colors">
-                          {currentFavoriteBook.title}
-                        </div>
-                        <div className="text-[11px] text-[var(--text3)] truncate mt-0.5">
-                          {currentFavoriteBook.author || 'Unknown Author'}
-                          {currentFavoriteBook.rating > 0 ? ` · ★ ${currentFavoriteBook.rating}` : ''}
-                        </div>
-                      </>
-                    ) : (
-                      <>
-                        <div className="text-[12.5px] font-bold text-[var(--text2)] mt-0.5">Nil</div>
-                        <div className="text-[11px] text-[var(--text3)] truncate">
-                          No favorite books yet
-                        </div>
-                      </>
-                    )}
-                  </div>
-                </button>
-
-                {favoriteBooks.length > 1 && (
-                  <div className="flex flex-col items-center justify-center pl-2 border-l border-amber-400/25 shrink-0 gap-0.5">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        triggerHaptic('tick');
-                        setFavDeckIdx((i) => (i - 1 + favoriteBooks.length) % favoriteBooks.length);
-                      }}
-                      aria-label="Previous favorite book"
-                      className="p-0.5 rounded-md text-[var(--text3)] hover:text-amber-500 hover:bg-amber-500/10 transition-colors cursor-pointer"
-                    >
-                      <ChevronUp className="w-3.5 h-3.5" />
-                    </button>
-                    <span className="text-[10px] font-bold font-mono tabular-nums text-[var(--text2)] leading-none">
-                      {(favDeckIdx % favoriteBooks.length) + 1}/{favoriteBooks.length}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        triggerHaptic('tick');
-                        setFavDeckIdx((i) => (i + 1) % favoriteBooks.length);
-                      }}
-                      aria-label="Next favorite book"
-                      className="p-0.5 rounded-md text-[var(--text3)] hover:text-amber-500 hover:bg-amber-500/10 transition-colors cursor-pointer"
-                    >
-                      <ChevronDown className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                )}
-              </div>
-            </StackedDeckCard>
-
-            {/* CARD 5: Scrollable Curated Lists Card (matching JivanLekh "Notebooks > 6" card) */}
-            <div className="rounded-[24px] bg-[var(--surface)] border border-[var(--border)] p-3 shadow-[0_2px_10px_rgba(0,0,0,0.05)]">
-              <div className="flex items-center justify-between gap-2 mb-2.5 px-0.5">
+            {/* CARD 5: Compact Curated Lists (max 4 rows + "See all N" row, zero nested scrollbar) */}
+            <div className="rounded-[18px] bg-[var(--surface)] border border-[var(--border)] px-2.5 py-2">
+              <div className="flex items-center justify-between gap-2 mb-1 px-0.5">
                 <button
                   type="button"
                   onPointerDown={() => preloadWorkspaceTab('curated')}
                   onTouchStart={() => preloadWorkspaceTab('curated')}
                   onClick={() => navigateAndClose(() => onOpenCurated?.())}
-                  className="flex items-center gap-2 text-[12.5px] font-bold text-[var(--text2)] hover:text-[var(--text)] transition-colors cursor-pointer"
+                  className="flex items-center gap-1.5 text-[12px] font-bold text-[var(--text2)] hover:text-[var(--text)] transition-colors cursor-pointer"
                 >
-                  <BookMarked className="w-4 h-4 text-[var(--text3)]" />
+                  <BookMarked className="w-3.5 h-3.5 text-[var(--text3)]" />
                   <span>Curated Lists</span>
                   <ChevronRight className="w-3.5 h-3.5 text-[var(--text3)]" />
                 </button>
 
-                <div className="flex items-center gap-1.5">
+                <div className="flex items-center gap-1">
                   {onAddShelf && (
                     <button
                       type="button"
                       onClick={() => setIsAddingShelf((v) => !v)}
                       title="Create new list"
                       aria-label="Create new list"
-                      className="w-6 h-6 rounded-full hover:bg-[var(--surface2)] text-[var(--text3)] hover:text-[var(--amber)] flex items-center justify-center transition-colors cursor-pointer"
+                      className="min-w-[32px] min-h-[32px] w-8 h-8 rounded-full hover:bg-[var(--surface2)] text-[var(--text3)] hover:text-[var(--amber)] flex items-center justify-center transition-colors cursor-pointer"
                     >
                       <Plus className="w-3.5 h-3.5" />
                     </button>
                   )}
-                  <span className="text-[12px] font-bold font-mono tabular-nums text-[var(--text3)]">
+                  <span className="text-[11px] font-bold font-mono tabular-nums text-[var(--text3)]">
                     {allShelves.length}
                   </span>
                 </div>
               </div>
 
               {isAddingShelf && (
-                <form onSubmit={handleCreateShelf} className="mb-2.5 flex items-center gap-1.5">
+                <form onSubmit={handleCreateShelf} className="mb-1.5 flex items-center gap-1.5">
                   <input
                     type="text"
                     value={newShelfIcon}
@@ -976,100 +537,113 @@ export const Sidebar: React.FC<SidebarProps> = memo(({
                 </form>
               )}
 
-              <div className="max-h-[162px] overflow-y-auto overscroll-contain pr-1 space-y-1">
-                {allShelves.length > 0 ? (
-                  allShelves.map((shelf, index) => {
-                    const accent = SHELF_ACCENTS[index % SHELF_ACCENTS.length];
-                    const isActive = activePage === 'library' && currentFilter === shelf.id;
-                    const shelfCount = counts[shelf.id] || 0;
-                    return (
-                      <button
-                        key={shelf.id}
-                        type="button"
-                        onClick={() => navigateAndClose(() => onFilterChange(shelf.id))}
-                        className={`m3-press w-full flex items-center justify-between gap-2.5 px-2 py-1.5 rounded-2xl transition-colors cursor-pointer ${
-                          isActive
-                            ? 'bg-[var(--surface2)] ring-1 ring-[var(--amber)]/40'
-                            : 'hover:bg-[var(--surface2)]/65'
-                        }`}
-                      >
-                        <div className="flex items-center gap-2.5 min-w-0">
-                          <span
-                            className={`w-7 h-8 rounded-[8px] bg-gradient-to-br ${accent.cover} text-white flex items-center justify-center text-[13px] shadow-2xs shrink-0`}
-                          >
-                            {shelf.icon || '📚'}
-                          </span>
-                          <span className={`text-[13px] font-semibold truncate ${accent.text}`}>
-                            {shelf.name}
-                          </span>
-                        </div>
-                        <span
-                          className={`min-w-[26px] h-6 px-1.5 rounded-lg text-[11px] font-bold font-mono tabular-nums flex items-center justify-center shrink-0 ${accent.badge}`}
+              <div className="space-y-0.5">
+                {visibleShelves.length > 0 ? (
+                  <>
+                    {visibleShelves.map((shelf, index) => {
+                      const accent = SHELF_ACCENTS[index % SHELF_ACCENTS.length];
+                      const isActive = activePage === 'library' && currentFilter === shelf.id;
+                      const shelfCount = counts[shelf.id] || 0;
+                      return (
+                        <button
+                          key={shelf.id}
+                          type="button"
+                          onClick={() => navigateAndClose(() => onFilterChange(shelf.id))}
+                          className={`m3-press w-full flex items-center justify-between gap-2 px-1.5 py-1 rounded-xl transition-colors cursor-pointer ${
+                            isActive
+                              ? 'bg-[var(--surface2)] ring-1 ring-[var(--amber)]/40'
+                              : 'hover:bg-[var(--surface2)]/65'
+                          }`}
                         >
-                          {shelfCount}
-                        </span>
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span
+                              className={`w-6 h-6 rounded-[7px] bg-gradient-to-br ${accent.cover} text-white flex items-center justify-center text-[12px] shrink-0`}
+                            >
+                              {shelf.icon || '📚'}
+                            </span>
+                            <span className={`text-[12px] font-semibold truncate ${accent.text}`}>
+                              {shelf.name}
+                            </span>
+                          </div>
+                          <span
+                            className={`min-w-[24px] h-5 px-1.5 rounded-md text-[10.5px] font-bold font-mono tabular-nums flex items-center justify-center shrink-0 ${accent.badge}`}
+                          >
+                            {shelfCount}
+                          </span>
+                        </button>
+                      );
+                    })}
+                    {allShelves.length > 4 && (
+                      <button
+                        type="button"
+                        onPointerDown={() => preloadWorkspaceTab('curated')}
+                        onTouchStart={() => preloadWorkspaceTab('curated')}
+                        onClick={() => navigateAndClose(() => onOpenCurated?.())}
+                        className="m3-press w-full flex items-center justify-between px-2 py-1 rounded-xl text-[11.5px] font-bold text-[var(--amber)] hover:bg-[var(--surface2)]/60 transition-colors cursor-pointer"
+                      >
+                        <span>See all {allShelves.length}</span>
+                        <ChevronRight className="w-3.5 h-3.5" />
                       </button>
-                    );
-                  })
+                    )}
+                  </>
                 ) : (
-                  <div className="py-4 text-center text-xs text-[var(--text3)]">
+                  <div className="py-2 text-center text-xs text-[var(--text3)]">
                     No curated lists yet
                   </div>
                 )}
               </div>
             </div>
 
-            {/* CARD 6: Color-Coded Status Circles Card (matching JivanLekh "Colors" 7-circle card) */}
-            <div className="rounded-[24px] bg-[var(--surface)] border border-[var(--border)] px-3.5 py-3 shadow-[0_2px_10px_rgba(0,0,0,0.05)]">
-              <div className="flex items-center justify-between gap-2 mb-2.5">
-                <span className="text-[11.5px] font-bold text-[var(--text3)]">Quick Status</span>
-                <span className="text-[11px] font-semibold text-[var(--text2)] truncate">
-                  {activeDotLabel}
-                </span>
+            {/* CARD 6: Compact Quick Status Chips (~28px visual, 44px hit area, wraps cleanly on 360px) */}
+            <div className="rounded-[18px] bg-[var(--surface)] border border-[var(--border)] px-2.5 py-2">
+              <div className="text-[11px] font-bold text-[var(--text3)] px-0.5 mb-0.5">
+                Quick Status
               </div>
 
-              <div className="grid grid-cols-7 gap-1.5">
-                {colorDots.map((dot) => (
+              <div className="flex flex-wrap items-center gap-x-1 gap-y-0 -my-1">
+                {quickStatusChips.map((chip) => (
                   <button
-                    key={dot.id}
+                    key={chip.id}
                     type="button"
-                    onClick={dot.onClick}
-                    onMouseEnter={() => setHoveredDotLabel(dot.label)}
-                    onMouseLeave={() => setHoveredDotLabel(null)}
-                    title={`${dot.label} (${dot.count})`}
-                    aria-label={`${dot.label}: ${dot.count}`}
-                    style={{ backgroundColor: dot.color }}
-                    className={`m3-press w-8 h-8 mx-auto rounded-full text-white text-[11px] font-extrabold font-mono tabular-nums flex items-center justify-center shadow-xs transition-transform hover:scale-110 active:scale-95 cursor-pointer ${
-                      dot.isActive ? 'ring-2 ring-offset-2 ring-offset-[var(--surface)] ring-[var(--text)] scale-105' : ''
-                    }`}
+                    onClick={() => handleQuickStatusClick(chip.id)}
+                    aria-label={`${chip.fullLabel}: ${chip.count}`}
+                    aria-pressed={chip.isActive}
+                    className="m3-press min-h-[44px] py-2 inline-flex items-center cursor-pointer"
                   >
-                    {formatCompactCount(dot.count)}
+                    <span
+                      className={`h-[28px] px-2 rounded-full inline-flex items-center gap-1.5 text-[11px] font-semibold bg-[var(--surface2)] text-[var(--text)] whitespace-nowrap ${
+                        chip.isActive
+                          ? 'ring-2 ring-[var(--amber)] border border-transparent'
+                          : 'border border-[var(--border)]'
+                      }`}
+                    >
+                      <span
+                        aria-hidden="true"
+                        className="w-2 h-2 rounded-full shrink-0"
+                        style={{ backgroundColor: chip.color }}
+                      />
+                      <span>{chip.shortLabel}</span>
+                      <span className="font-mono tabular-nums text-[var(--text2)] font-bold">
+                        {chip.count}
+                      </span>
+                    </span>
                   </button>
                 ))}
               </div>
             </div>
           </div>
 
-          {/* CARD 7: Bottom Expressive Utility Dock Pill (matching JivanLekh Sync | Theme | Settings | Trash bar) */}
-          <div className="shrink-0 rounded-full bg-[var(--surface)] border border-[var(--border)] p-1.5 shadow-[0_4px_14px_rgba(0,0,0,0.08)] flex items-center gap-1.5">
+          {/* CARD 7: Compact Bottom Utility Dock (keeps Settings because Topbar gear is only on Library screen) */}
+          <div className="shrink-0 mt-auto rounded-full bg-[var(--surface)] border border-[var(--border)] p-1 flex items-center gap-1">
             {/* Sync */}
             <button
               type="button"
               onClick={() => navigateAndClose(() => onOpenSettings?.('sync'))}
               title="Cloud Sync & Backup"
               aria-label="Cloud Sync & Backup"
-              className="m3-press cursor-pointer shrink-0"
+              className="m3-press min-w-[44px] min-h-[44px] w-11 h-11 rounded-full hover:bg-[var(--surface2)] flex items-center justify-center cursor-pointer shrink-0"
             >
-              <M3ShapeBadge
-                shape="cookie8"
-                className="w-10 h-10"
-                fillClassName="fill-sky-500/18"
-                strokeClassName="stroke-sky-500/35"
-              >
-                <RefreshCw
-                  className={`w-4 h-4 text-sky-500 ${isSyncing ? 'animate-spin' : ''}`}
-                />
-              </M3ShapeBadge>
+              <RefreshCw className={`w-4 h-4 text-sky-500 ${isSyncing ? 'animate-spin' : ''}`} />
             </button>
 
             {/* Dark / Light Theme Toggle */}
@@ -1078,38 +652,25 @@ export const Sidebar: React.FC<SidebarProps> = memo(({
               onClick={() => onToggleTheme?.()}
               title={isLightTheme ? 'Switch to Dark Mode' : 'Switch to Light Mode'}
               aria-label="Toggle Light or Dark Theme"
-              className="m3-press cursor-pointer shrink-0"
+              className="m3-press min-w-[44px] min-h-[44px] w-11 h-11 rounded-full hover:bg-[var(--surface2)] flex items-center justify-center cursor-pointer shrink-0"
             >
-              <M3ShapeBadge
-                shape="sunny"
-                className="w-10 h-10"
-                fillClassName="fill-slate-500/15"
-                strokeClassName="stroke-slate-500/25"
-              >
-                {isLightTheme ? (
-                  <Moon className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
-                ) : (
-                  <Sun className="w-4 h-4 text-amber-400" />
-                )}
-              </M3ShapeBadge>
+              {isLightTheme ? (
+                <Moon className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+              ) : (
+                <Sun className="w-4 h-4 text-amber-400" />
+              )}
             </button>
 
-            {/* Expanded Settings Pill */}
+            {/* Settings (kept because header gear only renders on Library screen) */}
             <button
               type="button"
               onClick={() => navigateAndClose(() => onOpenSettings?.('main'))}
               title="Open Settings"
-              className="m3-press flex-1 h-10 rounded-full bg-emerald-500/12 hover:bg-emerald-500/18 border border-emerald-500/35 px-2.5 flex items-center justify-center gap-2 transition-colors cursor-pointer min-w-0"
+              aria-label="Open Settings"
+              className="m3-press flex-1 min-h-[44px] h-11 rounded-full bg-emerald-500/12 hover:bg-emerald-500/18 border border-emerald-500/35 px-2.5 flex items-center justify-center gap-1.5 transition-colors cursor-pointer min-w-0"
             >
-              <M3ShapeBadge
-                shape="cookie8"
-                className="w-7 h-7 shrink-0"
-                fillClassName="fill-emerald-500/25"
-                strokeClassName="stroke-emerald-500/40"
-              >
-                <Settings className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
-              </M3ShapeBadge>
-              <span className="text-[13px] font-bold text-emerald-700 dark:text-emerald-300 truncate">
+              <Settings className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+              <span className="text-[12px] font-bold text-emerald-700 dark:text-emerald-300 truncate">
                 Settings
               </span>
             </button>
@@ -1122,18 +683,11 @@ export const Sidebar: React.FC<SidebarProps> = memo(({
               onClick={() => navigateAndClose(() => onOpenBin?.())}
               title={binCount > 0 ? `Trash Bin (${binCount} items)` : 'Trash Bin'}
               aria-label="Trash Bin"
-              className="m3-press relative cursor-pointer shrink-0"
+              className="m3-press relative min-w-[44px] min-h-[44px] w-11 h-11 rounded-full hover:bg-[var(--surface2)] flex items-center justify-center cursor-pointer shrink-0"
             >
-              <M3ShapeBadge
-                shape="gem"
-                className="w-10 h-10"
-                fillClassName={activePage === 'bin' ? 'fill-rose-500/30' : 'fill-rose-500/18'}
-                strokeClassName="stroke-rose-500/35"
-              >
-                <Trash2 className="w-4 h-4 text-rose-500" />
-              </M3ShapeBadge>
+              <Trash2 className="w-4 h-4 text-rose-500" />
               {binCount > 0 && (
-                <span className="absolute -top-0.5 -right-0.5 min-w-[16px] h-4 px-1 rounded-full bg-rose-500 text-white text-[9.5px] font-bold font-mono flex items-center justify-center shadow-xs">
+                <span className="absolute top-1 right-1 min-w-[16px] h-4 px-1 rounded-full bg-rose-500 text-white text-[9.5px] font-bold font-mono flex items-center justify-center">
                   {binCount > 99 ? '99+' : binCount}
                 </span>
               )}

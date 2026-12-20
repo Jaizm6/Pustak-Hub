@@ -55,7 +55,21 @@ import { StatsBar } from './components/StatsBar';
 import { BookCardGrid } from './components/BookCardGrid';
 import { BookCardList } from './components/BookCardList';
 import { BookshelvesView } from './components/BookshelvesView';
-import { VirtualizedCollection, getDensityBookGridLayout, VirtualGridLayout } from './components/VirtualizedCollection';
+import {
+  VirtualizedCollection,
+  getDensityBookGridLayout,
+  type VirtualGridLayout,
+  type VirtualizedCollectionHandle,
+} from './components/VirtualizedCollection';
+const AlphaIndexScroller = lazy(() =>
+  import('./components/AlphaIndexScroller').then((m) => ({ default: m.AlphaIndexScroller }))
+);
+import {
+  buildAlphaIndex,
+  compareAlphaStrings,
+  getAlphaSortField,
+  isAlphaSortDescending,
+} from './utils/alphaIndex';
 import {
   DENSITY_TOKENS,
   TWO_PANE_BREAKPOINT_PX,
@@ -229,6 +243,8 @@ function PustakHubAppContent() {
   >([]);
 
   const mainScrollRef = useRef<HTMLElement>(null);
+  const listControllerRef = useRef<VirtualizedCollectionHandle | null>(null);
+  const pendingAlphaJumpRef = useRef<number | null>(null);
 
   const [isCuratedPageOpen, setIsCuratedPageOpen] = useState(false);
   const [curatedInitialShelfId, setCuratedInitialShelfId] = useState<string | null>(null);
@@ -1559,10 +1575,18 @@ function PustakHubAppContent() {
     });
 
     result.sort((a, b) => {
-      if (sortBy === 'title' || sortBy === 'a_to_z' || sortBy === 'atoz') return a.title.localeCompare(b.title);
-      if (sortBy === 'title_desc' || sortBy === 'z_to_a') return b.title.localeCompare(a.title);
-      if (sortBy === 'author') return (a.author || '').localeCompare(b.author || '');
-      if (sortBy === 'author_desc') return (b.author || '').localeCompare(a.author || '');
+      if (sortBy === 'title' || sortBy === 'a_to_z' || sortBy === 'atoz') {
+        return compareAlphaStrings(a.title, b.title, 'title', false);
+      }
+      if (sortBy === 'title_desc' || sortBy === 'z_to_a') {
+        return compareAlphaStrings(a.title, b.title, 'title', true);
+      }
+      if (sortBy === 'author') {
+        return compareAlphaStrings(a.author, b.author, 'author', false);
+      }
+      if (sortBy === 'author_desc') {
+        return compareAlphaStrings(a.author, b.author, 'author', true);
+      }
       if (sortBy === 'progress') {
         return getBookProgressPercent(b) - getBookProgressPercent(a);
       }
@@ -1587,6 +1611,43 @@ function PustakHubAppContent() {
   const displayedBooks = useMemo(() => {
     return filteredBooks.slice(0, visibleCount);
   }, [filteredBooks, visibleCount]);
+
+  // Memoized A-Z (#) index scroller data (only computed for Title/Author sorts)
+  const alphaSortField = useMemo(() => getAlphaSortField(sortBy), [sortBy]);
+  const isAlphaDescending = useMemo(() => isAlphaSortDescending(sortBy), [sortBy]);
+  const alphaIndex = useMemo(() => {
+    if (!alphaSortField) return null;
+    return buildAlphaIndex(
+      filteredBooks,
+      (b) => (alphaSortField === 'author' ? b.author : b.title),
+      alphaSortField,
+      isAlphaDescending
+    );
+  }, [filteredBooks, alphaSortField, isAlphaDescending]);
+
+  const handleAlphaJump = useCallback(
+    (itemIndex: number) => {
+      if (filteredBooks.length <= 60 && itemIndex >= visibleCount) {
+        pendingAlphaJumpRef.current = itemIndex;
+        setVisibleCount(filteredBooks.length);
+        return;
+      }
+      listControllerRef.current?.scrollToIndex(itemIndex);
+    },
+    [filteredBooks.length, visibleCount]
+  );
+
+  useEffect(() => {
+    if (pendingAlphaJumpRef.current === null) return;
+    const target = pendingAlphaJumpRef.current;
+    if (target < visibleCount || filteredBooks.length <= visibleCount) {
+      pendingAlphaJumpRef.current = null;
+      const frameId = window.requestAnimationFrame(() => {
+        listControllerRef.current?.scrollToIndex(target);
+      });
+      return () => window.cancelAnimationFrame(frameId);
+    }
+  }, [visibleCount, filteredBooks.length]);
 
   // Active Curated List
   const activeShelf = useMemo(() => {
@@ -2576,6 +2637,7 @@ function PustakHubAppContent() {
         />
 
         {/* Scrollable Main Content (density padding, safe areas, max content width) */}
+        <div className="relative flex-1 min-h-0 flex flex-col">
         <main
           ref={mainScrollRef}
           className="flex-1 overflow-y-auto overscroll-contain pt-[var(--page-py,8px)] pl-[max(var(--page-px,12px),env(safe-area-inset-left,0px))] pr-[max(var(--page-px,12px),env(safe-area-inset-right,0px))] pb-[max(6.25rem,calc(env(safe-area-inset-bottom,0px)+5.25rem))]"
@@ -3054,6 +3116,7 @@ function PustakHubAppContent() {
                 <VirtualizedCollection
                   items={filteredBooks.length > 60 ? filteredBooks : displayedBooks}
                   scrollElementRef={mainScrollRef}
+                  controllerRef={listControllerRef}
                   mode="grid"
                   estimateRowHeight={densityTokens.gridRowEstimate}
                   getLayout={densityGridLayout}
@@ -3071,6 +3134,7 @@ function PustakHubAppContent() {
                 <VirtualizedCollection
                   items={filteredBooks.length > 60 ? filteredBooks : displayedBooks}
                   scrollElementRef={mainScrollRef}
+                  controllerRef={listControllerRef}
                   mode="list"
                   estimateRowHeight={densityTokens.listRowEstimate}
                   getLayout={densityListLayout}
@@ -3102,6 +3166,21 @@ function PustakHubAppContent() {
           )}
           </div>
         </main>
+        {(viewMode === 'grid' || viewMode === 'list') &&
+          alphaIndex &&
+          alphaSortField &&
+          filteredBooks.length > 0 &&
+          !isSeedingLibrary && (
+            <Suspense fallback={null}>
+              <AlphaIndexScroller
+                index={alphaIndex}
+                scrollElementRef={mainScrollRef}
+                onJumpToIndex={handleAlphaJump}
+                wakeKey={`${sortBy}:${currentFilter}:${viewMode}:${filteredBooks.length}`}
+              />
+            </Suspense>
+          )}
+        </div>
             </>
             </ErrorBoundary>
           )}

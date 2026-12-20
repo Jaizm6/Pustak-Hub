@@ -580,8 +580,18 @@ export const Drawer: React.FC<DrawerProps> = ({
         const axisLockPx = candidate.startedFromEdge ? EDGE_AXIS_LOCK_PX : INNER_AXIS_LOCK_PX;
         if (absDx < axisLockPx && absDy < axisLockPx) return;
         // Edge drags allow a forgiving diagonal thumb arc; inner-screen drags require
-        // clear horizontal intent so vertical scrolling stays untouched.
-        const maxSlope = candidate.startedFromEdge ? 1.35 : candidate.startedFromClosed ? 0.72 : 1.1;
+        // clear horizontal intent so vertical scrolling stays untouched; stacked decks
+        // use exact 45-degree split matching lockDeckAxis (|dx| > |dy|).
+        const onStackedDeck =
+          params.target instanceof Element &&
+          Boolean(params.target.closest('[data-stacked-deck="true"]'));
+        const maxSlope = candidate.startedFromEdge
+          ? 1.35
+          : candidate.startedFromClosed
+            ? 0.72
+            : onStackedDeck
+              ? 0.99
+              : 1.1;
         if (absDy > absDx * maxSlope) {
           candidate = null;
           return;

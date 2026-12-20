@@ -315,20 +315,5 @@ describe('drawer wide open zone & stacked deck haptics', () => {
     expect(triggerHaptic('tick')).toBe(false);
     vi.unstubAllGlobals();
   });
-
-  it('resolves horizontal thumb swipe direction on stacked decks accurately', async () => {
-    const { resolveDeckSwipeDirection } = await import('./haptics');
-
-    // Single card never swaps
-    expect(resolveDeckSwipeDirection({ dx: -80, velocityPxPerMs: -1, count: 1 })).toBe(0);
-    // Swipe left -> next (+1), swipe right -> prev (-1)
-    expect(resolveDeckSwipeDirection({ dx: -32, velocityPxPerMs: 0, count: 3 })).toBe(1);
-    expect(resolveDeckSwipeDirection({ dx: 32, velocityPxPerMs: 0, count: 3 })).toBe(-1);
-    // Fast flick overrides short drag
-    expect(resolveDeckSwipeDirection({ dx: -10, velocityPxPerMs: -0.5, count: 3 })).toBe(1);
-    expect(resolveDeckSwipeDirection({ dx: 10, velocityPxPerMs: 0.5, count: 3 })).toBe(-1);
-    // Short slow drag snaps back
-    expect(resolveDeckSwipeDirection({ dx: -12, velocityPxPerMs: -0.1, count: 3 })).toBe(0);
-  });
 });
 

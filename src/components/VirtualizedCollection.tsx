@@ -8,9 +8,14 @@ export interface VirtualGridLayout {
   gapY: number;
 }
 
+export interface VirtualizedCollectionHandle {
+  scrollToIndex: (itemIndex: number) => void;
+}
+
 export interface VirtualizedCollectionProps<T> {
   items: readonly T[];
   scrollElementRef?: React.RefObject<HTMLElement | null>;
+  controllerRef?: React.MutableRefObject<VirtualizedCollectionHandle | null>;
   mode?: 'grid' | 'list';
   estimateRowHeight: number;
   /**
@@ -106,6 +111,7 @@ function findScrollParent(el: HTMLElement | null): HTMLElement | null {
 function VirtualizedInner<T>({
   items,
   scrollElementRef,
+  controllerRef,
   mode = 'list',
   estimateRowHeight,
   getLayout,
@@ -175,6 +181,23 @@ function VirtualizedInner<T>({
     virtualizer.measure();
   }, [cols, virtualizer]);
 
+  useEffect(() => {
+    if (!controllerRef) return;
+    controllerRef.current = {
+      scrollToIndex: (itemIndex: number) => {
+        if (items.length === 0) return;
+        const clampedItem = Math.max(0, Math.min(items.length - 1, Math.trunc(itemIndex)));
+        const targetRow = Math.floor(clampedItem / cols);
+        virtualizer.scrollToIndex(targetRow, { align: 'start', behavior: 'auto' });
+      },
+    };
+    return () => {
+      if (controllerRef.current) {
+        controllerRef.current = null;
+      }
+    };
+  }, [controllerRef, items.length, cols, virtualizer]);
+
   const virtualRows = virtualizer.getVirtualItems();
   const totalHeight = Math.max(0, virtualizer.getTotalSize() - layout.gapY);
 
@@ -235,21 +258,52 @@ function VirtualizedInner<T>({
   );
 }
 
+function UnvirtualizedInner<T>(props: VirtualizedCollectionProps<T>) {
+  const containerRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    const controllerRef = props.controllerRef;
+    if (!controllerRef) return;
+    controllerRef.current = {
+      scrollToIndex: (itemIndex: number) => {
+        const container = containerRef.current;
+        if (!container || props.items.length === 0) return;
+        const clampedItem = Math.max(0, Math.min(props.items.length - 1, Math.trunc(itemIndex)));
+        const targetEl = container.querySelector<HTMLElement>(`[data-item-index="${clampedItem}"]`);
+        const scrollEl = props.scrollElementRef?.current ?? findScrollParent(container);
+        if (!targetEl || !scrollEl) return;
+        const targetRect = targetEl.getBoundingClientRect();
+        const scrollRect = scrollEl.getBoundingClientRect();
+        const top = Math.max(0, Math.round(targetRect.top - scrollRect.top + scrollEl.scrollTop));
+        scrollEl.scrollTo({ top, behavior: 'auto' });
+      },
+    };
+    return () => {
+      if (controllerRef.current) {
+        controllerRef.current = null;
+      }
+    };
+  }, [props.controllerRef, props.items.length, props.scrollElementRef]);
+
+  return (
+    <div
+      ref={containerRef}
+      data-virtualized="false"
+      className={props.unvirtualizedClassName || props.className || ''}
+    >
+      {props.items.map((item, index) => (
+        <div key={props.getItemKey(item, index)} data-item-index={index} className="min-w-0">
+          {props.renderItem(item, index)}
+        </div>
+      ))}
+    </div>
+  );
+}
+
 export function VirtualizedCollection<T>(props: VirtualizedCollectionProps<T>) {
   const threshold = props.virtualizeThreshold ?? 60;
   if (props.items.length <= threshold) {
-    return (
-      <div
-        data-virtualized="false"
-        className={props.unvirtualizedClassName || props.className || ''}
-      >
-        {props.items.map((item, index) => (
-          <React.Fragment key={props.getItemKey(item, index)}>
-            {props.renderItem(item, index)}
-          </React.Fragment>
-        ))}
-      </div>
-    );
+    return <UnvirtualizedInner {...props} />;
   }
 
   return <VirtualizedInner {...props} isVirtualized={true} />;
