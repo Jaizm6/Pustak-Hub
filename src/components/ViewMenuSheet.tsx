@@ -1,9 +1,9 @@
 import React from 'react';
 import { createPortal } from 'react-dom';
-import { Check, LayoutDashboard, LayoutGrid, Library, List, Users, X } from 'lucide-react';
+import { Check, LayoutGrid, Library, List, Users, X } from 'lucide-react';
 import type { LibraryViewMode } from './Topbar';
 import { BottomSheet } from './BottomSheet';
-import { preloadAuthorSeriesHubsView, preloadDashboardView } from '../utils/preloadChunks';
+import { preloadAuthorSeriesHubsView } from '../utils/preloadChunks';
 
 interface ViewMenuSheetProps {
   isOpen: boolean;
@@ -13,12 +13,11 @@ interface ViewMenuSheetProps {
 }
 
 const VIEW_OPTIONS: Array<{
-  id: LibraryViewMode;
+  id: Exclude<LibraryViewMode, 'dashboard'>;
   label: string;
   description: string;
   icon: React.ComponentType<{ className?: string }>;
 }> = [
-  { id: 'dashboard', label: 'Dashboard', description: 'Reading streak, pace, picks & activity', icon: LayoutDashboard },
   { id: 'shelves', label: 'Shelves', description: 'Grouped wooden reading shelves', icon: Library },
   { id: 'grid', label: 'Poster', description: 'Compact 5:7 cover grid', icon: LayoutGrid },
   { id: 'list', label: 'List', description: 'Dense rows with status & progress', icon: List },
@@ -68,12 +67,10 @@ export const ViewMenuSheet: React.FC<ViewMenuSheetProps> = ({
                 type="button"
                 aria-pressed={active}
                 onPointerDown={() => {
-                  if (opt.id === 'dashboard') void preloadDashboardView();
-                  else if (opt.id === 'hubs') void preloadAuthorSeriesHubsView();
+                  if (opt.id === 'hubs') void preloadAuthorSeriesHubsView();
                 }}
                 onTouchStart={() => {
-                  if (opt.id === 'dashboard') void preloadDashboardView();
-                  else if (opt.id === 'hubs') void preloadAuthorSeriesHubsView();
+                  if (opt.id === 'hubs') void preloadAuthorSeriesHubsView();
                 }}
                 onClick={() => {
                   onSelectViewMode(opt.id);

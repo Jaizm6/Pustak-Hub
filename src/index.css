@@ -518,6 +518,16 @@ blockquote.font-serif-title {
   pointer-events: none;
   transition: opacity var(--motion-duration-tab, 140ms) ease-out;
 }
+.bottom-nav-pill {
+  transition: transform 180ms ease-out, opacity 160ms ease-out;
+  will-change: transform;
+}
+.bottom-nav-icon {
+  transition: transform 180ms ease-out, opacity 180ms ease-out;
+}
+.bottom-nav-tooltip {
+  transition: opacity 150ms ease-out, transform 150ms ease-out;
+}
 
 /* Smooth expand/collapse without height layout animation (grid-template-rows 0fr/1fr trick) */
 .motion-collapse {
@@ -560,6 +570,12 @@ blockquote.font-serif-title {
     animation: none !important;
     transition: none !important;
     transform: none !important;
+  }
+  .bottom-nav-pill,
+  .bottom-nav-icon,
+  .bottom-nav-tooltip {
+    transition: none !important;
+    animation: none !important;
   }
   .m3-star-pop {
     animation: none !important;
@@ -760,6 +776,12 @@ blockquote.font-serif-title {
 [data-perf="lite"] .workspace-tab-outgoing {
   animation: none !important;
   transition: none !important;
+}
+[data-perf="lite"] .bottom-nav-pill,
+[data-perf="lite"] .bottom-nav-icon,
+[data-perf="lite"] .bottom-nav-tooltip {
+  transition: none !important;
+  animation: none !important;
 }
 [data-perf="lite"] .m3-star-pop {
   animation: none !important;

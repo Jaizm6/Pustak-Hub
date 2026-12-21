@@ -3,6 +3,7 @@ import { ChevronDown, ChevronUp } from 'lucide-react';
 import type { Book } from '../types/book';
 import { useBookCover } from '../utils/fileStore';
 import { triggerHaptic } from '../utils/haptics';
+import { recordTouchPreventDefault } from '../utils/scrollDebug';
 import { MOTION_DURATION, resolveMotionConfig } from '../utils/motion';
 import {
   buildDeckSettleKeyframes,
@@ -488,7 +489,10 @@ export const StackedDeckCard: React.FC<StackedDeckCardProps> = ({
       const t = Array.from(e.touches).find((item) => item.identifier === g.id);
       if (!t) return;
       moveGesture('touch', t.identifier, t.clientX, t.clientY, () => {
-        if (e.cancelable) e.preventDefault();
+        if (e.cancelable) {
+          recordTouchPreventDefault('StackedDeckCard.onTouchMove', 'touchmove');
+          e.preventDefault();
+        }
         e.stopPropagation();
       });
     };

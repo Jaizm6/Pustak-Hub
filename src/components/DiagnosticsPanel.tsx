@@ -31,6 +31,12 @@ import {
   runDiagnosticsSelfTest,
 } from '../utils/diagnosticsHealth';
 import { HealthCheckReport, runLibraryHealthCheck } from '../utils/libraryHealthCheck';
+import {
+  collectScrollDebugReport,
+  formatScrollDebugReport,
+  resetTouchPreventDefaultCounts,
+  type ScrollDebugReport,
+} from '../utils/scrollDebug';
 
 interface DiagnosticsPanelProps {
   showToast: (msg: string) => void;
@@ -83,6 +89,7 @@ export const DiagnosticsPanel: React.FC<DiagnosticsPanelProps> = ({ showToast })
   const [selfTestResult, setSelfTestResult] = useState<DiagnosticsSelfTestResult | null>(null);
   const [isRunningSelfTest, setIsRunningSelfTest] = useState(false);
   const [isClearing, setIsClearing] = useState(false);
+  const [scrollReport, setScrollReport] = useState<ScrollDebugReport | null>(null);
 
   const refreshSummary = () => {
     void collectDiagnosticsSummary()
@@ -409,6 +416,68 @@ export const DiagnosticsPanel: React.FC<DiagnosticsPanelProps> = ({ showToast })
         {healthReport && (
           <pre className="p-3 rounded-2xl bg-[var(--bg)] border border-[var(--border)] text-[11px] leading-relaxed font-mono text-[var(--text2)] whitespace-pre-wrap break-words max-h-56 overflow-y-auto select-all">
             {healthReport.text}
+          </pre>
+        )}
+      </div>
+
+      {/* Scroll debug (Side Panel ancestor chain + touch preventDefault counters) */}
+      <div
+        data-diagnostics-scroll-debug="true"
+        className="rounded-[22px] bg-[var(--surface)] border border-[var(--border)] p-4 space-y-3 shadow-2xs"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="space-y-0.5">
+            <h3 className="text-xs font-bold uppercase tracking-wider text-[var(--text3)]">
+              Scroll debug
+            </h3>
+            <p className="text-[11px] text-[var(--text3)]">
+              Inspects the side panel and every ancestor up to body plus touch preventDefault counts.
+            </p>
+          </div>
+          <div className="flex items-center gap-1.5 flex-wrap">
+            <button
+              type="button"
+              onClick={() => {
+                setScrollReport(collectScrollDebugReport(document));
+              }}
+              className="h-8 px-3 rounded-xl bg-[var(--amber)] text-[var(--amber-contrast)] text-xs font-bold cursor-pointer"
+            >
+              Inspect Side Panel
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                resetTouchPreventDefaultCounts();
+                setScrollReport(collectScrollDebugReport(document));
+                showToast('Reset touch preventDefault counters');
+              }}
+              className="h-8 px-3 rounded-xl bg-[var(--surface2)] border border-[var(--border)] text-xs font-semibold text-[var(--text)] cursor-pointer"
+            >
+              Reset
+            </button>
+            {scrollReport && (
+              <button
+                type="button"
+                onClick={async () => {
+                  try {
+                    await navigator.clipboard.writeText(formatScrollDebugReport(scrollReport));
+                    showToast('Copied Scroll debug report');
+                  } catch {
+                    showToast('Could not copy report');
+                  }
+                }}
+                className="h-8 px-2.5 rounded-xl bg-[var(--surface2)] border border-[var(--border)] text-xs font-semibold text-[var(--text2)] inline-flex items-center gap-1 cursor-pointer"
+              >
+                <Copy className="w-3 h-3" />
+                Copy
+              </button>
+            )}
+          </div>
+        </div>
+
+        {scrollReport && (
+          <pre className="p-3 rounded-2xl bg-[var(--bg)] border border-[var(--border)] text-[10.5px] leading-relaxed font-mono text-[var(--text2)] whitespace-pre-wrap break-all max-h-64 overflow-y-auto select-all">
+            {formatScrollDebugReport(scrollReport)}
           </pre>
         )}
       </div>

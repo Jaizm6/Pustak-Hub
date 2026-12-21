@@ -761,6 +761,24 @@ export interface UnifiedVaultItem {
   updatedAt: number;
 }
 
+/**
+ * Counts live Markdown notes across all non-deleted books using the exact same rules
+ * as buildUnifiedVaultItems (single source of truth for Sidebar Notes button & Notebook page).
+ */
+export function countTotalBookNotes(books: readonly Book[]): number {
+  let total = 0;
+  for (const b of books) {
+    if (!b || b.deletedAt || b.purgedAt) continue;
+    const liveNotes = getLiveBookNotes(b.noteItems);
+    if (liveNotes.length > 0) {
+      total += liveNotes.length;
+    } else if (!isBoilerplateBookNotes(b.notes)) {
+      total += 1;
+    }
+  }
+  return total;
+}
+
 export function buildUnifiedVaultItems(books: readonly Book[]): UnifiedVaultItem[] {
   const items: UnifiedVaultItem[] = [];
 

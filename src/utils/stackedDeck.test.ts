@@ -190,7 +190,8 @@ describe('Quick Status chips & compact Sidebar wiring', () => {
     expect(sidebar).toContain('allShelves.slice(0, 4)');
     expect(sidebar).toContain('See all {allShelves.length}');
     expect(sidebar).not.toContain('max-h-[162px] overflow-y-auto');
-    expect(sidebar).toContain('aria-label={`${chip.fullLabel}: ${chip.count}`}');
+    expect(sidebar).not.toContain('Quick Status');
+    expect(sidebar).toContain('data-sidebar-notes-btn="true"');
     expect(sidebar).toContain('min-h-[44px]');
     expect(sidebar).toContain('Open Settings');
     expect(deck).toContain('touch-pan-x');
@@ -437,15 +438,22 @@ describe('createDeckSettleController WAAPI cancellation & strict haptic gating',
     expect(html0).toContain('See all 25');
     expect(html0).toContain('Favorites · none yet');
     expect(html0).not.toContain('data-deck-variant="favorites"');
-    // New bottom bar order: Dashboard, Library, Cards, Curated, Genre
-    const idxDash = html0.indexOf('>Dashboard<');
-    const idxLib = html0.indexOf('>Library<');
-    const idxCur = html0.indexOf('>Curated<');
-    const idxGen = html0.indexOf('>Genre<');
+    // New icon-only bottom bar order: Dashboard, Library, Cards, Curated, Genre
+    const idxDash = html0.indexOf('aria-label="Dashboard"');
+    const idxLib = html0.indexOf('aria-label="Library"');
+    const idxCur = html0.indexOf('aria-label="Curated"');
+    const idxGen = html0.indexOf('aria-label="Genre"');
     expect(idxDash).toBeGreaterThan(-1);
     expect(idxLib).toBeGreaterThan(idxDash);
     expect(idxCur).toBeGreaterThan(idxLib);
     expect(idxGen).toBeGreaterThan(idxCur);
+    expect(html0).toContain('data-bottom-nav-pill="true"');
+    expect(html0).toContain('min-h-[48px] min-w-[48px]');
+    expect(html0).not.toContain('Quick Status');
+    expect(html0).toContain('data-sidebar-notes-btn="true"');
+    expect(html0.indexOf('data-sidebar-notes-btn="true"')).toBeLessThan(
+      html0.indexOf('data-curated-lists-card="true"')
+    );
 
     // 1 favorite -> stacked card without counter/chevrons
     const fav1 = [

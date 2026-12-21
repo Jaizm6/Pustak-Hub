@@ -20,15 +20,15 @@ import {
   Sun,
   Settings,
   Award,
+  FileText,
 } from 'lucide-react';
 import { Book, ReadingGoal, Shelf, ThemeMode } from '../types/book';
-import { GLOBAL_GENRES, normalizeGenre } from '../utils/genres';
 import { PushtakLogo, PushtakBrandWordmark } from './PushtakLogo';
 import type { LibraryViewMode } from './Topbar';
 import { preloadDashboardView, preloadWorkspaceTab } from '../utils/preloadChunks';
+import { getActiveBottomTabIndex } from '../utils/bottomTabNav';
 import { Drawer } from './Drawer';
 import { StackedDeckCard } from './StackedDeckCard';
-import { buildQuickStatusChips } from '../utils/quickStatus';
 
 interface SidebarProps {
   currentFilter: string;
@@ -50,7 +50,9 @@ interface SidebarProps {
   onOpenSettings?: (screen?: 'main' | 'sync' | 'theme' | 'report' | 'storage' | 'about') => void;
   onOpenVocab?: () => void;
   onOpenQuotesHub?: () => void;
+  onOpenNotesHub?: () => void;
   quotesCount?: number;
+  notesCount?: number;
   onOpenCurated?: (shelfId?: string) => void;
   onOpenGenres?: (genre?: string) => void;
   onOpenBin?: () => void;
@@ -125,7 +127,9 @@ export const Sidebar: React.FC<SidebarProps> = memo(({
   onOpenSettings,
   onOpenVocab,
   onOpenQuotesHub,
+  onOpenNotesHub,
   quotesCount = 0,
+  notesCount = 0,
   onOpenCurated,
   onOpenGenres,
   onOpenBin,
@@ -151,6 +155,33 @@ export const Sidebar: React.FC<SidebarProps> = memo(({
   const [isAddingShelf, setIsAddingShelf] = useState(false);
   const [newShelfName, setNewShelfName] = useState('');
   const [newShelfIcon, setNewShelfIcon] = useState('📚');
+  const [tooltipSlot, setTooltipSlot] = useState<number | null>(null);
+  const longPressTimerRef = React.useRef<number | null>(null);
+
+  const clearLongPress = () => {
+    if (longPressTimerRef.current !== null) {
+      window.clearTimeout(longPressTimerRef.current);
+      longPressTimerRef.current = null;
+    }
+    setTooltipSlot(null);
+  };
+
+  const startLongPress = (slotIdx: number) => {
+    clearLongPress();
+    if (typeof window === 'undefined') return;
+    longPressTimerRef.current = window.setTimeout(() => {
+      setTooltipSlot(slotIdx);
+      longPressTimerRef.current = null;
+    }, 450);
+  };
+
+  React.useEffect(() => {
+    return () => {
+      if (longPressTimerRef.current !== null) {
+        window.clearTimeout(longPressTimerRef.current);
+      }
+    };
+  }, []);
 
   const closeDrawer = () => {
     if (onSetOpen) onSetOpen(false);
@@ -164,14 +195,6 @@ export const Sidebar: React.FC<SidebarProps> = memo(({
 
   const completedCount = counts['completed'] || 0;
   const goalPercent = Math.min(100, Math.round((completedCount / Math.max(1, readingGoal.targetBooks)) * 100));
-
-  const populatedGenres = Array.from(
-    new Set(Object.keys(genres).map((g) => normalizeGenre(g)))
-  )
-    .filter((g) => (genres[g] || 0) > 0)
-    .sort((a, b) => (genres[b] || 0) - (genres[a] || 0));
-
-  const genreTotalCount = populatedGenres.length > 0 ? populatedGenres.length : GLOBAL_GENRES.length;
 
   const allShelves = shelves || [];
   const visibleShelves = allShelves.slice(0, 4);
@@ -188,23 +211,12 @@ export const Sidebar: React.FC<SidebarProps> = memo(({
     setIsAddingShelf(false);
   };
 
-  const quickStatusChips = buildQuickStatusChips({
-    counts,
-    quotesCount,
-    genreCount: genreTotalCount,
+  const activeBottomIdx = getActiveBottomTabIndex({
     activePage,
+    currentViewMode,
     currentFilter,
+    hasVocabAction: Boolean(onOpenVocab),
   });
-
-  const handleQuickStatusClick = (id: (typeof quickStatusChips)[number]['id']) => {
-    if (id === 'quotes') {
-      navigateAndClose(() => (onOpenQuotesHub ? onOpenQuotesHub() : onFilterChange('all')));
-    } else if (id === 'genres') {
-      navigateAndClose(() => (onOpenGenres ? onOpenGenres() : onFilterChange('all')));
-    } else {
-      navigateAndClose(() => onFilterChange(id));
-    }
-  };
 
   return (
     <>
@@ -376,8 +388,32 @@ export const Sidebar: React.FC<SidebarProps> = memo(({
               />
             )}
 
-            {/* CARD 5: Compact Curated Lists (max 4 rows + "See all N" row, zero nested scrollbar) */}
-            <div className="rounded-[18px] bg-[var(--surface)] border border-[var(--border)] px-2.5 py-2">
+            {/* CARD 5: Compact Full-Width Notes Button (opens Notebook filtered to notes) */}
+            {(onOpenNotesHub || onOpenQuotesHub) && (
+              <button
+                type="button"
+                data-sidebar-notes-btn="true"
+                onPointerDown={() => preloadWorkspaceTab('quotes')}
+                onTouchStart={() => preloadWorkspaceTab('quotes')}
+                onClick={() => navigateAndClose(() => (onOpenNotesHub ? onOpenNotesHub() : onOpenQuotesHub?.()))}
+                aria-label={`Notes (${notesCount})`}
+                className="m3-press w-full min-h-[44px] rounded-[14px] bg-[var(--surface)] hover:bg-[var(--surface2)] border border-[var(--border)] px-3 py-2 flex items-center justify-between gap-2 text-[12px] font-semibold text-[var(--text2)] hover:text-[var(--text)] transition-colors cursor-pointer"
+              >
+                <span className="flex items-center gap-2 min-w-0">
+                  <FileText className="w-4 h-4 text-[var(--amber)] shrink-0" />
+                  <span className="truncate">Notes</span>
+                </span>
+                <span className="text-[11px] font-mono tabular-nums text-[var(--text3)] font-bold shrink-0">
+                  {notesCount}
+                </span>
+              </button>
+            )}
+
+            {/* CARD 6: Compact Curated Lists (max 4 rows + "See all N" row, zero scroll/touch handlers) */}
+            <div
+              data-curated-lists-card="true"
+              className="rounded-[18px] bg-[var(--surface)] border border-[var(--border)] px-2.5 py-2 pointer-events-auto"
+            >
               <div className="flex items-center justify-between gap-2 mb-1 px-0.5">
                 <button
                   type="button"
@@ -492,44 +528,6 @@ export const Sidebar: React.FC<SidebarProps> = memo(({
                 )}
               </div>
             </div>
-
-            {/* CARD 6: Compact Quick Status Chips (~28px visual, 44px hit area, wraps cleanly on 360px) */}
-            <div className="rounded-[18px] bg-[var(--surface)] border border-[var(--border)] px-2.5 py-2">
-              <div className="text-[11px] font-bold text-[var(--text3)] px-0.5 mb-0.5">
-                Quick Status
-              </div>
-
-              <div className="flex flex-wrap items-center gap-x-1 gap-y-0 -my-1">
-                {quickStatusChips.map((chip) => (
-                  <button
-                    key={chip.id}
-                    type="button"
-                    onClick={() => handleQuickStatusClick(chip.id)}
-                    aria-label={`${chip.fullLabel}: ${chip.count}`}
-                    aria-pressed={chip.isActive}
-                    className="m3-press min-h-[44px] py-2 inline-flex items-center cursor-pointer"
-                  >
-                    <span
-                      className={`h-[28px] px-2 rounded-full inline-flex items-center gap-1.5 text-[11px] font-semibold bg-[var(--surface2)] text-[var(--text)] whitespace-nowrap ${
-                        chip.isActive
-                          ? 'ring-2 ring-[var(--amber)] border border-transparent'
-                          : 'border border-[var(--border)]'
-                      }`}
-                    >
-                      <span
-                        aria-hidden="true"
-                        className="w-2 h-2 rounded-full shrink-0"
-                        style={{ backgroundColor: chip.color }}
-                      />
-                      <span>{chip.shortLabel}</span>
-                      <span className="font-mono tabular-nums text-[var(--text2)] font-bold">
-                        {chip.count}
-                      </span>
-                    </span>
-                  </button>
-                ))}
-              </div>
-            </div>
           </div>
 
           {/* CARD 7: Compact Bottom Utility Dock (keeps Settings because Topbar gear is only on Library screen) */}
@@ -604,125 +602,292 @@ export const Sidebar: React.FC<SidebarProps> = memo(({
         }`}
       >
         <div className="mx-auto max-w-[444px] flex items-center gap-2">
-          {/* Primary High-Contrast Elevated Capsule: Dashboard, Library, Cards, Curated, Genre */}
-          <div className="pointer-events-auto flex-1 bg-[var(--surface2)] border border-[var(--border2)] rounded-full px-1 py-1 flex items-center justify-between text-[10.5px] sm:text-[11px] shadow-[0_10px_28px_rgba(0,0,0,0.48),inset_0_1px_0_rgba(255,255,255,0.12)]">
-            {/* Slot 1: Dashboard */}
-            <button
-              type="button"
-              onPointerDown={() => { void preloadDashboardView(); }}
-              onTouchStart={() => { void preloadDashboardView(); }}
-              onClick={() => {
-                if (onOpenDashboard) onOpenDashboard();
-                else if (onSelectViewMode) onSelectViewMode('dashboard');
-                else onFilterChange('all');
-              }}
-              aria-label="Dashboard"
-              aria-current={activePage === 'library' && currentViewMode === 'dashboard' ? 'page' : undefined}
-              className={`m3-press flex-1 min-h-[44px] min-w-[44px] flex flex-col items-center justify-center gap-0.5 py-1 px-0.5 rounded-full transition-[transform,opacity] duration-[140ms] cursor-pointer ${
-                activePage === 'library' && currentViewMode === 'dashboard'
-                  ? 'bg-[var(--amber)] text-[var(--amber-contrast)] font-bold shadow-sm'
-                  : 'text-[var(--text2)] hover:text-[var(--text)] font-medium'
-              }`}
-            >
-              <LayoutDashboard className="w-[17px] h-[17px]" />
-              <span className="leading-none tracking-tight truncate max-w-full">Dashboard</span>
-            </button>
+          {/* Primary Icon-Only Capsule with Single Sliding Active Pill: Dashboard, Library, Cards, Curated, Genre */}
+          <div
+            data-bottom-nav-capsule="true"
+            className="pointer-events-auto relative flex-1 bg-[var(--surface2)] border border-[var(--border2)] rounded-full p-1 shadow-[0_10px_28px_rgba(0,0,0,0.48),inset_0_1px_0_rgba(255,255,255,0.12)]"
+          >
+            <div className="relative grid grid-cols-5 items-center">
+              {/* Single GPU-composited sliding active pill */}
+              <span
+                aria-hidden="true"
+                data-bottom-nav-pill="true"
+                className="bottom-nav-pill pointer-events-none absolute inset-y-0 left-0 w-1/5 rounded-full bg-[var(--amber)] shadow-sm"
+                style={{
+                  transform: `translate3d(${Math.max(0, activeBottomIdx) * 100}%, 0, 0)`,
+                  opacity: activeBottomIdx >= 0 ? 1 : 0,
+                }}
+              />
 
-            {/* Slot 2: Library (keeps last used status tab) */}
-            <button
-              type="button"
-              onClick={() => {
-                if (onOpenLibrary) onOpenLibrary();
-                else if (onOpenShelvesView) onOpenShelvesView();
-                else onFilterChange(currentFilter || 'all');
-              }}
-              aria-label="Library"
-              aria-current={
-                activePage === 'library' &&
-                currentViewMode !== 'dashboard' &&
-                !currentFilter.startsWith('shelf:') &&
-                !currentFilter.startsWith('genre:')
-                  ? 'page'
-                  : undefined
-              }
-              className={`m3-press flex-1 min-h-[44px] min-w-[44px] flex flex-col items-center justify-center gap-0.5 py-1 px-0.5 rounded-full transition-[transform,opacity] duration-200 cursor-pointer ${
-                activePage === 'library' &&
-                currentViewMode !== 'dashboard' &&
-                !currentFilter.startsWith('shelf:') &&
-                !currentFilter.startsWith('genre:')
-                  ? 'bg-[var(--amber)] text-[var(--amber-contrast)] font-bold shadow-sm'
-                  : 'text-[var(--text2)] hover:text-[var(--text)] font-medium'
-              }`}
-            >
-              <Library className="w-[17px] h-[17px]" />
-              <span className="leading-none tracking-tight">Library</span>
-            </button>
-
-            {/* Slot 3: Flashcards & Word List */}
-            {onOpenVocab ? (
+              {/* Slot 0: Dashboard */}
               <button
                 type="button"
-                onPointerDown={() => preloadWorkspaceTab('vocab')}
-                onTouchStart={() => preloadWorkspaceTab('vocab')}
-                onClick={() => onOpenVocab()}
-                className={`m3-press flex-1 min-h-[44px] min-w-[44px] flex flex-col items-center justify-center gap-0.5 py-1 px-0.5 rounded-full transition-[transform,opacity] duration-200 cursor-pointer ${
-                  activePage === 'vocab'
-                    ? 'bg-[var(--amber)] text-[var(--amber-contrast)] font-bold shadow-sm'
-                    : 'text-[var(--text2)] hover:text-[var(--text)] font-medium'
+                onPointerDown={() => {
+                  void preloadDashboardView();
+                  startLongPress(0);
+                }}
+                onPointerUp={clearLongPress}
+                onPointerLeave={clearLongPress}
+                onPointerCancel={clearLongPress}
+                onPointerMove={clearLongPress}
+                onTouchStart={() => {
+                  void preloadDashboardView();
+                  startLongPress(0);
+                }}
+                onTouchEnd={clearLongPress}
+                onTouchCancel={clearLongPress}
+                onTouchMove={clearLongPress}
+                onClick={() => {
+                  clearLongPress();
+                  if (onOpenDashboard) onOpenDashboard();
+                  else if (onSelectViewMode) onSelectViewMode('dashboard');
+                  else onFilterChange('all');
+                }}
+                aria-label="Dashboard"
+                title="Dashboard"
+                aria-current={activeBottomIdx === 0 ? 'page' : undefined}
+                className={`relative z-10 min-h-[48px] min-w-[48px] flex items-center justify-center rounded-full cursor-pointer ${
+                  activeBottomIdx === 0 ? 'text-[var(--amber-contrast)]' : 'text-[var(--text2)] hover:text-[var(--text)]'
                 }`}
-                title="Flashcards & Word List"
               >
-                <GraduationCap className="w-[17px] h-[17px]" />
-                <span className="leading-none tracking-tight">Cards</span>
+                <LayoutDashboard
+                  className="bottom-nav-icon w-[20px] h-[20px]"
+                  style={{
+                    transform: activeBottomIdx === 0 ? 'scale(1.08)' : 'scale(1)',
+                    opacity: activeBottomIdx === 0 ? 1 : 0.78,
+                  }}
+                />
+                {tooltipSlot === 0 && (
+                  <span
+                    role="tooltip"
+                    className="bottom-nav-tooltip pointer-events-none absolute -top-9 left-1/2 -translate-x-1/2 px-2 py-1 rounded-lg bg-[var(--surface)] border border-[var(--border)] text-[11px] font-semibold text-[var(--text)] whitespace-nowrap shadow-md"
+                  >
+                    Dashboard
+                  </span>
+                )}
               </button>
-            ) : (
+
+              {/* Slot 1: Library (keeps last used status tab) */}
               <button
                 type="button"
-                onClick={() => onFilterChange('planned')}
-                className={`m3-press flex-1 min-h-[44px] min-w-[44px] flex flex-col items-center justify-center gap-0.5 py-1 px-0.5 rounded-full transition-[transform,opacity] duration-200 cursor-pointer ${
-                  activePage === 'library' && currentFilter === 'planned'
-                    ? 'bg-[var(--amber)] text-[var(--amber-contrast)] font-bold shadow-sm'
-                    : 'text-[var(--text2)] hover:text-[var(--text)] font-medium'
+                onPointerDown={() => startLongPress(1)}
+                onPointerUp={clearLongPress}
+                onPointerLeave={clearLongPress}
+                onPointerCancel={clearLongPress}
+                onPointerMove={clearLongPress}
+                onTouchStart={() => startLongPress(1)}
+                onTouchEnd={clearLongPress}
+                onTouchCancel={clearLongPress}
+                onTouchMove={clearLongPress}
+                onClick={() => {
+                  clearLongPress();
+                  if (onOpenLibrary) onOpenLibrary();
+                  else if (onOpenShelvesView) onOpenShelvesView();
+                  else onFilterChange(currentFilter || 'all');
+                }}
+                aria-label="Library"
+                title="Library"
+                aria-current={activeBottomIdx === 1 ? 'page' : undefined}
+                className={`relative z-10 min-h-[48px] min-w-[48px] flex items-center justify-center rounded-full cursor-pointer ${
+                  activeBottomIdx === 1 ? 'text-[var(--amber-contrast)]' : 'text-[var(--text2)] hover:text-[var(--text)]'
                 }`}
               >
-                <Bookmark className="w-[17px] h-[17px]" />
-                <span className="leading-none tracking-tight">Want</span>
+                <Library
+                  className="bottom-nav-icon w-[20px] h-[20px]"
+                  style={{
+                    transform: activeBottomIdx === 1 ? 'scale(1.08)' : 'scale(1)',
+                    opacity: activeBottomIdx === 1 ? 1 : 0.78,
+                  }}
+                />
+                {tooltipSlot === 1 && (
+                  <span
+                    role="tooltip"
+                    className="bottom-nav-tooltip pointer-events-none absolute -top-9 left-1/2 -translate-x-1/2 px-2 py-1 rounded-lg bg-[var(--surface)] border border-[var(--border)] text-[11px] font-semibold text-[var(--text)] whitespace-nowrap shadow-md"
+                  >
+                    Library
+                  </span>
+                )}
               </button>
-            )}
 
-            {/* Slot 4: Curated Lists */}
-            <button
-              type="button"
-              onPointerDown={() => preloadWorkspaceTab('curated')}
-              onTouchStart={() => preloadWorkspaceTab('curated')}
-              onClick={() => onOpenCurated?.()}
-              className={`m3-press flex-1 min-h-[44px] min-w-[44px] flex flex-col items-center justify-center gap-0.5 py-1 px-0.5 rounded-full transition-[transform,opacity] duration-200 cursor-pointer ${
-                activePage === 'curated' ||
-                (activePage === 'library' && currentFilter.startsWith('shelf:'))
-                  ? 'bg-[var(--amber)] text-[var(--amber-contrast)] font-bold shadow-sm'
-                  : 'text-[var(--text2)] hover:text-[var(--text)] font-medium'
-              }`}
-            >
-              <BookMarked className="w-[17px] h-[17px]" />
-              <span className="leading-none tracking-tight">Curated</span>
-            </button>
+              {/* Slot 2: Flashcards & Word List */}
+              {onOpenVocab ? (
+                <button
+                  type="button"
+                  onPointerDown={() => {
+                    preloadWorkspaceTab('vocab');
+                    startLongPress(2);
+                  }}
+                  onPointerUp={clearLongPress}
+                  onPointerLeave={clearLongPress}
+                  onPointerCancel={clearLongPress}
+                  onPointerMove={clearLongPress}
+                  onTouchStart={() => {
+                    preloadWorkspaceTab('vocab');
+                    startLongPress(2);
+                  }}
+                  onTouchEnd={clearLongPress}
+                  onTouchCancel={clearLongPress}
+                  onTouchMove={clearLongPress}
+                  onClick={() => {
+                    clearLongPress();
+                    onOpenVocab();
+                  }}
+                  aria-label="Cards"
+                  title="Flashcards & Word List"
+                  aria-current={activeBottomIdx === 2 ? 'page' : undefined}
+                  className={`relative z-10 min-h-[48px] min-w-[48px] flex items-center justify-center rounded-full cursor-pointer ${
+                    activeBottomIdx === 2 ? 'text-[var(--amber-contrast)]' : 'text-[var(--text2)] hover:text-[var(--text)]'
+                  }`}
+                >
+                  <GraduationCap
+                    className="bottom-nav-icon w-[20px] h-[20px]"
+                    style={{
+                      transform: activeBottomIdx === 2 ? 'scale(1.08)' : 'scale(1)',
+                      opacity: activeBottomIdx === 2 ? 1 : 0.78,
+                    }}
+                  />
+                  {tooltipSlot === 2 && (
+                    <span
+                      role="tooltip"
+                      className="bottom-nav-tooltip pointer-events-none absolute -top-9 left-1/2 -translate-x-1/2 px-2 py-1 rounded-lg bg-[var(--surface)] border border-[var(--border)] text-[11px] font-semibold text-[var(--text)] whitespace-nowrap shadow-md"
+                    >
+                      Cards
+                    </span>
+                  )}
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onPointerDown={() => startLongPress(2)}
+                  onPointerUp={clearLongPress}
+                  onPointerLeave={clearLongPress}
+                  onPointerCancel={clearLongPress}
+                  onPointerMove={clearLongPress}
+                  onTouchStart={() => startLongPress(2)}
+                  onTouchEnd={clearLongPress}
+                  onTouchCancel={clearLongPress}
+                  onTouchMove={clearLongPress}
+                  onClick={() => {
+                    clearLongPress();
+                    onFilterChange('planned');
+                  }}
+                  aria-label="Want"
+                  title="Want to Read"
+                  aria-current={activeBottomIdx === 2 ? 'page' : undefined}
+                  className={`relative z-10 min-h-[48px] min-w-[48px] flex items-center justify-center rounded-full cursor-pointer ${
+                    activeBottomIdx === 2 ? 'text-[var(--amber-contrast)]' : 'text-[var(--text2)] hover:text-[var(--text)]'
+                  }`}
+                >
+                  <Bookmark
+                    className="bottom-nav-icon w-[20px] h-[20px]"
+                    style={{
+                      transform: activeBottomIdx === 2 ? 'scale(1.08)' : 'scale(1)',
+                      opacity: activeBottomIdx === 2 ? 1 : 0.78,
+                    }}
+                  />
+                  {tooltipSlot === 2 && (
+                    <span
+                      role="tooltip"
+                      className="bottom-nav-tooltip pointer-events-none absolute -top-9 left-1/2 -translate-x-1/2 px-2 py-1 rounded-lg bg-[var(--surface)] border border-[var(--border)] text-[11px] font-semibold text-[var(--text)] whitespace-nowrap shadow-md"
+                    >
+                      Want
+                    </span>
+                  )}
+                </button>
+              )}
 
-            {/* Slot 5: Genres */}
-            <button
-              type="button"
-              onPointerDown={() => preloadWorkspaceTab('genres')}
-              onTouchStart={() => preloadWorkspaceTab('genres')}
-              onClick={() => onOpenGenres?.()}
-              className={`m3-press flex-1 min-h-[44px] min-w-[44px] flex flex-col items-center justify-center gap-0.5 py-1 px-1 rounded-full transition-[transform,opacity] duration-200 cursor-pointer ${
-                activePage === 'genres' ||
-                (activePage === 'library' && currentFilter.startsWith('genre:'))
-                  ? 'bg-[var(--amber)] text-[var(--amber-contrast)] font-bold shadow-sm'
-                  : 'text-[var(--text2)] hover:text-[var(--text)] font-medium'
-              }`}
-            >
-              <Tag className="w-[17px] h-[17px]" />
-              <span className="leading-none tracking-tight">Genre</span>
-            </button>
+              {/* Slot 3: Curated Lists */}
+              <button
+                type="button"
+                onPointerDown={() => {
+                  preloadWorkspaceTab('curated');
+                  startLongPress(3);
+                }}
+                onPointerUp={clearLongPress}
+                onPointerLeave={clearLongPress}
+                onPointerCancel={clearLongPress}
+                onPointerMove={clearLongPress}
+                onTouchStart={() => {
+                  preloadWorkspaceTab('curated');
+                  startLongPress(3);
+                }}
+                onTouchEnd={clearLongPress}
+                onTouchCancel={clearLongPress}
+                onTouchMove={clearLongPress}
+                onClick={() => {
+                  clearLongPress();
+                  onOpenCurated?.();
+                }}
+                aria-label="Curated"
+                title="Curated Lists"
+                aria-current={activeBottomIdx === 3 ? 'page' : undefined}
+                className={`relative z-10 min-h-[48px] min-w-[48px] flex items-center justify-center rounded-full cursor-pointer ${
+                  activeBottomIdx === 3 ? 'text-[var(--amber-contrast)]' : 'text-[var(--text2)] hover:text-[var(--text)]'
+                }`}
+              >
+                <BookMarked
+                  className="bottom-nav-icon w-[20px] h-[20px]"
+                  style={{
+                    transform: activeBottomIdx === 3 ? 'scale(1.08)' : 'scale(1)',
+                    opacity: activeBottomIdx === 3 ? 1 : 0.78,
+                  }}
+                />
+                {tooltipSlot === 3 && (
+                  <span
+                    role="tooltip"
+                    className="bottom-nav-tooltip pointer-events-none absolute -top-9 left-1/2 -translate-x-1/2 px-2 py-1 rounded-lg bg-[var(--surface)] border border-[var(--border)] text-[11px] font-semibold text-[var(--text)] whitespace-nowrap shadow-md"
+                  >
+                    Curated
+                  </span>
+                )}
+              </button>
+
+              {/* Slot 4: Genres */}
+              <button
+                type="button"
+                onPointerDown={() => {
+                  preloadWorkspaceTab('genres');
+                  startLongPress(4);
+                }}
+                onPointerUp={clearLongPress}
+                onPointerLeave={clearLongPress}
+                onPointerCancel={clearLongPress}
+                onPointerMove={clearLongPress}
+                onTouchStart={() => {
+                  preloadWorkspaceTab('genres');
+                  startLongPress(4);
+                }}
+                onTouchEnd={clearLongPress}
+                onTouchCancel={clearLongPress}
+                onTouchMove={clearLongPress}
+                onClick={() => {
+                  clearLongPress();
+                  onOpenGenres?.();
+                }}
+                aria-label="Genre"
+                title="Genres"
+                aria-current={activeBottomIdx === 4 ? 'page' : undefined}
+                className={`relative z-10 min-h-[48px] min-w-[48px] flex items-center justify-center rounded-full cursor-pointer ${
+                  activeBottomIdx === 4 ? 'text-[var(--amber-contrast)]' : 'text-[var(--text2)] hover:text-[var(--text)]'
+                }`}
+              >
+                <Tag
+                  className="bottom-nav-icon w-[20px] h-[20px]"
+                  style={{
+                    transform: activeBottomIdx === 4 ? 'scale(1.08)' : 'scale(1)',
+                    opacity: activeBottomIdx === 4 ? 1 : 0.78,
+                  }}
+                />
+                {tooltipSlot === 4 && (
+                  <span
+                    role="tooltip"
+                    className="bottom-nav-tooltip pointer-events-none absolute -top-9 left-1/2 -translate-x-1/2 px-2 py-1 rounded-lg bg-[var(--surface)] border border-[var(--border)] text-[11px] font-semibold text-[var(--text)] whitespace-nowrap shadow-md"
+                  >
+                    Genre
+                  </span>
+                )}
+              </button>
+            </div>
           </div>
 
           {/* Detached High-Contrast Luminous Circular Add Book FAB */}

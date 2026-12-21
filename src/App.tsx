@@ -80,6 +80,8 @@ import {
 import type { ShowToastFn } from './components/UpdateProgressSheet';
 import { getBookFinishTimestamp, getBookProgressPercent } from './utils/bookProgress';
 import { computeLibraryCounts } from './utils/libraryCounts';
+import { countTotalBookNotes } from './utils/bookNotes';
+import { STATUS_COLOR_MAP } from './utils/quickStatus';
 import { mergeDuplicateBooks } from './utils/duplicateBooks';
 import {
   closeProgressSheet,
@@ -341,6 +343,11 @@ function PustakHubAppContent() {
   const [isInsightsOpen, setIsInsightsOpen] = useState(false);
   const [isVocabOpen, setIsVocabOpen] = useState(false);
   const [isQuotesHubOpen, setIsQuotesHubOpen] = useState(false);
+  const [quotesHubTarget, setQuotesHubTarget] = useState<{
+    view: 'all_notes' | 'quotes';
+    entryType: 'all' | 'note' | 'quote';
+    key: number;
+  }>({ view: 'quotes', entryType: 'all', key: 0 });
   const [isBinOpen, setIsBinOpen] = useState(false);
   const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
   const [isIsbnScannerOpen, setIsIsbnScannerOpen] = useState(false);
@@ -1380,6 +1387,19 @@ function PustakHubAppContent() {
   const handleOpenQuotesHub = useCallback(() => {
     void preloadQuotesHubPage();
     startTransition(() => {
+      setQuotesHubTarget((prev) => ({ view: 'quotes', entryType: 'all', key: prev.key + 1 }));
+      setIsVocabOpen(false);
+      setIsCuratedPageOpen(false);
+      setIsGenresPageOpen(false);
+      setIsBinOpen(false);
+      setIsQuotesHubOpen(true);
+    });
+  }, []);
+
+  const handleOpenNotesHub = useCallback(() => {
+    void preloadQuotesHubPage();
+    startTransition(() => {
+      setQuotesHubTarget((prev) => ({ view: 'all_notes', entryType: 'note', key: prev.key + 1 }));
       setIsVocabOpen(false);
       setIsCuratedPageOpen(false);
       setIsGenresPageOpen(false);
@@ -2240,6 +2260,8 @@ function PustakHubAppContent() {
     }, 0);
   }, [activeBooks]);
 
+  const totalNotesCount = useMemo(() => countTotalBookNotes(activeBooks), [activeBooks]);
+
   const handleToggleFavorite = useCallback((book: Book) => {
     const nextFav = !book.isFavorite;
     const nowIso = new Date().toISOString();
@@ -2604,6 +2626,8 @@ function PustakHubAppContent() {
         onOpenVocab={handleOpenVocab}
         onOpenQuotesHub={handleOpenQuotesHub}
         quotesCount={totalQuotesCount}
+        onOpenNotesHub={handleOpenNotesHub}
+        notesCount={totalNotesCount}
         onOpenCurated={handleOpenCurated}
         onOpenGenres={handleOpenGenres}
         onOpenBin={handleOpenBin}
@@ -2988,18 +3012,19 @@ function PustakHubAppContent() {
             {/* Horizontally Scrollable Segmented Status Filter Tabs */}
             <div className="flex items-center gap-0.5 overflow-x-auto no-scrollbar min-w-0 flex-1">
               {[
-                { id: 'all', label: 'All', count: counts['all'] || 0 },
-                { id: 'reading', label: 'Reading', count: counts['reading'] || 0 },
-                { id: 'planned', label: 'To Read', count: counts['planned'] || 0 },
-                { id: 'completed', label: 'Finished', count: counts['completed'] || 0 },
-                { id: 'paused', label: 'On Hold', count: counts['paused'] || 0 },
-                { id: 'favorites', label: 'Favorites', count: counts['favorites'] || 0 },
+                { id: 'all', label: 'All', count: counts['all'] || 0, color: STATUS_COLOR_MAP.all },
+                { id: 'reading', label: 'Reading', count: counts['reading'] || 0, color: STATUS_COLOR_MAP.reading },
+                { id: 'planned', label: 'To Read', count: counts['planned'] || 0, color: STATUS_COLOR_MAP.planned },
+                { id: 'completed', label: 'Finished', count: counts['completed'] || 0, color: STATUS_COLOR_MAP.completed },
+                { id: 'paused', label: 'On Hold', count: counts['paused'] || 0, color: STATUS_COLOR_MAP.paused },
+                { id: 'favorites', label: 'Favorites', count: counts['favorites'] || 0, color: STATUS_COLOR_MAP.favorites },
               ].map((tab) => {
                 const isActive = currentFilter === tab.id && viewMode !== 'shelves' && viewMode !== 'dashboard';
                 return (
                   <button
                     key={tab.id}
                     type="button"
+                    aria-pressed={isActive}
                     onClick={() => {
                       if (mainScrollRef.current) {
                         scrollTopByTabRef.current[currentFilter] = mainScrollRef.current.scrollTop;
@@ -3017,17 +3042,18 @@ function PustakHubAppContent() {
                     className="m3-press min-h-[44px] px-0.5 flex items-center shrink-0 cursor-pointer"
                   >
                     <span
-                      className={`px-2.5 py-1.5 rounded-[var(--rad-sm,10px)] text-[12px] font-semibold flex items-center gap-1 whitespace-nowrap transition-colors border ${
+                      className={`px-2.5 py-1.5 rounded-[var(--rad-sm,10px)] text-[12px] font-semibold flex items-center gap-1.5 whitespace-nowrap transition-colors border ${
                         isActive
-                          ? 'bg-[var(--surface2)] text-[var(--amber)] border-[var(--amber)]/40 shadow-2xs'
+                          ? 'bg-[var(--surface2)] text-[var(--text)] border-[var(--amber)]/60 shadow-2xs'
                           : 'text-[var(--text2)] hover:text-[var(--text)] hover:bg-[var(--surface)] border-transparent'
                       }`}
                     >
-                      {tab.id === 'favorites' && (
-                        <Heart
-                          className={`w-3 h-3 ${isActive ? 'fill-[var(--red)] text-[var(--red)]' : ''}`}
-                        />
-                      )}
+                      <span
+                        aria-hidden="true"
+                        data-status-dot={tab.id}
+                        className="w-2 h-2 rounded-full shrink-0"
+                        style={{ backgroundColor: tab.color }}
+                      />
                       <span>{tab.label}</span>
                       <span className="text-[11px] font-mono tabular-nums text-[var(--text3)]">
                         {tab.count}
@@ -3058,11 +3084,10 @@ function PustakHubAppContent() {
               </span>
             </button>
 
-            {/* Tablet/Desktop (sm+): 5-Mode Layout Switcher on the same row */}
+            {/* Tablet/Desktop (sm+): 4-Mode Layout Switcher (Dashboard lives in bottom bar only) */}
             <div className="hidden sm:flex items-center gap-0.5 bg-[var(--surface)] border border-[var(--border)] px-0.5 rounded-[var(--rad-md,12px)] shrink-0">
               {(
                 [
-                  { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
                   { id: 'shelves', label: 'Shelves', icon: Library },
                   { id: 'grid', label: 'Poster', icon: LayoutGrid },
                   { id: 'list', label: 'List', icon: List },
@@ -3502,6 +3527,9 @@ function PustakHubAppContent() {
                   onClose={() => startTransition(() => setIsQuotesHubOpen(false))}
                 >
                   <QuotesHubPage
+                    initialView={quotesHubTarget.view}
+                    initialEntryTypeFilter={quotesHubTarget.entryType}
+                    filterRequestKey={quotesHubTarget.key}
                     onBack={() => startTransition(() => setIsQuotesHubOpen(false))}
                     books={activeBooks}
                     shelves={activeShelves}

@@ -44,6 +44,8 @@ interface QuotesHubPageProps {
   showToast: (msg: string) => void;
   isActive?: boolean;
   initialView?: QuotesHubViewMode;
+  initialEntryTypeFilter?: 'all' | 'note' | 'quote';
+  filterRequestKey?: number;
 }
 
 const QuoteBookThumb: React.FC<{
@@ -317,10 +319,17 @@ export const QuotesHubPage: React.FC<QuotesHubPageProps> = ({
   showToast,
   isActive = true,
   initialView = 'all_notes',
+  initialEntryTypeFilter = 'all',
+  filterRequestKey = 0,
 }) => {
   const [viewMode, setViewMode] = useState<QuotesHubViewMode>(initialView);
-  const [entryTypeFilter, setEntryTypeFilter] = useState<'all' | 'note' | 'quote'>('all');
+  const [entryTypeFilter, setEntryTypeFilter] = useState<'all' | 'note' | 'quote'>(initialEntryTypeFilter);
   const [searchQuery, setSearchQuery] = useState('');
+
+  useEffect(() => {
+    setViewMode(initialView);
+    setEntryTypeFilter(initialEntryTypeFilter);
+  }, [initialView, initialEntryTypeFilter, filterRequestKey]);
   const [selectedColor, setSelectedColor] = useState<HighlightColor | 'all'>('all');
   const [selectedBookId, setSelectedBookId] = useState<string>('all');
   const [selectedAuthor, setSelectedAuthor] = useState<string>('all');

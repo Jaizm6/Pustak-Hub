@@ -3,6 +3,23 @@
  * Uses the exact same statuses, colours, counts, and filter targets as the library status tabs.
  */
 
+/**
+ * Single shared status-color token map used by the library status tab row
+ * and any status indicator across the app (exact colours from the former Quick Status chips).
+ */
+export const STATUS_COLOR_MAP = {
+  all: '#F43F5E',
+  reading: '#F97316',
+  planned: '#EAB308',
+  completed: '#10B981',
+  paused: '#0EA5E9',
+  favorites: '#EC4899',
+  quotes: '#8B5CF6',
+  genres: '#64748B',
+} as const;
+
+export type StatusColorKey = keyof typeof STATUS_COLOR_MAP;
+
 export interface QuickStatusChip {
   id: 'all' | 'reading' | 'planned' | 'completed' | 'paused' | 'quotes' | 'genres';
   shortLabel: string;
@@ -26,7 +43,7 @@ export function buildQuickStatusChips(params: {
       shortLabel: 'All',
       fullLabel: 'All Books',
       count: counts['all'] || 0,
-      color: '#F43F5E',
+      color: STATUS_COLOR_MAP.all,
       isActive: activePage === 'library' && currentFilter === 'all',
     },
     {
@@ -34,7 +51,7 @@ export function buildQuickStatusChips(params: {
       shortLabel: 'Reading',
       fullLabel: 'Reading',
       count: counts['reading'] || 0,
-      color: '#F97316',
+      color: STATUS_COLOR_MAP.reading,
       isActive: activePage === 'library' && currentFilter === 'reading',
     },
     {
@@ -42,7 +59,7 @@ export function buildQuickStatusChips(params: {
       shortLabel: 'To Read',
       fullLabel: 'To Read',
       count: counts['planned'] || 0,
-      color: '#EAB308',
+      color: STATUS_COLOR_MAP.planned,
       isActive: activePage === 'library' && currentFilter === 'planned',
     },
     {
@@ -50,7 +67,7 @@ export function buildQuickStatusChips(params: {
       shortLabel: 'Done',
       fullLabel: 'Finished',
       count: counts['completed'] || 0,
-      color: '#10B981',
+      color: STATUS_COLOR_MAP.completed,
       isActive: activePage === 'library' && currentFilter === 'completed',
     },
     {
@@ -58,7 +75,7 @@ export function buildQuickStatusChips(params: {
       shortLabel: 'Hold',
       fullLabel: 'On Hold',
       count: counts['paused'] || 0,
-      color: '#0EA5E9',
+      color: STATUS_COLOR_MAP.paused,
       isActive: activePage === 'library' && currentFilter === 'paused',
     },
     {
@@ -66,7 +83,7 @@ export function buildQuickStatusChips(params: {
       shortLabel: 'Quotes',
       fullLabel: 'Quotes',
       count: quotesCount,
-      color: '#8B5CF6',
+      color: STATUS_COLOR_MAP.quotes,
       isActive: activePage === 'quotes',
     },
     {
@@ -74,7 +91,7 @@ export function buildQuickStatusChips(params: {
       shortLabel: 'Genres',
       fullLabel: 'Genres',
       count: genreCount,
-      color: '#64748B',
+      color: STATUS_COLOR_MAP.genres,
       isActive: activePage === 'genres',
     },
   ];

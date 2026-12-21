@@ -57,6 +57,32 @@ export const BOTTOM_TAB_ORDER: readonly BottomTabId[] = [
 ] as const;
 
 /**
+ * Computes the active slot index (0..4) for the icon-only bottom bar sliding pill:
+ * 0 = Dashboard, 1 = Library, 2 = Cards/Vocab, 3 = Curated, 4 = Genre, -1 = none.
+ */
+export function getActiveBottomTabIndex(params: {
+  activePage: WorkspacePage;
+  currentViewMode: string;
+  currentFilter: string;
+  hasVocabAction?: boolean;
+}): number {
+  const { activePage, currentViewMode, currentFilter, hasVocabAction = true } = params;
+  if (activePage === 'library' && currentViewMode === 'dashboard') return 0;
+  if (activePage === 'vocab' || (!hasVocabAction && activePage === 'library' && currentFilter === 'planned')) return 2;
+  if (activePage === 'curated' || (activePage === 'library' && currentFilter.startsWith('shelf:'))) return 3;
+  if (activePage === 'genres' || (activePage === 'library' && currentFilter.startsWith('genre:'))) return 4;
+  if (
+    activePage === 'library' &&
+    currentViewMode !== 'dashboard' &&
+    !currentFilter.startsWith('shelf:') &&
+    !currentFilter.startsWith('genre:')
+  ) {
+    return 1;
+  }
+  return -1;
+}
+
+/**
  * Safely migrates legacy bottom-tab IDs without resetting user settings:
  * - 'all' -> 'library' (keeps last used status tab)
  * - 'reading' -> 'library' with status filter 'reading'

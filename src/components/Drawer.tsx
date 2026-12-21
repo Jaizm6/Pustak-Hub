@@ -16,6 +16,7 @@ import {
   resolvePanelSettleDurationMs,
   sampleCriticallyDampedSpring,
 } from '../utils/motion';
+import { recordTouchPreventDefault } from '../utils/scrollDebug';
 
 const BACKDROP_MAX_OPACITY = 0.55;
 const EDGE_AXIS_LOCK_PX = 6;
@@ -46,6 +47,9 @@ export function shouldDrawerCaptureMove(params: {
 }): 'wait' | 'capture' | 'ignore' {
   const absDx = Math.abs(params.dx);
   const absDy = Math.abs(params.dy);
+  // Inside an open panel, bail immediately on clear vertical drift so native scroll is never stalled
+  if (!params.startedFromClosed && absDy >= 6 && absDy > absDx) return 'ignore';
+
   const axisLockPx = params.startedFromEdge ? EDGE_AXIS_LOCK_PX : INNER_AXIS_LOCK_PX;
   if (absDx < axisLockPx && absDy < axisLockPx) return 'wait';
 
@@ -54,8 +58,8 @@ export function shouldDrawerCaptureMove(params: {
     : params.startedFromClosed
       ? 0.72
       : params.onStackedDeck
-        ? 0.5
-        : 0.45;
+        ? 0.45
+        : 0.4;
 
   if (absDy > absDx * maxSlope) return 'ignore';
   if (params.startedFromClosed && params.dx <= -axisLockPx) return 'ignore';
@@ -776,7 +780,10 @@ export const Drawer: React.FC<DrawerProps> = ({
         clientY: touch.clientY,
         target: e.target,
         cancelEvent: () => {
-          if (e.cancelable) e.preventDefault();
+          if (e.cancelable) {
+            recordTouchPreventDefault('Drawer.onTouchMove', 'touchmove');
+            e.preventDefault();
+          }
         },
       });
     };
@@ -824,7 +831,7 @@ export const Drawer: React.FC<DrawerProps> = ({
     };
 
     window.addEventListener('pointerdown', onPointerDown, { capture: true, passive: true });
-    window.addEventListener('pointermove', onPointerMove, { capture: true, passive: false });
+    window.addEventListener('pointermove', onPointerMove, { capture: true, passive: true });
     window.addEventListener('pointerup', onPointerUp, { capture: true, passive: true });
     window.addEventListener('pointercancel', onPointerCancel, { capture: true, passive: true });
     window.addEventListener('touchstart', onTouchStart, { capture: true, passive: true });

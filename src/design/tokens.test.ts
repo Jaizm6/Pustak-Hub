@@ -149,7 +149,7 @@ describe('Design tokens & density scale', () => {
     expect(settingsSrc).toContain('min-h-[44px]');
 
     const sidebarSrc = readRepoFile('src/components/Sidebar.tsx');
-    expect(sidebarSrc).toContain('min-h-[44px] min-w-[44px]');
+    expect(sidebarSrc).toContain('min-h-[48px] min-w-[48px]');
 
     const detailSrc = readRepoFile('src/components/BookDetailPage.tsx');
     expect(detailSrc).toContain('min-w-[44px] min-h-[44px]');

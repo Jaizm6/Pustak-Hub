@@ -113,3 +113,50 @@ Audit date: 2026-12-21
 ### Prior Speed-Pass Confirmations
 - **(a) Lazy storage serialization & reused IndexedDB connection**: `storage.ts` flushes pending writes synchronously on `visibilitychange` (`hidden`) and `pagehide` (lazy diff serializes on demand); `libraryDb.ts` clears the cached handle on both `onclose` and `onversionchange` so subsequent writes reopen cleanly. Added automated tests in `src/utils/libraryIdb.test.ts` verifying both paths without losing a save.
 - **(b) Removed dead code (`StatsBar.tsx`, `handleStatsFilterChange`, unused `absDx`/`absDy`)**: Zero remaining references in `src/`; all stats/counts remain reachable through the top status tabs and `BookshelvesView` subtitle (`computeLibraryCounts`).
+
+---
+
+## Side Panel Restructure, Scroll Debug, Status Dots & Icon-Only Bottom Bar (Tasks A–E)
+
+Audit date: 2026-12-21
+
+### Task A — Curated Lists Scroll Debug & Gesture Hardening
+- **Playwright Status**: Verified unavailable in this container (`playwright`/Chromium not installed). Per fallback specification, added **Settings → Diagnostics → Scroll debug** (`src/utils/scrollDebug.ts` + `src/components/DiagnosticsPanel.tsx`).
+- **Scroll Debug Capabilities**: Walks `[data-curated-lists-card="true"]` → `[data-sidebar-scroll="true"]` → ancestors up to `body`, reporting `tag`, `id`, marker, `className`, `scrollHeight`, `clientHeight`, `canScrollY`, `overflow-y`, `touch-action`, `position`, `transform`, `pointer-events`, plus `touchstart`/`touchmove` `preventDefault()` counts and handler names with Inspect, Reset, and Copy buttons.
+- **Root Causes Found & Fixed**:
+  1. `Drawer.tsx` registered `window.addEventListener('pointermove', ..., { capture: true, passive: false })`, unnecessarily blocking scroll responsiveness on pointer moves — switched to `passive: true`.
+  2. `shouldDrawerCaptureMove` waited until `10 px` before bailing on vertical gestures inside an open panel — added immediate early return `'ignore'` when `!startedFromClosed && absDy >= 6 && absDy > absDx`, and tightened open-panel close-swipe slopes to `0.4` (normal) / `0.45` (stacked deck).
+  3. Instrumented `Drawer.onTouchMove` and `StackedDeckCard.onTouchMove` with `recordTouchPreventDefault` so real-device diagnostics expose exact handler counts.
+  4. Verified `Curated Lists` (`data-curated-lists-card="true"`) uses `pointer-events-auto` and has **zero** nested overflow containers or touch handlers of its own; the side panel body remains the single `overflow-y-auto overscroll-contain touch-pan-y` scroll container.
+
+### Task B — Side Panel Restructure & Notes Button
+- **Removed**: The `"Quick Status"` chip card inside the side panel (nothing replaces it there).
+- **Exact New Order**: Brand/Sync row → 2×2 compact top actions (`Quotes`, `Vocab`, `Goal`, `+ Add Book`) → `Reading Now` stack → `Favorites` stack → **NEW full-width `Notes` button** (`data-sidebar-notes-btn="true"`, `FileText` icon + `notesCount`) → `Curated Lists` (moved below) → Bottom Utility Dock.
+- **Single Source of Truth**: Added `countTotalBookNotes` in `src/utils/bookNotes.ts` mirroring `buildUnifiedVaultItems` rules (skips `deletedAt`/`purgedAt`, counts live `noteItems` or non-boilerplate legacy `notes`). Tapping `Notes` opens the existing `QuotesHubPage` filtered to **notes** (`initialView: 'all_notes'`, `initialEntryTypeFilter: 'note'`); tapping `Quotes` opens the same page filtered to **quotes** (`initialView: 'quotes'`, `initialEntryTypeFilter: 'all'`). Added `filterRequestKey` sync `useEffect` because `WorkspaceViewport` keeps `QuotesHubPage` mounted once visited.
+
+### Task C — Shared Status-Color Dots on Page Status Tabs
+- Extracted `STATUS_COLOR_MAP` in `src/utils/quickStatus.ts` (`all: #F43F5E`, `reading: #F97316`, `planned: #EAB308`, `completed: #10B981`, `paused: #0EA5E9`, `favorites: #EC4899`, `quotes: #8B5CF6`, `genres: #64748B`).
+- Rendered a compact `w-2 h-2 rounded-full shrink-0` colored dot (`data-status-dot={tab.id}`) before each label + count on the Library status tab row (`All`, `Reading`, `To Read`, `Finished`, `On Hold`, `Favorites`). Active tab keeps a crisp fixed-width border highlight (`border-[var(--amber)]/60`) for zero layout shift. `buildQuickStatusChips` reuses the exact same `STATUS_COLOR_MAP`.
+
+### Task D — Icon-Only Bottom Bar & Deduplicated Dashboard
+- **Icon-Only Navigation (`src/components/Sidebar.tsx`, `src/utils/bottomTabNav.tsx`, `src/index.css`)**:
+  - Removed visible text labels from bottom bar buttons while keeping `aria-label`, `title`, and a long-press tooltip (`>= 450 ms`).
+  - Order stays: Dashboard, Library, Cards, Curated, Genre (+ Add FAB). Every button has `min-h-[48px] min-w-[48px]`.
+  - Added single GPU sliding pill (`data-bottom-nav-pill="true"`) driven by `getActiveBottomTabIndex` with `transform: translate3d(index * 100%, 0, 0)` (`180ms ease-out`). Active icon scales `1 -> 1.08` with opacity `0.78 -> 1`. Zero layout animation; transitions disabled completely under `prefers-reduced-motion: reduce` and `[data-perf="lite"]`.
+- **Removed Duplicate Dashboard Entry**: Deleted the `Dashboard` option from `ViewMenuSheet.tsx` and the `sm+` layout switcher in `App.tsx` (now 4 modes: `Shelves`, `Poster`, `List`, `Hubs`). The bottom bar is the single entry point to open Dashboard. `"Open on Dashboard"` setting and legacy migrations (`normalizeDashboardSettings`, `migrateLegacyBottomTabId`) remain intact.
+
+### Moved / Removed Functions Audit (Zero Features Lost)
+| Former Location | Action | New Single Reachable Location |
+| --- | --- | --- |
+| Side panel `Quick Status` → `All` / `Reading` / `To Read` / `Finished` / `On Hold` / `Favorites` | Removed duplicate card | Page status tab row (now with matching `STATUS_COLOR_MAP` colored dots + counts) |
+| Side panel `Quick Status` → `Quotes` | Removed duplicate chip | Side panel 2×2 top button `Quotes` (count) & Topbar Quotes button |
+| Side panel `Quick Status` → `Genres` | Removed duplicate chip | Bottom bar `Genre` icon button |
+| `ViewMenuSheet` → `Dashboard` | Removed duplicate option | Bottom bar `Dashboard` icon button (+ `"Open on Dashboard"` setting) |
+| `App.tsx` `sm+` switcher → `Dashboard` | Removed duplicate option | Bottom bar `Dashboard` icon button (+ `"Open on Dashboard"` setting) |
+| Bottom bar visible text labels | Hidden visually (icon-only) | Preserved via `aria-label`, `title`, and `>= 450 ms` long-press tooltip |
+| Side panel `Curated Lists` (above Quick Status) | Moved below `Notes` button | Same side panel single scroll container (`See all N`, `+` create kept) |
+| Book notes access | Added shortcut | New side panel `Notes` full-width button (opens existing `QuotesHubPage` filtered to notes) |
+| Diagnostics scroll inspection | Added fallback tool | Settings → Diagnostics → `Scroll debug` (Inspect / Reset / Copy) |
+
+- **No Data or Sync Schema Changes**: All edits are UI, pure helpers, diagnostics, tests, and documentation only.
+
