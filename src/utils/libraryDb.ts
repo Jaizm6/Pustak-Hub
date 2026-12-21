@@ -64,14 +64,27 @@ export function isLibraryIdbAvailable(): boolean {
   return getIndexedDBFactory() !== null;
 }
 
-export function openLibraryDb(): Promise<IDBDatabase> {
-  return new Promise((resolve, reject) => {
-    const idb = getIndexedDBFactory();
-    if (!idb) {
-      reject(new Error('IndexedDB is unavailable'));
-      return;
-    }
+let cachedIdbFactory: IDBFactory | null = null;
+let cachedDbPromise: Promise<IDBDatabase> | null = null;
 
+function clearCachedDb(): void {
+  cachedDbPromise = null;
+}
+
+export function openLibraryDb(): Promise<IDBDatabase> {
+  const idb = getIndexedDBFactory();
+  if (!idb) {
+    return Promise.reject(new Error('IndexedDB is unavailable'));
+  }
+  if (cachedDbPromise && cachedIdbFactory === idb) {
+    return cachedDbPromise;
+  }
+  if (cachedDbPromise && cachedIdbFactory !== idb) {
+    clearCachedDb();
+  }
+  cachedIdbFactory = idb;
+
+  const openPromise = new Promise<IDBDatabase>((resolve, reject) => {
     const request = idb.open(LIBRARY_DB_NAME, LIBRARY_DB_VERSION);
     request.onupgradeneeded = () => {
       const db = request.result;
@@ -91,19 +104,46 @@ export function openLibraryDb(): Promise<IDBDatabase> {
         db.createObjectStore(LIBRARY_STORES.READING_ACTIVITY, { keyPath: 'date' });
       }
     };
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error || new Error('Failed to open library IndexedDB'));
+    request.onsuccess = () => {
+      const db = request.result;
+      db.onversionchange = () => {
+        try {
+          db.close();
+        } catch {}
+        if (cachedDbPromise === openPromise) clearCachedDb();
+      };
+      db.onclose = () => {
+        if (cachedDbPromise === openPromise) clearCachedDb();
+      };
+      resolve(db);
+    };
+    request.onerror = () => {
+      if (cachedDbPromise === openPromise) clearCachedDb();
+      reject(request.error || new Error('Failed to open library IndexedDB'));
+    };
   });
+
+  cachedDbPromise = openPromise;
+  return openPromise;
 }
 
 async function withDb<T>(fn: (db: IDBDatabase) => Promise<T>): Promise<T> {
-  const db = await openLibraryDb();
+  let db: IDBDatabase;
   try {
+    db = await openLibraryDb();
     return await fn(db);
-  } finally {
-    if (typeof db.close === 'function') {
-      db.close();
+  } catch (err) {
+    // If cached handle became invalid/closed, clear and retry once cleanly
+    if (cachedDbPromise) {
+      clearCachedDb();
+      try {
+        db = await openLibraryDb();
+        return await fn(db);
+      } catch {
+        throw err;
+      }
     }
+    throw err;
   }
 }
 

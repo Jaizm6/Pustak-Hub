@@ -102,6 +102,7 @@ export const FilterPanel: React.FC<FilterPanelProps> = ({
             <option value="progress">Sort: Reading Progress</option>
             <option value="rating">Sort: Personal Rating</option>
             <option value="start">Sort: Start Date</option>
+            <option value="finish">Sort: Finish Date</option>
           </select>
         </div>
 

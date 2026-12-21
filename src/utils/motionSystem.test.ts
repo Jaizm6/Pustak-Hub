@@ -44,7 +44,7 @@ afterEach(() => {
 describe('motion system tokens & spring bounds', () => {
   it('exposes consistent light-animation timing and press scale tokens', () => {
     expect(PRESS_SCALE).toBe(0.97);
-    expect(MOTION_DURATION.tabFade).toBe(160);
+    expect(MOTION_DURATION.tabFade).toBe(140);
     expect(MOTION_DURATION.bookTab).toBe(160);
     expect(MOTION_DURATION.perfLite).toBe(150);
     expect(MOTION_DURATION.reducedFade).toBe(100);

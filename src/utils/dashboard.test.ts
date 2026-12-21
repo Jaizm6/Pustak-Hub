@@ -9,8 +9,11 @@ import {
   computeReadingPace,
   computeStreaks,
   estimateFinishDate,
+  getBookDisplayFinishDate,
+  selectCurrentlyReading,
   selectHighlightOfDay,
   selectPickForMe,
+  selectRecentlyCompleted,
 } from './dashboardSelectors';
 import {
   moveDashboardCard,
@@ -405,6 +408,114 @@ describe('dashboard settings normalization', () => {
     const s2 = moveDashboardCard(s1, 'highlight_of_day', -1);
     expect(s2.cardOrder[0]).toBe('highlight_of_day');
     expect(s2.cardOrder[1]).toBe('currently_reading');
+  });
+
+  it('migrates legacy continue_reading card ID in place without resetting order or visibility', () => {
+    const legacy = normalizeDashboardSettings({
+      openOnDashboard: true,
+      cardOrder: ['yearly_goal', 'continue_reading', 'currently_reading'],
+      hiddenCards: ['continue_reading', 'pick_for_me'],
+    });
+    expect(legacy.openOnDashboard).toBe(true);
+    expect(legacy.cardOrder[0]).toBe('yearly_goal');
+    expect(legacy.cardOrder[1]).toBe('recently_completed');
+    expect(legacy.cardOrder[2]).toBe('currently_reading');
+    expect(legacy.cardOrder).not.toContain('continue_reading' as never);
+    expect(legacy.hiddenCards).toContain('recently_completed');
+    expect(legacy.hiddenCards).toContain('pick_for_me');
+    expect(legacy.hiddenCards).not.toContain('continue_reading' as never);
+
+    // Deduplicates if both legacy and new IDs appear in saved preferences
+    const both = normalizeDashboardSettings({
+      cardOrder: ['continue_reading', 'recently_completed', 'currently_reading'],
+      hiddenCards: ['continue_reading', 'recently_completed'],
+    });
+    expect(both.cardOrder.filter((id) => id === 'recently_completed')).toHaveLength(1);
+    expect(both.hiddenCards.filter((id) => id === 'recently_completed')).toHaveLength(1);
+  });
+});
+
+describe('Recently Completed selector & empty state', () => {
+  it('filters completed/finished, sorts by finishDate with updatedAt fallback, caps at 6, and never overlaps Currently Reading', () => {
+    const books: Book[] = [
+      makeBook({ id: 'read-1', title: 'Reading Book', status: 'reading', pagesRead: 50, updatedAt: 9_999_999 }),
+      makeBook({ id: 'plan-1', title: 'Planned Book', status: 'planned', finishDate: '2026-12-19' }),
+      makeBook({ id: 'del-1', title: 'Deleted Finished', status: 'completed', finishDate: '2026-12-20', deletedAt: 100 }),
+      makeBook({ id: 'c1', title: 'Newest Date', status: 'completed', finishDate: '2026-12-12', updatedAt: 1000 }),
+      makeBook({ id: 'c2', title: 'Second Date', status: 'completed', finishDate: '2026-12-01', updatedAt: 2000 }),
+      makeBook({ id: 'c3', title: 'Fallback Number', status: 'completed', updatedAt: new Date(2026, 10, 20, 12).getTime() }),
+      makeBook({ id: 'c4', title: 'Fallback ISO', status: 'completed', updatedAt: '2026-11-10T12:00:00.000Z' }),
+      makeBook({ id: 'c5', title: 'Older Oct', status: 'completed', finishDate: '2026-10-15' }),
+      makeBook({ id: 'c6', title: 'Older Sep', status: 'completed', finishDate: '2026-09-05' }),
+      makeBook({ id: 'c7', title: 'Oldest Aug', status: 'completed', finishDate: '2026-08-01' }),
+    ];
+
+    const reading = selectCurrentlyReading(books);
+    expect(reading.map((b) => b.id)).toEqual(['read-1']);
+
+    const snap = buildDashboardSnapshot({
+      books,
+      activityMap: {},
+      goal: { year: 2026, targetBooks: 24, targetPages: 7500 },
+      todayKey: '2026-12-20',
+    });
+
+    expect(snap.recentlyCompleted).toHaveLength(6);
+    expect(snap.recentlyCompleted.map((b) => b.id)).toEqual(['c1', 'c2', 'c3', 'c4', 'c5', 'c6']);
+
+    const readingIds = new Set(snap.currentlyReading.map((b) => b.id));
+    for (const b of snap.recentlyCompleted) {
+      expect(readingIds.has(b.id)).toBe(false);
+    }
+
+    // Explicit excludeIds safety guard
+    const excluded = selectRecentlyCompleted(books, 6, new Set(['c1']));
+    expect(excluded.map((b) => b.id)).not.toContain('c1');
+
+    // Display date formatting
+    expect(getBookDisplayFinishDate(books[3], 2026)).toBe('12 Dec');
+    expect(getBookDisplayFinishDate(books[3], 2027)).toBe('12 Dec 2026');
+    expect(getBookDisplayFinishDate(books[5], 2026)).toBeNull();
+
+    // Empty state
+    expect(selectRecentlyCompleted([], 6)).toEqual([]);
+  });
+
+  it('renders "No finished books yet" when there are no completed books', async () => {
+    const React = await import('react');
+    const { renderToStaticMarkup } = await import('react-dom/server');
+    const { DashboardView } = await import('../components/DashboardView');
+    const settings = normalizeDashboardSettings({
+      cardOrder: ['recently_completed'],
+      hiddenCards: [
+        'currently_reading',
+        'highlight_of_day',
+        'pick_for_me',
+        'your_series',
+        'your_week',
+        'yearly_goal',
+        'streak_heatmap',
+        'recently_added',
+        'discover_new',
+      ],
+    });
+    const html = renderToStaticMarkup(
+      React.createElement(DashboardView, {
+        books: [],
+        readingGoal: { year: 2026, targetBooks: 24, targetPages: 7500 },
+        settings,
+        onSettingsChange: () => {},
+        onSelectBook: () => {},
+        onUpdateBook: () => {},
+        onOpenGoalsModal: () => {},
+        onOpenInsightsModal: () => {},
+        onSeeAllCompleted: () => {},
+        showToast: () => {},
+      })
+    );
+    expect(html).toContain('Recently Completed');
+    expect(html).toContain('No finished books yet');
+    expect(html).not.toContain('Continue Reading');
   });
 });
 

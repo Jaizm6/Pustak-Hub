@@ -11,7 +11,7 @@ export type DashboardCardId =
   | 'your_week'
   | 'yearly_goal'
   | 'streak_heatmap'
-  | 'continue_reading'
+  | 'recently_completed'
   | 'recently_added'
   | 'discover_new';
 
@@ -29,7 +29,7 @@ export const DASHBOARD_CARDS: readonly DashboardCardMeta[] = [
   { id: 'your_week', label: 'Your Week', description: '7-day strip with updated covers' },
   { id: 'yearly_goal', label: 'Yearly Goal', description: 'Books & pages vs your target' },
   { id: 'streak_heatmap', label: 'Streak & Heatmap', description: '26-week activity grid & streaks' },
-  { id: 'continue_reading', label: 'Continue Reading', description: 'Sorted by last progress update' },
+  { id: 'recently_completed', label: 'Recently Completed', description: 'Latest finished books by finish date' },
   { id: 'recently_added', label: 'Recently Added', description: 'Newest books in your library' },
   { id: 'discover_new', label: 'Discover Something New', description: 'Random unread pick with reroll' },
 ] as const;
@@ -37,6 +37,16 @@ export const DASHBOARD_CARDS: readonly DashboardCardMeta[] = [
 export const DEFAULT_DASHBOARD_CARD_ORDER: DashboardCardId[] = DASHBOARD_CARDS.map((c) => c.id);
 
 const VALID_CARD_IDS = new Set<DashboardCardId>(DEFAULT_DASHBOARD_CARD_ORDER);
+
+const LEGACY_CARD_ID_MAP: Readonly<Record<string, DashboardCardId>> = {
+  continue_reading: 'recently_completed',
+};
+
+function resolveCardId(rawId: unknown): DashboardCardId | null {
+  if (typeof rawId !== 'string') return null;
+  const mapped = LEGACY_CARD_ID_MAP[rawId] ?? rawId;
+  return VALID_CARD_IDS.has(mapped as DashboardCardId) ? (mapped as DashboardCardId) : null;
+}
 
 export const DASHBOARD_SETTINGS_KEY = 'pustak_dashboard_settings_v1';
 
@@ -65,10 +75,11 @@ export function normalizeDashboardSettings(raw: unknown): DashboardSettings {
   const seen = new Set<DashboardCardId>();
   const cardOrder: DashboardCardId[] = [];
   if (Array.isArray(rec.cardOrder)) {
-    for (const id of rec.cardOrder) {
-      if (typeof id === 'string' && VALID_CARD_IDS.has(id as DashboardCardId) && !seen.has(id as DashboardCardId)) {
-        seen.add(id as DashboardCardId);
-        cardOrder.push(id as DashboardCardId);
+    for (const rawId of rec.cardOrder) {
+      const id = resolveCardId(rawId);
+      if (id && !seen.has(id)) {
+        seen.add(id);
+        cardOrder.push(id);
       }
     }
   }
@@ -78,10 +89,9 @@ export function normalizeDashboardSettings(raw: unknown): DashboardSettings {
 
   const hiddenSet = new Set<DashboardCardId>();
   if (Array.isArray(rec.hiddenCards)) {
-    for (const id of rec.hiddenCards) {
-      if (typeof id === 'string' && VALID_CARD_IDS.has(id as DashboardCardId)) {
-        hiddenSet.add(id as DashboardCardId);
-      }
+    for (const rawId of rec.hiddenCards) {
+      const id = resolveCardId(rawId);
+      if (id) hiddenSet.add(id);
     }
   }
 

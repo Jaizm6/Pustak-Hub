@@ -10,15 +10,10 @@ import {
   GraduationCap,
   Trash2,
   Quote as QuoteIcon,
-  Users,
   Library,
-  LayoutGrid,
-  List,
-  ChevronDown,
+  LayoutDashboard,
   ChevronRight,
-  ChevronUp,
   PanelLeftClose,
-  Home,
   Star,
   RefreshCw,
   Moon,
@@ -30,7 +25,7 @@ import { Book, ReadingGoal, Shelf, ThemeMode } from '../types/book';
 import { GLOBAL_GENRES, normalizeGenre } from '../utils/genres';
 import { PushtakLogo, PushtakBrandWordmark } from './PushtakLogo';
 import type { LibraryViewMode } from './Topbar';
-import { preloadWorkspaceTab } from '../utils/preloadChunks';
+import { preloadDashboardView, preloadWorkspaceTab } from '../utils/preloadChunks';
 import { Drawer } from './Drawer';
 import { StackedDeckCard } from './StackedDeckCard';
 import { buildQuickStatusChips } from '../utils/quickStatus';
@@ -61,6 +56,8 @@ interface SidebarProps {
   onOpenBin?: () => void;
   onOpenShelvesView?: () => void;
   onOpenHubsView?: () => void;
+  onOpenDashboard?: () => void;
+  onOpenLibrary?: () => void;
   onSelectViewMode?: (mode: LibraryViewMode) => void;
   currentViewMode?: LibraryViewMode;
   binCount?: number;
@@ -133,7 +130,8 @@ export const Sidebar: React.FC<SidebarProps> = memo(({
   onOpenGenres,
   onOpenBin,
   onOpenShelvesView,
-  onOpenHubsView,
+  onOpenDashboard,
+  onOpenLibrary,
   onSelectViewMode,
   currentViewMode = 'shelves',
   binCount = 0,
@@ -150,7 +148,6 @@ export const Sidebar: React.FC<SidebarProps> = memo(({
   pinned = false,
   backgroundRef,
 }) => {
-  const [isWorkspaceOpen, setIsWorkspaceOpen] = useState(false);
   const [isAddingShelf, setIsAddingShelf] = useState(false);
   const [newShelfName, setNewShelfName] = useState('');
   const [newShelfIcon, setNewShelfIcon] = useState('📚');
@@ -166,7 +163,6 @@ export const Sidebar: React.FC<SidebarProps> = memo(({
   };
 
   const completedCount = counts['completed'] || 0;
-  const totalBooksCount = counts['all'] || 0;
   const goalPercent = Math.min(100, Math.round((completedCount / Math.max(1, readingGoal.targetBooks)) * 100));
 
   const populatedGenres = Array.from(
@@ -182,30 +178,6 @@ export const Sidebar: React.FC<SidebarProps> = memo(({
 
   const isLightTheme = theme === 'light' || theme === 'white' || theme === 'parchment';
 
-  // Ordered identically to the main library switcher: Shelves 1st -> Poster -> List -> Hubs
-  const viewModeItems: Array<{
-    id: LibraryViewMode;
-    label: string;
-    icon: React.ComponentType<{ className?: string }>;
-  }> = [
-    { id: 'shelves', label: 'Shelves', icon: Library },
-    { id: 'grid', label: 'Poster', icon: LayoutGrid },
-    { id: 'list', label: 'List', icon: List },
-    { id: 'hubs', label: 'Hubs', icon: Users },
-  ];
-
-  const handleViewClick = (mode: LibraryViewMode) => {
-    if (onSelectViewMode) {
-      navigateAndClose(() => onSelectViewMode(mode));
-    } else if (mode === 'shelves' && onOpenShelvesView) {
-      navigateAndClose(() => onOpenShelvesView());
-    } else if (mode === 'hubs' && onOpenHubsView) {
-      navigateAndClose(() => onOpenHubsView());
-    } else {
-      navigateAndClose(() => onFilterChange('all'));
-    }
-  };
-
   const handleCreateShelf = (e: React.FormEvent) => {
     e.preventDefault();
     if (!newShelfName.trim()) return;
@@ -215,25 +187,6 @@ export const Sidebar: React.FC<SidebarProps> = memo(({
     setNewShelfName('');
     setIsAddingShelf(false);
   };
-
-  const activeWorkspaceLabel =
-    activePage === 'quotes'
-      ? 'Quotes'
-      : activePage === 'vocab'
-        ? 'Vocab'
-        : activePage === 'curated'
-          ? 'Curated'
-          : activePage === 'genres'
-            ? 'Genres'
-            : activePage === 'bin'
-              ? 'Trash Bin'
-              : currentViewMode === 'shelves'
-                ? 'Shelves'
-                : currentViewMode === 'list'
-                  ? 'List View'
-                  : currentViewMode === 'hubs'
-                    ? 'Hubs'
-                    : 'Library';
 
   const quickStatusChips = buildQuickStatusChips({
     counts,
@@ -267,8 +220,12 @@ export const Sidebar: React.FC<SidebarProps> = memo(({
         pinned={pinned}
         backgroundRef={backgroundRef}
       >
-        {/* Single scrollable column so the whole panel fits cleanly on 360x640 or scrolls as one piece (zero nested scrollbars) */}
-        <div className="flex flex-col h-full min-h-0 overflow-y-auto overscroll-contain no-scrollbar p-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] gap-1.5">
+        {/* Single vertical block-flow scroll container wrapping inner flex stack (avoids WebKit/WebView flex scroll clipping) */}
+        <div
+          data-sidebar-scroll="true"
+          className="flex-1 min-h-0 overflow-y-auto overscroll-contain touch-pan-y no-scrollbar"
+        >
+          <div className="min-h-full flex flex-col gap-1.5 p-2 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
           {/* CARD 1: Compact Brand Header */}
           <div className="shrink-0 rounded-[18px] bg-[var(--surface)] border border-[var(--border)] px-2.5 py-2 flex items-center justify-between gap-2">
             <div className="flex items-center gap-2 min-w-0 flex-1">
@@ -314,128 +271,70 @@ export const Sidebar: React.FC<SidebarProps> = memo(({
             </div>
           </div>
 
-          <div className="flex flex-col gap-1.5 flex-1">
-            {/* CARD 2: Compact Expandable Workspace Switcher */}
-            <div className="rounded-[18px] bg-[var(--surface)] border border-[var(--border)] overflow-hidden">
+          <div className="flex flex-col gap-1.5 shrink-0">
+            {/* CARD 2: Compact 2x2 Top Quick Actions (Quotes, Vocab, Goal %, + Add Book) */}
+            <div className="shrink-0 grid grid-cols-2 gap-1.5" data-sidebar-quick-actions="true">
+              {onOpenQuotesHub && (
+                <button
+                  type="button"
+                  onPointerDown={() => preloadWorkspaceTab('quotes')}
+                  onTouchStart={() => preloadWorkspaceTab('quotes')}
+                  onClick={() => navigateAndClose(() => onOpenQuotesHub())}
+                  className={`m3-press min-h-[44px] flex items-center justify-between px-2.5 py-2 rounded-[14px] text-[11.5px] font-semibold border transition-colors cursor-pointer ${
+                    activePage === 'quotes'
+                      ? 'bg-[var(--amber)]/16 text-[var(--amber)] border-[var(--amber)]/40'
+                      : 'bg-[var(--surface)] hover:bg-[var(--surface2)] text-[var(--text2)] border-[var(--border)]'
+                  }`}
+                >
+                  <span className="flex items-center gap-1.5 truncate">
+                    <QuoteIcon className="w-3.5 h-3.5 shrink-0" />
+                    Quotes
+                  </span>
+                  <span className="text-[10.5px] font-mono tabular-nums opacity-75">{quotesCount}</span>
+                </button>
+              )}
+
+              {onOpenVocab && (
+                <button
+                  type="button"
+                  onPointerDown={() => preloadWorkspaceTab('vocab')}
+                  onTouchStart={() => preloadWorkspaceTab('vocab')}
+                  onClick={() => navigateAndClose(() => onOpenVocab())}
+                  className={`m3-press min-h-[44px] flex items-center justify-between px-2.5 py-2 rounded-[14px] text-[11.5px] font-semibold border transition-colors cursor-pointer ${
+                    activePage === 'vocab'
+                      ? 'bg-[var(--amber)]/16 text-[var(--amber)] border-[var(--amber)]/40'
+                      : 'bg-[var(--surface)] hover:bg-[var(--surface2)] text-[var(--text2)] border-[var(--border)]'
+                  }`}
+                >
+                  <span className="flex items-center gap-1.5 truncate">
+                    <GraduationCap className="w-3.5 h-3.5 shrink-0" />
+                    Vocab
+                  </span>
+                </button>
+              )}
+
               <button
                 type="button"
-                onClick={() => setIsWorkspaceOpen((prev) => !prev)}
-                className="w-full min-h-[44px] px-2.5 py-1.5 flex items-center justify-between gap-2 hover:bg-[var(--surface2)]/40 transition-colors cursor-pointer"
+                onClick={() => navigateAndClose(() => onOpenGoalModal())}
+                className="m3-press min-h-[44px] flex items-center justify-between px-2.5 py-2 rounded-[14px] bg-[var(--surface)] hover:bg-[var(--surface2)] text-[var(--text2)] border border-[var(--border)] text-[11.5px] font-semibold transition-colors cursor-pointer"
               >
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <span className="w-8 h-8 rounded-full bg-emerald-500/15 text-emerald-500 flex items-center justify-center shrink-0">
-                    <Home className="w-4 h-4" />
-                  </span>
-                  <span className="text-[13.5px] font-bold text-[var(--text)] truncate">
-                    {activeWorkspaceLabel}
-                  </span>
-                  <span className="px-2 py-0.5 rounded-full bg-[var(--surface2)] text-[11px] font-bold font-mono tabular-nums text-[var(--text2)]">
-                    {totalBooksCount}
-                  </span>
-                </div>
-                <span className="w-7 h-7 rounded-full bg-[var(--surface2)] text-[var(--text3)] flex items-center justify-center shrink-0">
-                  <ChevronDown
-                    className={`w-4 h-4 transition-transform duration-200 ${
-                      isWorkspaceOpen ? 'rotate-180' : ''
-                    }`}
-                  />
+                <span className="flex items-center gap-1.5 truncate">
+                  <Award className="w-3.5 h-3.5 text-[var(--amber)] shrink-0" />
+                  Goal {readingGoal.year}
+                </span>
+                <span className="text-[10.5px] font-mono tabular-nums text-[var(--amber)] font-bold">
+                  {goalPercent}%
                 </span>
               </button>
 
-              {isWorkspaceOpen && (
-                <div className="px-2.5 pb-2.5 pt-1 border-t border-[var(--border)]/60 space-y-2">
-                  {/* View Mode Switcher: Shelves -> Poster -> List -> Hubs */}
-                  <div className="grid grid-cols-4 gap-1">
-                    {viewModeItems.map((item) => {
-                      const Icon = item.icon;
-                      const isActive =
-                        activePage === 'library' &&
-                        currentViewMode === item.id &&
-                        (item.id === 'shelves' || item.id === 'hubs' || currentFilter === 'all');
-                      return (
-                        <button
-                          key={item.id}
-                          type="button"
-                          onClick={() => handleViewClick(item.id)}
-                          className={`m3-press flex flex-col items-center justify-center gap-1 py-2 px-1 rounded-2xl text-[10.5px] font-semibold transition-colors cursor-pointer ${
-                            isActive
-                              ? 'bg-[var(--amber)]/18 text-[var(--amber)]'
-                              : 'bg-[var(--surface2)]/70 text-[var(--text2)] hover:text-[var(--text)] hover:bg-[var(--surface2)]'
-                          }`}
-                        >
-                          <Icon className="w-3.5 h-3.5" />
-                          <span className="truncate">{item.label}</span>
-                        </button>
-                      );
-                    })}
-                  </div>
-
-                  {/* Quick Vaults & Reading Goal */}
-                  <div className="grid grid-cols-2 gap-1.5">
-                    {onOpenQuotesHub && (
-                      <button
-                        type="button"
-                        onPointerDown={() => preloadWorkspaceTab('quotes')}
-                        onTouchStart={() => preloadWorkspaceTab('quotes')}
-                        onClick={() => navigateAndClose(() => onOpenQuotesHub())}
-                        className={`m3-press flex items-center justify-between px-2.5 py-2 rounded-2xl text-[11.5px] font-semibold transition-colors cursor-pointer ${
-                          activePage === 'quotes'
-                            ? 'bg-[var(--amber)]/16 text-[var(--amber)]'
-                            : 'bg-[var(--surface2)]/60 hover:bg-[var(--surface2)] text-[var(--text2)]'
-                        }`}
-                      >
-                        <span className="flex items-center gap-1.5 truncate">
-                          <QuoteIcon className="w-3.5 h-3.5 shrink-0" />
-                          Quotes
-                        </span>
-                        <span className="text-[10px] font-mono tabular-nums opacity-75">{quotesCount}</span>
-                      </button>
-                    )}
-
-                    {onOpenVocab && (
-                      <button
-                        type="button"
-                        onPointerDown={() => preloadWorkspaceTab('vocab')}
-                        onTouchStart={() => preloadWorkspaceTab('vocab')}
-                        onClick={() => navigateAndClose(() => onOpenVocab())}
-                        className={`m3-press flex items-center justify-between px-2.5 py-2 rounded-2xl text-[11.5px] font-semibold transition-colors cursor-pointer ${
-                          activePage === 'vocab'
-                            ? 'bg-[var(--amber)]/16 text-[var(--amber)]'
-                            : 'bg-[var(--surface2)]/60 hover:bg-[var(--surface2)] text-[var(--text2)]'
-                        }`}
-                      >
-                        <span className="flex items-center gap-1.5 truncate">
-                          <GraduationCap className="w-3.5 h-3.5 shrink-0" />
-                          Vocab
-                        </span>
-                      </button>
-                    )}
-
-                    <button
-                      type="button"
-                      onClick={() => navigateAndClose(() => onOpenGoalModal())}
-                      className="m3-press flex items-center justify-between px-2.5 py-2 rounded-2xl bg-[var(--surface2)]/60 hover:bg-[var(--surface2)] text-[var(--text2)] text-[11.5px] font-semibold transition-colors cursor-pointer"
-                    >
-                      <span className="flex items-center gap-1.5 truncate">
-                        <Award className="w-3.5 h-3.5 text-[var(--amber)] shrink-0" />
-                        Goal {readingGoal.year}
-                      </span>
-                      <span className="text-[10px] font-mono tabular-nums text-[var(--amber)] font-bold">
-                        {goalPercent}%
-                      </span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => navigateAndClose(() => onOpenAddModal())}
-                      className="m3-press flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-2xl bg-[var(--amber)] hover:bg-[var(--amber-light)] text-[var(--amber-contrast)] text-[11.5px] font-bold transition-colors cursor-pointer"
-                    >
-                      <Plus className="w-3.5 h-3.5 stroke-[2.5]" />
-                      Add Book
-                    </button>
-                  </div>
-                </div>
-              )}
+              <button
+                type="button"
+                onClick={() => navigateAndClose(() => onOpenAddModal())}
+                className="m3-press min-h-[44px] flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-[14px] bg-[var(--amber)] hover:bg-[var(--amber-light)] text-[var(--amber-contrast)] text-[11.5px] font-bold transition-colors cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5 stroke-[2.5]" />
+                Add Book
+              </button>
             </div>
 
             {/* CARD 3: Vertically Swipeable Stacked Deck — READING NOW */}
@@ -693,6 +592,7 @@ export const Sidebar: React.FC<SidebarProps> = memo(({
               )}
             </button>
           </div>
+          </div>
         </div>
       </Drawer>
 
@@ -704,34 +604,58 @@ export const Sidebar: React.FC<SidebarProps> = memo(({
         }`}
       >
         <div className="mx-auto max-w-[444px] flex items-center gap-2">
-          {/* Primary High-Contrast Elevated Capsule */}
-          <div className="pointer-events-auto flex-1 bg-[var(--surface2)] border border-[var(--border2)] rounded-full px-1 py-1 flex items-center justify-between text-[11px] shadow-[0_10px_28px_rgba(0,0,0,0.48),inset_0_1px_0_rgba(255,255,255,0.12)]">
-            {/* Slot 1: All */}
+          {/* Primary High-Contrast Elevated Capsule: Dashboard, Library, Cards, Curated, Genre */}
+          <div className="pointer-events-auto flex-1 bg-[var(--surface2)] border border-[var(--border2)] rounded-full px-1 py-1 flex items-center justify-between text-[10.5px] sm:text-[11px] shadow-[0_10px_28px_rgba(0,0,0,0.48),inset_0_1px_0_rgba(255,255,255,0.12)]">
+            {/* Slot 1: Dashboard */}
             <button
               type="button"
-              onClick={() => onFilterChange('all')}
-              className={`m3-press flex-1 min-h-[44px] min-w-[44px] flex flex-col items-center justify-center gap-0.5 py-1 px-1 rounded-full transition-[transform,opacity] duration-200 cursor-pointer ${
-                activePage === 'library' && currentFilter === 'all'
+              onPointerDown={() => { void preloadDashboardView(); }}
+              onTouchStart={() => { void preloadDashboardView(); }}
+              onClick={() => {
+                if (onOpenDashboard) onOpenDashboard();
+                else if (onSelectViewMode) onSelectViewMode('dashboard');
+                else onFilterChange('all');
+              }}
+              aria-label="Dashboard"
+              aria-current={activePage === 'library' && currentViewMode === 'dashboard' ? 'page' : undefined}
+              className={`m3-press flex-1 min-h-[44px] min-w-[44px] flex flex-col items-center justify-center gap-0.5 py-1 px-0.5 rounded-full transition-[transform,opacity] duration-[140ms] cursor-pointer ${
+                activePage === 'library' && currentViewMode === 'dashboard'
                   ? 'bg-[var(--amber)] text-[var(--amber-contrast)] font-bold shadow-sm'
                   : 'text-[var(--text2)] hover:text-[var(--text)] font-medium'
               }`}
             >
-              <BookOpen className="w-[17px] h-[17px]" />
-              <span className="leading-none tracking-tight">All</span>
+              <LayoutDashboard className="w-[17px] h-[17px]" />
+              <span className="leading-none tracking-tight truncate max-w-full">Dashboard</span>
             </button>
 
-            {/* Slot 2: Reading */}
+            {/* Slot 2: Library (keeps last used status tab) */}
             <button
               type="button"
-              onClick={() => onFilterChange('reading')}
-              className={`m3-press flex-1 min-h-[44px] min-w-[44px] flex flex-col items-center justify-center gap-0.5 py-1 px-1 rounded-full transition-[transform,opacity] duration-200 cursor-pointer ${
-                activePage === 'library' && currentFilter === 'reading'
+              onClick={() => {
+                if (onOpenLibrary) onOpenLibrary();
+                else if (onOpenShelvesView) onOpenShelvesView();
+                else onFilterChange(currentFilter || 'all');
+              }}
+              aria-label="Library"
+              aria-current={
+                activePage === 'library' &&
+                currentViewMode !== 'dashboard' &&
+                !currentFilter.startsWith('shelf:') &&
+                !currentFilter.startsWith('genre:')
+                  ? 'page'
+                  : undefined
+              }
+              className={`m3-press flex-1 min-h-[44px] min-w-[44px] flex flex-col items-center justify-center gap-0.5 py-1 px-0.5 rounded-full transition-[transform,opacity] duration-200 cursor-pointer ${
+                activePage === 'library' &&
+                currentViewMode !== 'dashboard' &&
+                !currentFilter.startsWith('shelf:') &&
+                !currentFilter.startsWith('genre:')
                   ? 'bg-[var(--amber)] text-[var(--amber-contrast)] font-bold shadow-sm'
                   : 'text-[var(--text2)] hover:text-[var(--text)] font-medium'
               }`}
             >
-              <Clock className="w-[17px] h-[17px]" />
-              <span className="leading-none tracking-tight">Reading</span>
+              <Library className="w-[17px] h-[17px]" />
+              <span className="leading-none tracking-tight">Library</span>
             </button>
 
             {/* Slot 3: Flashcards & Word List */}
@@ -741,7 +665,7 @@ export const Sidebar: React.FC<SidebarProps> = memo(({
                 onPointerDown={() => preloadWorkspaceTab('vocab')}
                 onTouchStart={() => preloadWorkspaceTab('vocab')}
                 onClick={() => onOpenVocab()}
-                className={`m3-press flex-1 min-h-[44px] min-w-[44px] flex flex-col items-center justify-center gap-0.5 py-1 px-1 rounded-full transition-[transform,opacity] duration-200 cursor-pointer ${
+                className={`m3-press flex-1 min-h-[44px] min-w-[44px] flex flex-col items-center justify-center gap-0.5 py-1 px-0.5 rounded-full transition-[transform,opacity] duration-200 cursor-pointer ${
                   activePage === 'vocab'
                     ? 'bg-[var(--amber)] text-[var(--amber-contrast)] font-bold shadow-sm'
                     : 'text-[var(--text2)] hover:text-[var(--text)] font-medium'
@@ -755,7 +679,7 @@ export const Sidebar: React.FC<SidebarProps> = memo(({
               <button
                 type="button"
                 onClick={() => onFilterChange('planned')}
-                className={`m3-press flex-1 min-h-[44px] min-w-[44px] flex flex-col items-center justify-center gap-0.5 py-1 px-1 rounded-full transition-[transform,opacity] duration-200 cursor-pointer ${
+                className={`m3-press flex-1 min-h-[44px] min-w-[44px] flex flex-col items-center justify-center gap-0.5 py-1 px-0.5 rounded-full transition-[transform,opacity] duration-200 cursor-pointer ${
                   activePage === 'library' && currentFilter === 'planned'
                     ? 'bg-[var(--amber)] text-[var(--amber-contrast)] font-bold shadow-sm'
                     : 'text-[var(--text2)] hover:text-[var(--text)] font-medium'
@@ -772,7 +696,7 @@ export const Sidebar: React.FC<SidebarProps> = memo(({
               onPointerDown={() => preloadWorkspaceTab('curated')}
               onTouchStart={() => preloadWorkspaceTab('curated')}
               onClick={() => onOpenCurated?.()}
-              className={`m3-press flex-1 min-h-[44px] min-w-[44px] flex flex-col items-center justify-center gap-0.5 py-1 px-1 rounded-full transition-[transform,opacity] duration-200 cursor-pointer ${
+              className={`m3-press flex-1 min-h-[44px] min-w-[44px] flex flex-col items-center justify-center gap-0.5 py-1 px-0.5 rounded-full transition-[transform,opacity] duration-200 cursor-pointer ${
                 activePage === 'curated' ||
                 (activePage === 'library' && currentFilter.startsWith('shelf:'))
                   ? 'bg-[var(--amber)] text-[var(--amber-contrast)] font-bold shadow-sm'

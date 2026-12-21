@@ -359,4 +359,54 @@ describe('IndexedDB library storage & migration', () => {
     expect(loadVocabWords().map((v) => v.id)).toEqual(['v-crash-1']);
     expect(await libraryDb.idbGetAllRecords<Book>('books')).toHaveLength(1);
   });
+
+  it('pending debounced changes flush immediately on visibilitychange hidden', async () => {
+    const mockDoc = Object.assign(new EventTarget(), { visibilityState: 'hidden' });
+    Object.defineProperty(globalThis, 'document', {
+      value: mockDoc,
+      configurable: true,
+      writable: true,
+    });
+
+    const initialBooks = [makeBook({ id: 'b-vis-1', title: 'Before Hide', updatedAt: 10_000 })];
+    localStorage.setItem(BOOKS_KEY, JSON.stringify(initialBooks));
+    await initializeLibraryStorage();
+
+    const editedBook = makeBook({ id: 'b-vis-1', title: 'Flushed On VisibilityChange', pagesRead: 185, updatedAt: 40_000 });
+    const savePromise = saveBooks([editedBook]);
+
+    mockDoc.dispatchEvent(new Event('visibilitychange'));
+    await savePromise;
+
+    const idbRecords = await libraryDb.idbGetAllRecords<Book>('books');
+    expect(idbRecords.find((b) => b.id === 'b-vis-1')?.title).toBe('Flushed On VisibilityChange');
+    expect(idbRecords.find((b) => b.id === 'b-vis-1')?.pagesRead).toBe(185);
+  });
+
+  it('reopens the reused IndexedDB connection cleanly after browser close or versionchange without losing a save', async () => {
+    const seed = [makeBook({ id: 'b-reopen-1', title: 'Initial', updatedAt: 10_000 })];
+    localStorage.setItem(BOOKS_KEY, JSON.stringify(seed));
+    await initializeLibraryStorage();
+
+    // Simulate browser abruptly closing the cached connection via onclose
+    const db1 = await libraryDb.openLibraryDb();
+    db1.onclose?.(new Event('close'));
+    await saveBooks([
+      makeBook({ id: 'b-reopen-1', title: 'Saved After Close', pagesRead: 210, updatedAt: 20_000 }),
+    ]);
+
+    let records = await libraryDb.idbGetAllRecords<Book>('books');
+    expect(records.find((b) => b.id === 'b-reopen-1')?.title).toBe('Saved After Close');
+
+    // Simulate schema upgrade / versionchange from another tab
+    const db2 = await libraryDb.openLibraryDb();
+    db2.onversionchange?.(new Event('versionchange') as IDBVersionChangeEvent);
+    await saveBooks([
+      makeBook({ id: 'b-reopen-1', title: 'Saved After VersionChange', pagesRead: 275, updatedAt: 30_000 }),
+    ]);
+
+    records = await libraryDb.idbGetAllRecords<Book>('books');
+    expect(records.find((b) => b.id === 'b-reopen-1')?.title).toBe('Saved After VersionChange');
+    expect(records.find((b) => b.id === 'b-reopen-1')?.pagesRead).toBe(275);
+  });
 });

@@ -2,8 +2,22 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-export const MAX_MAIN_CHUNK_BYTES = 450 * 1024;
+export const MAX_MAIN_CHUNK_BYTES = 360 * 1024;
 export const TARGET_MAIN_CHUNK_BYTES = 350 * 1024;
+
+export const FORBIDDEN_COLD_START_MODULES = [
+  'vendor-zod',
+  'googleBooks',
+  'IsbnScannerModal',
+  'MarkdownPreview',
+  'notionLibrary',
+  'ExchangeModal',
+  'DashboardView',
+  'dashboardSelectors',
+  'AddBookModal',
+  'BookDetailPage',
+  'SettingsModal',
+];
 
 export function findMainEntryChunk(assetsDir) {
   if (!fs.existsSync(assetsDir)) {
@@ -26,6 +40,34 @@ export function findMainEntryChunk(assetsDir) {
     }
   }
   return largest;
+}
+
+export function assertNoHeavyColdStartPreloads(
+  indexHtmlPath = path.resolve(process.cwd(), 'dist', 'index.html'),
+  forbidden = FORBIDDEN_COLD_START_MODULES
+) {
+  if (!fs.existsSync(indexHtmlPath)) {
+    throw new Error(`Build index.html not found: ${indexHtmlPath}`);
+  }
+  const html = fs.readFileSync(indexHtmlPath, 'utf8');
+  const preloadMatches = Array.from(
+    html.matchAll(/(?:href|src)=["']\/assets\/([^"'/?#]+\.js)["']/gi),
+    (m) => m[1]
+  );
+  const violations = [];
+  for (const asset of preloadMatches) {
+    for (const marker of forbidden) {
+      if (asset.includes(marker)) {
+        violations.push(`${asset} (matched forbidden cold-start module "${marker}")`);
+      }
+    }
+  }
+  if (violations.length > 0) {
+    throw new Error(
+      `Cold-start preload check failed: heavy modules leaked into index.html:\n  - ${violations.join('\n  - ')}`
+    );
+  }
+  return preloadMatches;
 }
 
 export function assertMainChunkWithinBudget(
@@ -52,10 +94,11 @@ const isDirectRun =
 if (isDirectRun) {
   try {
     const result = assertMainChunkWithinBudget();
+    const preloads = assertNoHeavyColdStartPreloads();
     console.log(
       `[bundle-check] PASS: ${result.name} is ${result.sizeKb} kB (target < 350 kB, hard limit ${(
         result.maxBytes / 1024
-      ).toFixed(0)} kB)`
+      ).toFixed(0)} kB); ${preloads.length} cold-start scripts, 0 forbidden heavy modules.`
     );
   } catch (err) {
     console.error(`[bundle-check] FAIL: ${err instanceof Error ? err.message : String(err)}`);

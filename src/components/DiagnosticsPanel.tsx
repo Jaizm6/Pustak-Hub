@@ -92,6 +92,15 @@ export const DiagnosticsPanel: React.FC<DiagnosticsPanelProps> = ({ showToast })
 
   useEffect(() => {
     let active = true;
+    let summaryTimer: number | null = null;
+    const scheduleSummaryRefresh = () => {
+      if (summaryTimer !== null) return;
+      summaryTimer = window.setTimeout(() => {
+        summaryTimer = null;
+        if (active) refreshSummary();
+      }, 500);
+    };
+
     void logger.load().then(() => {
       if (active) {
         setEntries(getLogs());
@@ -103,10 +112,11 @@ export const DiagnosticsPanel: React.FC<DiagnosticsPanelProps> = ({ showToast })
     const unsub = subscribeDiagnosticLogs(() => {
       if (!active) return;
       setEntries(getLogs());
-      refreshSummary();
+      scheduleSummaryRefresh();
     });
     return () => {
       active = false;
+      if (summaryTimer !== null) window.clearTimeout(summaryTimer);
       unsub();
     };
   }, []);

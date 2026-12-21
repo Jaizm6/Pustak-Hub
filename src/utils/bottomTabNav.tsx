@@ -1,20 +1,92 @@
 import React, { Suspense, useEffect, useRef, useState } from 'react';
 import { TabPageSkeleton } from '../components/TabPageSkeleton';
-import { MOTION_DURATION } from './motion';
+import { MOTION_DURATION, resolveMotionConfig } from './motion';
+import { markTabSwitchStart, recordTabSwitchEnd } from './diagnosticsCapture';
 
 export type WorkspacePage = 'library' | 'vocab' | 'quotes' | 'curated' | 'genres' | 'bin';
-export type BottomTabId = 'all' | 'reading' | 'vocab' | 'curated' | 'genres';
+export type BottomTabId = 'dashboard' | 'library' | 'vocab' | 'curated' | 'genres';
+export type LegacyBottomTabId = 'all' | 'reading';
 
-export function resolvePageForBottomTab(tab: BottomTabId): WorkspacePage {
-  switch (tab) {
+export interface MigratedBottomTab {
+  tab: BottomTabId;
+  filter?: string;
+}
+
+export interface LibraryNavFlags {
+  isVocabOpen: boolean;
+  isQuotesHubOpen: boolean;
+  isCuratedPageOpen: boolean;
+  isGenresPageOpen: boolean;
+  isBinOpen: boolean;
+  viewMode: string;
+}
+
+/**
+ * Pure single-commit navigation state resolver.
+ * Closing overlay workspace pages and selecting the target viewMode (e.g. 'dashboard')
+ * happen in ONE synchronous object update so Library never renders in between.
+ */
+export function resolveSynchronousLibraryNav<TViewMode extends string>(
+  targetViewMode: TViewMode
+): {
+  isVocabOpen: false;
+  isQuotesHubOpen: false;
+  isCuratedPageOpen: false;
+  isGenresPageOpen: false;
+  isBinOpen: false;
+  viewMode: TViewMode;
+  activePage: 'library';
+} {
+  return {
+    isVocabOpen: false,
+    isQuotesHubOpen: false,
+    isCuratedPageOpen: false,
+    isGenresPageOpen: false,
+    isBinOpen: false,
+    viewMode: targetViewMode,
+    activePage: 'library',
+  };
+}
+
+export const BOTTOM_TAB_ORDER: readonly BottomTabId[] = [
+  'dashboard',
+  'library',
+  'vocab',
+  'curated',
+  'genres',
+] as const;
+
+/**
+ * Safely migrates legacy bottom-tab IDs without resetting user settings:
+ * - 'all' -> 'library' (keeps last used status tab)
+ * - 'reading' -> 'library' with status filter 'reading'
+ */
+export function migrateLegacyBottomTabId(rawId: unknown): MigratedBottomTab {
+  if (rawId === 'all') return { tab: 'library' };
+  if (rawId === 'reading') return { tab: 'library', filter: 'reading' };
+  if (
+    rawId === 'dashboard' ||
+    rawId === 'library' ||
+    rawId === 'vocab' ||
+    rawId === 'curated' ||
+    rawId === 'genres'
+  ) {
+    return { tab: rawId };
+  }
+  return { tab: 'library' };
+}
+
+export function resolvePageForBottomTab(tab: BottomTabId | LegacyBottomTabId): WorkspacePage {
+  const migrated = migrateLegacyBottomTabId(tab).tab;
+  switch (migrated) {
     case 'vocab':
       return 'vocab';
     case 'curated':
       return 'curated';
     case 'genres':
       return 'genres';
-    case 'all':
-    case 'reading':
+    case 'dashboard':
+    case 'library':
     default:
       return 'library';
   }
@@ -35,8 +107,8 @@ interface WorkspaceViewportProps {
  * while guaranteeing Home NEVER renders before it has been visited or as a fallback
  * for another workspace tab.
  *
- * Uses a 160 ms cross-fade with 6 px vertical translate via `.workspace-tab-active`
- * (and keeps the outgoing screen visible briefly during transition so there is never a blank frame).
+ * Uses a 140 ms cross-fade with 6 px vertical translate via `.workspace-tab-active`
+ * (disabled completely under prefers-reduced-motion or data-perf="lite").
  */
 export const WorkspaceViewport: React.FC<WorkspaceViewportProps> = ({
   activePage,
@@ -55,11 +127,30 @@ export const WorkspaceViewport: React.FC<WorkspaceViewportProps> = ({
     const prev = prevPageRef.current;
     if (prev !== activePage) {
       prevPageRef.current = activePage;
+      markTabSwitchStart(prev, activePage);
+      const motionCfg = resolveMotionConfig();
+      const rafId =
+        typeof window.requestAnimationFrame === 'function'
+          ? window.requestAnimationFrame(() => recordTabSwitchEnd(prev, activePage))
+          : 0;
+      if (motionCfg.profile !== 'full') {
+        setOutgoingPage(null);
+        return () => {
+          if (rafId && typeof window.cancelAnimationFrame === 'function') {
+            window.cancelAnimationFrame(rafId);
+          }
+        };
+      }
       setOutgoingPage(prev);
       const timer = window.setTimeout(() => {
         setOutgoingPage((curr) => (curr === prev ? null : curr));
       }, MOTION_DURATION.tabFade);
-      return () => window.clearTimeout(timer);
+      return () => {
+        if (rafId && typeof window.cancelAnimationFrame === 'function') {
+          window.cancelAnimationFrame(rafId);
+        }
+        window.clearTimeout(timer);
+      };
     }
     return undefined;
   }, [activePage]);
@@ -76,7 +167,7 @@ export const WorkspaceViewport: React.FC<WorkspaceViewportProps> = ({
         const slotClass = isActive
           ? 'workspace-tab-active relative z-10 flex-1 flex flex-col min-h-0 h-full w-full overflow-hidden'
           : isOutgoing
-            ? 'absolute inset-0 z-0 flex flex-col min-h-0 h-full w-full overflow-hidden opacity-0 pointer-events-none transition-opacity duration-[160ms] ease-out'
+            ? 'workspace-tab-outgoing absolute inset-0 z-0 flex flex-col min-h-0 h-full w-full overflow-hidden'
             : 'workspace-tab-hidden';
 
         if (shouldRenderHomeView(page)) {

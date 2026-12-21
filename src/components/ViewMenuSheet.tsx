@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { Check, LayoutDashboard, LayoutGrid, Library, List, Users, X } from 'lucide-react';
 import type { LibraryViewMode } from './Topbar';
 import { BottomSheet } from './BottomSheet';
+import { preloadAuthorSeriesHubsView, preloadDashboardView } from '../utils/preloadChunks';
 
 interface ViewMenuSheetProps {
   isOpen: boolean;
@@ -66,6 +67,14 @@ export const ViewMenuSheet: React.FC<ViewMenuSheetProps> = ({
                 key={opt.id}
                 type="button"
                 aria-pressed={active}
+                onPointerDown={() => {
+                  if (opt.id === 'dashboard') void preloadDashboardView();
+                  else if (opt.id === 'hubs') void preloadAuthorSeriesHubsView();
+                }}
+                onTouchStart={() => {
+                  if (opt.id === 'dashboard') void preloadDashboardView();
+                  else if (opt.id === 'hubs') void preloadAuthorSeriesHubsView();
+                }}
                 onClick={() => {
                   onSelectViewMode(opt.id);
                   onClose();

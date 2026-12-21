@@ -30,16 +30,15 @@ import {
 } from './utils/storage';
 import { Capacitor } from '@capacitor/core';
 import { deleteBookAssets, deleteBookFile } from './utils/fileStore';
-import { isManualCover } from './utils/coverMaintenance';
+import { isManualCover } from './utils/coverFlags';
 import { cleanupCachedReaderFiles, openExternalUrl } from './utils/externalOpener';
 import {
   dismissUpdateBuild,
   getSelfUpdateEntry,
   loadDismissedUpdateBuild,
   loadUpdateCache,
-  runUpdateCheck,
   type UpdateCheckSnapshot,
-} from './utils/updateChecker';
+} from './utils/updateCache';
 import { Book, ReadingGoal, ThemeMode, VocabWord, Shelf, ShelfListItem } from './types/book';
 import { normalizeGenre } from './utils/genres';
 import {
@@ -51,7 +50,6 @@ import {
 import { Sidebar } from './components/Sidebar';
 import { Topbar, LibraryViewMode } from './components/Topbar';
 import { FilterPanel } from './components/FilterPanel';
-import { StatsBar } from './components/StatsBar';
 import { BookCardGrid } from './components/BookCardGrid';
 import { BookCardList } from './components/BookCardList';
 import { BookshelvesView } from './components/BookshelvesView';
@@ -66,9 +64,9 @@ const AlphaIndexScroller = lazy(() =>
 );
 import {
   buildAlphaIndex,
-  compareAlphaStrings,
   getAlphaSortField,
   isAlphaSortDescending,
+  sortByAlphaField,
 } from './utils/alphaIndex';
 import {
   DENSITY_TOKENS,
@@ -80,7 +78,8 @@ import {
   type DensityMode,
 } from './design/tokens';
 import type { ShowToastFn } from './components/UpdateProgressSheet';
-import { getBookProgressPercent } from './utils/bookProgress';
+import { getBookFinishTimestamp, getBookProgressPercent } from './utils/bookProgress';
+import { computeLibraryCounts } from './utils/libraryCounts';
 import { mergeDuplicateBooks } from './utils/duplicateBooks';
 import {
   closeProgressSheet,
@@ -118,7 +117,9 @@ import {
 import { ErrorBoundary } from './components/ErrorBoundary';
 import {
   markBookOpenStart,
+  markTabSwitchStart,
   recordFirstBookOpenIfPending,
+  recordTabSwitchEnd,
   setActiveScreenName,
 } from './utils/diagnosticsCapture';
 import { logger, registerSensitiveDiagnosticTerms } from './utils/logger';
@@ -151,14 +152,17 @@ import type { BookDetailTab } from './utils/bookDetailTabSession';
 import {
   preloadAddBookModal,
   preloadAllBottomTabChunks,
+  preloadAuthorSeriesHubsView,
   preloadBinPage,
   preloadBookDetailPage,
   preloadCuratedPage,
+  preloadDashboardView,
   preloadGenresPage,
   preloadQuotesHubPage,
   preloadVocabPage,
 } from './utils/preloadChunks';
 import { WorkspacePage, WorkspaceViewport } from './utils/bottomTabNav';
+import { TabPageSkeleton } from './components/TabPageSkeleton';
 import { resolveSearchViewTransition } from './utils/librarySearch';
 import {
   loadDashboardSettings,
@@ -174,8 +178,8 @@ const BookPreviewModal = lazy(() => import('./components/BookPreviewModal').then
 const UpdateProgressSheet = lazy(() => import('./components/UpdateProgressSheet').then((m) => ({ default: m.UpdateProgressSheet })));
 const AddLinkSheet = lazy(() => import('./components/AddLinkSheet').then((m) => ({ default: m.AddLinkSheet })));
 const ViewMenuSheet = lazy(() => import('./components/ViewMenuSheet').then((m) => ({ default: m.ViewMenuSheet })));
-const AuthorSeriesHubsView = lazy(() => import('./components/AuthorSeriesHubsView').then((m) => ({ default: m.AuthorSeriesHubsView })));
-const DashboardView = lazy(() => import('./components/DashboardView').then((m) => ({ default: m.DashboardView })));
+const AuthorSeriesHubsView = lazy(() => preloadAuthorSeriesHubsView().then((m) => ({ default: m.AuthorSeriesHubsView })));
+const DashboardView = lazy(() => preloadDashboardView().then((m) => ({ default: m.DashboardView })));
 const UnifiedSyncBackupCoordinator = lazy(() => import('./components/UnifiedSyncBackupCoordinator').then((m) => ({ default: m.UnifiedSyncBackupCoordinator })));
 const ReadingGoalsModal = lazy(() => import('./components/ReadingGoalsModal').then((m) => ({ default: m.ReadingGoalsModal })));
 const SettingsModal = lazy(() => import('./components/SettingsModal').then((m) => ({ default: m.SettingsModal })));
@@ -260,6 +264,15 @@ function PustakHubAppContent() {
   >([]);
 
   const mainScrollRef = useRef<HTMLElement>(null);
+  const dashboardScrollTopRef = useRef<number>(0);
+  const libraryScrollTopRef = useRef<number>(0);
+  const hasVisitedDashboardRef = useRef<boolean>(viewMode === 'dashboard');
+  const hasVisitedLibraryRef = useRef<boolean>(viewMode !== 'dashboard');
+  if (viewMode === 'dashboard') {
+    hasVisitedDashboardRef.current = true;
+  } else {
+    hasVisitedLibraryRef.current = true;
+  }
   const listControllerRef = useRef<VirtualizedCollectionHandle | null>(null);
   const pendingAlphaJumpRef = useRef<number | null>(null);
 
@@ -493,6 +506,7 @@ function PustakHubAppContent() {
     setIsCheckingUpdates(true);
     setUpdateStatusMessage(null);
     try {
+      const { runUpdateCheck } = await import('./utils/updateChecker');
       const res = await runUpdateCheck({ force: true });
       if (res.snapshot) {
         setUpdateSnapshot(res.snapshot);
@@ -507,16 +521,11 @@ function PustakHubAppContent() {
     }
   }, []);
 
-  // Silent light startup health check + safety snapshot lookup if IDB failed to load
+  // Silent idle-deferred light startup health check + safety snapshot lookup if IDB failed to load
   useEffect(() => {
     let active = true;
-    void runLightStartupHealthCheck()
-      .then((res) => {
-        if (active && res.failLines.length > 0) {
-          setStartupFailLines(res.failLines);
-        }
-      })
-      .catch(() => {});
+    let timerId: ReturnType<typeof setTimeout> | null = null;
+    let idleId: number | null = null;
 
     if (getIdbLibraryLoadFailure().failed) {
       void getLatestSafetySnapshot()
@@ -526,8 +535,35 @@ function PustakHubAppContent() {
         .catch(() => {});
     }
 
+    const runCheck = () => {
+      if (!active) return;
+      void runLightStartupHealthCheck()
+        .then((res) => {
+          if (active && res.failLines.length > 0) {
+            setStartupFailLines(res.failLines);
+          }
+        })
+        .catch(() => {});
+    };
+
+    const win = window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+    if (typeof win.requestIdleCallback === 'function') {
+      idleId = win.requestIdleCallback(runCheck, { timeout: 2500 });
+    } else {
+      timerId = setTimeout(runCheck, 800);
+    }
+
     return () => {
       active = false;
+      if (idleId !== null && typeof win.cancelIdleCallback === 'function') {
+        win.cancelIdleCallback(idleId);
+      }
+      if (timerId !== null) {
+        clearTimeout(timerId);
+      }
     };
   }, []);
 
@@ -540,7 +576,8 @@ function PustakHubAppContent() {
 
     const triggerSilentCheck = () => {
       if (cancelled) return;
-      void runUpdateCheck({ force: false })
+      void import('./utils/updateChecker')
+        .then(({ runUpdateCheck }) => runUpdateCheck({ force: false }))
         .then((res) => {
           if (!cancelled && res.snapshot) {
             setUpdateSnapshot(res.snapshot);
@@ -583,15 +620,37 @@ function PustakHubAppContent() {
       selfUpdateEntry.latestVersionCode !== dismissedUpdateBuild
   );
 
-  // Register book titles & authors so unexpected error messages are redacted before logging
+  // Register book titles & authors on idle (re-run only when library size changes, not every page edit)
   useEffect(() => {
-    const terms: Array<string | undefined> = [];
-    for (const b of books) {
-      if (b.title) terms.push(b.title);
-      if (b.author) terms.push(b.author);
+    let cancelled = false;
+    const register = () => {
+      if (cancelled) return;
+      const list = latestBooksRef.current;
+      const terms: Array<string | undefined> = [];
+      for (let i = 0; i < list.length; i += 1) {
+        const b = list[i];
+        if (b.title) terms.push(b.title);
+        if (b.author) terms.push(b.author);
+      }
+      registerSensitiveDiagnosticTerms(terms);
+    };
+    const win = window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+    if (typeof win.requestIdleCallback === 'function') {
+      const id = win.requestIdleCallback(register, { timeout: 2000 });
+      return () => {
+        cancelled = true;
+        win.cancelIdleCallback?.(id);
+      };
     }
-    registerSensitiveDiagnosticTerms(terms);
-  }, [books]);
+    const timer = window.setTimeout(register, 400);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [books.length]);
 
   // One-time startup migration of inline data: covers and fileContent into IndexedDB book_assets
   useEffect(() => {
@@ -1139,6 +1198,12 @@ function PustakHubAppContent() {
   }, []);
 
   const preSearchViewModeRef = useRef<LibraryViewMode | null>(null);
+  const lastNonDashboardViewModeRef = useRef<Exclude<LibraryViewMode, 'dashboard'>>(
+    viewMode === 'dashboard' ? 'shelves' : viewMode
+  );
+  if (viewMode !== 'dashboard') {
+    lastNonDashboardViewModeRef.current = viewMode;
+  }
   const navStateRef = useRef({
     currentFilter,
     searchQuery,
@@ -1167,35 +1232,102 @@ function PustakHubAppContent() {
   );
 
   const handleViewModeChange = useCallback((nextMode: LibraryViewMode) => {
+    const prevMode = navStateRef.current.viewMode;
     if (nextMode === 'shelves' || nextMode === 'hubs' || nextMode === 'dashboard') {
       preSearchViewModeRef.current = null;
     }
-    if (nextMode === navStateRef.current.viewMode) return;
+    if (nextMode === prevMode) return;
+    if (mainScrollRef.current) {
+      if (prevMode === 'dashboard') {
+        dashboardScrollTopRef.current = mainScrollRef.current.scrollTop;
+      } else {
+        libraryScrollTopRef.current = mainScrollRef.current.scrollTop;
+      }
+    }
+    markTabSwitchStart(prevMode, nextMode);
+    if (nextMode === 'dashboard') {
+      void preloadDashboardView();
+      hasVisitedDashboardRef.current = true;
+    } else {
+      if (nextMode === 'hubs') void preloadAuthorSeriesHubsView();
+      hasVisitedLibraryRef.current = true;
+    }
     pushNavSnapshot();
-    startTransition(() => {
-      setViewMode(nextMode);
-    });
+    setViewMode(nextMode);
+    if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
+      window.requestAnimationFrame(() => {
+        if (mainScrollRef.current) {
+          mainScrollRef.current.scrollTop =
+            nextMode === 'dashboard' ? dashboardScrollTopRef.current : libraryScrollTopRef.current;
+        }
+        recordTabSwitchEnd(prevMode, nextMode);
+      });
+    }
   }, [pushNavSnapshot]);
 
+  const navigateToLibraryViewSync = useCallback(
+    (nextMode: LibraryViewMode, filterOverride?: string) => {
+      const prevMode = navStateRef.current.viewMode;
+      const prevPage =
+        isVocabOpen ? 'vocab'
+        : isQuotesHubOpen ? 'quotes'
+        : isCuratedPageOpen ? 'curated'
+        : isGenresPageOpen ? 'genres'
+        : isBinOpen ? 'bin'
+        : prevMode;
+      if (nextMode === 'shelves' || nextMode === 'hubs' || nextMode === 'dashboard') {
+        preSearchViewModeRef.current = null;
+      }
+      if (mainScrollRef.current && prevPage === prevMode) {
+        if (prevMode === 'dashboard') {
+          dashboardScrollTopRef.current = mainScrollRef.current.scrollTop;
+        } else {
+          libraryScrollTopRef.current = mainScrollRef.current.scrollTop;
+        }
+      }
+      if (nextMode === 'dashboard') {
+        void preloadDashboardView();
+        hasVisitedDashboardRef.current = true;
+      } else {
+        if (nextMode === 'hubs') void preloadAuthorSeriesHubsView();
+        hasVisitedLibraryRef.current = true;
+      }
+      markTabSwitchStart(prevPage, nextMode);
+      // Update overlay flags and target viewMode in ONE synchronous commit so Library never flashes first
+      setIsVocabOpen(false);
+      setIsQuotesHubOpen(false);
+      setIsCuratedPageOpen(false);
+      setIsGenresPageOpen(false);
+      setIsBinOpen(false);
+      if (filterOverride !== undefined) {
+        setCurrentFilter(filterOverride);
+      }
+      setViewMode(nextMode);
+      if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
+        window.requestAnimationFrame(() => {
+          if (mainScrollRef.current) {
+            mainScrollRef.current.scrollTop =
+              nextMode === 'dashboard' ? dashboardScrollTopRef.current : libraryScrollTopRef.current;
+          }
+          recordTabSwitchEnd(prevPage, nextMode);
+        });
+      }
+    },
+    [isBinOpen, isCuratedPageOpen, isGenresPageOpen, isQuotesHubOpen, isVocabOpen]
+  );
+
   const handleSelectFilter = useCallback((filter: string, nextViewMode?: LibraryViewMode) => {
-    setIsVocabOpen(false);
-    setIsQuotesHubOpen(false);
-    setIsCuratedPageOpen(false);
-    setIsGenresPageOpen(false);
-    setIsBinOpen(false);
     const snap = navStateRef.current;
     if (filter !== snap.currentFilter || (nextViewMode && nextViewMode !== snap.viewMode)) {
       pushNavSnapshot();
     }
-    startTransition(() => {
-      setCurrentFilter(filter);
-      if (nextViewMode) {
-        setViewMode(nextViewMode);
-      } else if (snap.viewMode === 'shelves' || snap.viewMode === 'hubs' || snap.viewMode === 'dashboard') {
-        setViewMode('grid');
-      }
-    });
-  }, [pushNavSnapshot]);
+    const resolvedMode =
+      nextViewMode ??
+      (snap.viewMode === 'shelves' || snap.viewMode === 'hubs' || snap.viewMode === 'dashboard'
+        ? 'grid'
+        : snap.viewMode);
+    navigateToLibraryViewSync(resolvedMode, filter);
+  }, [navigateToLibraryViewSync, pushNavSnapshot]);
 
   // Remember & restore per-tab pagination count and scroll position instead of resetting every switch
   useEffect(() => {
@@ -1421,41 +1553,11 @@ function PustakHubAppContent() {
     };
   }, []);
 
-  // Counts & Genres computation with Curated Lists (active non-deleted items only)
-  const counts = useMemo(() => {
-    const map: Record<string, number> = {
-      all: activeBooks.length,
-      reading: 0,
-      planned: 0,
-      completed: 0,
-      paused: 0,
-      favorites: 0,
-    };
-    activeShelves.forEach((s) => {
-      map[s.id] = 0;
-    });
-
-    activeBooks.forEach((b) => {
-      if (map[b.status] !== undefined) map[b.status]++;
-      if (b.isFavorite) map.favorites++;
-
-      if (b.shelves && Array.isArray(b.shelves)) {
-        b.shelves.forEach((sId) => {
-          map[sId] = (map[sId] || 0) + 1;
-        });
-      }
-    });
-    return map;
-  }, [activeBooks, activeShelves]);
-
-  const completedPagesCount = useMemo(() => {
-    return activeBooks.reduce((sum, b) => {
-      if (b.status === 'completed') {
-        return sum + (b.totalPages || b.pagesRead || 0);
-      }
-      return sum + (b.pagesRead || 0);
-    }, 0);
-  }, [activeBooks]);
+  // Single shared memoized selector for counts & total pages read (tabs, chips, header, goals)
+  const { counts, totalPagesRead: completedPagesCount } = useMemo(
+    () => computeLibraryCounts(activeBooks, activeShelves),
+    [activeBooks, activeShelves]
+  );
 
   const genres = useMemo(() => {
     const map: Record<string, number> = {};
@@ -1540,6 +1642,8 @@ function PustakHubAppContent() {
   }, []);
 
   useEffect(() => {
+    // Never hijack an explicit Dashboard view back to grid when old filters are still set
+    if (viewMode === 'dashboard') return;
     const hasActive = searchQuery.trim().length > 0 || activeFilterCount > 0;
     const transition = resolveSearchViewTransition({
       currentViewMode: viewMode,
@@ -1577,26 +1681,30 @@ function PustakHubAppContent() {
 
   // Sort once per [activeBooks, sortBy] and bucket by status/favorites for O(1) instant tab switches
   const baseTabBuckets = useMemo(() => {
-    const sorted = activeBooks.slice().sort((a, b) => {
-      if (sortBy === 'title' || sortBy === 'a_to_z' || sortBy === 'atoz') {
-        return compareAlphaStrings(a.title, b.title, 'title', false);
-      }
-      if (sortBy === 'title_desc' || sortBy === 'z_to_a') {
-        return compareAlphaStrings(a.title, b.title, 'title', true);
-      }
-      if (sortBy === 'author') {
-        return compareAlphaStrings(a.author, b.author, 'author', false);
-      }
-      if (sortBy === 'author_desc') {
-        return compareAlphaStrings(a.author, b.author, 'author', true);
-      }
-      if (sortBy === 'progress') {
-        return getBookProgressPercent(b) - getBookProgressPercent(a);
-      }
-      if (sortBy === 'rating') return (b.rating || 0) - (a.rating || 0);
-      if (sortBy === 'start') return (b.startDate || '').localeCompare(a.startDate || '');
-      return (b.addedAt || 0) - (a.addedAt || 0);
-    });
+    let sorted: Book[];
+    if (sortBy === 'title' || sortBy === 'a_to_z' || sortBy === 'atoz') {
+      sorted = sortByAlphaField(activeBooks, (b) => b.title, 'title', false);
+    } else if (sortBy === 'title_desc' || sortBy === 'z_to_a') {
+      sorted = sortByAlphaField(activeBooks, (b) => b.title, 'title', true);
+    } else if (sortBy === 'author') {
+      sorted = sortByAlphaField(activeBooks, (b) => b.author, 'author', false);
+    } else if (sortBy === 'author_desc') {
+      sorted = sortByAlphaField(activeBooks, (b) => b.author, 'author', true);
+    } else {
+      sorted = activeBooks.slice().sort((a, b) => {
+        if (sortBy === 'progress') {
+          return getBookProgressPercent(b) - getBookProgressPercent(a);
+        }
+        if (sortBy === 'rating') return (b.rating || 0) - (a.rating || 0);
+        if (sortBy === 'start') {
+          const sa = b.startDate || '';
+          const sb = a.startDate || '';
+          return sa < sb ? -1 : sa > sb ? 1 : 0;
+        }
+        if (sortBy === 'finish') return getBookFinishTimestamp(b) - getBookFinishTimestamp(a);
+        return (b.addedAt || 0) - (a.addedAt || 0);
+      });
+    }
     const buckets: Record<string, Book[]> = {
       all: sorted,
       reading: [],
@@ -2209,48 +2317,20 @@ function PustakHubAppContent() {
   const handleToggleSidebar = useCallback(() => setIsSidebarOpen((o) => !o), []);
 
   const handleOpenShelvesView = useCallback(() => {
-    setIsVocabOpen(false);
-    setIsQuotesHubOpen(false);
-    setIsCuratedPageOpen(false);
-    setIsGenresPageOpen(false);
-    setIsBinOpen(false);
-    handleViewModeChange('shelves');
-  }, [handleViewModeChange]);
+    navigateToLibraryViewSync('shelves');
+  }, [navigateToLibraryViewSync]);
 
   const handleOpenHubsView = useCallback(() => {
-    setIsVocabOpen(false);
-    setIsQuotesHubOpen(false);
-    setIsCuratedPageOpen(false);
-    setIsGenresPageOpen(false);
-    setIsBinOpen(false);
-    handleViewModeChange('hubs');
-  }, [handleViewModeChange]);
+    navigateToLibraryViewSync('hubs');
+  }, [navigateToLibraryViewSync]);
 
   const handleSelectViewModeFromSidebar = useCallback((mode: LibraryViewMode) => {
-    setIsVocabOpen(false);
-    setIsQuotesHubOpen(false);
-    setIsCuratedPageOpen(false);
-    setIsGenresPageOpen(false);
-    setIsBinOpen(false);
     const snap = navStateRef.current;
     if (mode !== snap.viewMode || snap.currentFilter !== 'all') {
       pushNavSnapshot();
     }
-    startTransition(() => {
-      setCurrentFilter('all');
-      setViewMode(mode);
-    });
-  }, [pushNavSnapshot]);
-
-  const handleStatsFilterChange = useCallback((f: string) => {
-    pushNavSnapshot();
-    startTransition(() => {
-      setCurrentFilter(f);
-      if (navStateRef.current.viewMode === 'shelves' || navStateRef.current.viewMode === 'hubs') {
-        setViewMode('grid');
-      }
-    });
-  }, [pushNavSnapshot]);
+    navigateToLibraryViewSync(mode, 'all');
+  }, [navigateToLibraryViewSync, pushNavSnapshot]);
 
   const handleShelfFilterChange = useCallback((filter: string) => {
     pushNavSnapshot();
@@ -2476,7 +2556,7 @@ function PustakHubAppContent() {
 
   return (
     <AppLogoProvider logoId={appLogoId}>
-      <div className="flex h-screen w-screen overflow-hidden bg-[var(--bg)] text-[var(--text)] select-none">
+      <div className="flex h-screen supports-[height:100dvh]:h-dvh w-screen overflow-hidden bg-[var(--bg)] text-[var(--text)] select-none">
         {/* Background Sync & Backup Coordinator (lazy-loaded) */}
         <Suspense fallback={null}>
           <UnifiedSyncBackupCoordinator
@@ -2529,6 +2609,14 @@ function PustakHubAppContent() {
         onOpenBin={handleOpenBin}
         onOpenShelvesView={handleOpenShelvesView}
         onOpenHubsView={handleOpenHubsView}
+        onOpenDashboard={() => {
+          navigateToLibraryViewSync('dashboard');
+        }}
+        onOpenLibrary={() => {
+          const target =
+            viewMode === 'dashboard' ? lastNonDashboardViewModeRef.current : viewMode;
+          navigateToLibraryViewSync(target);
+        }}
         onSelectViewMode={handleSelectViewModeFromSidebar}
         currentViewMode={viewMode}
         binCount={trashedBooks.length + trashedShelves.length}
@@ -2797,18 +2885,7 @@ function PustakHubAppContent() {
             </div>
           )}
 
-          {/* Editorial Summary */}
-          {currentFilter === 'all' && !searchQuery.trim() && (
-            <StatsBar
-              totalBooks={counts.all || 0}
-              readingCount={counts.reading || 0}
-              completedCount={counts.completed || 0}
-              totalPagesRead={completedPagesCount}
-              onFilterChange={handleStatsFilterChange}
-              onSortChange={setSortBy}
-              showToast={showToast}
-            />
-          )}
+          {/* Stats line merged into status tab row & Bookshelves header subtitle */}
 
           {/* Compact Last Sync Status & Manual Sync Strip (shown only when connected or on error) */}
           {(() => {
@@ -3175,46 +3252,80 @@ function PustakHubAppContent() {
                 </div>
               )}
             </div>
-          ) : viewMode === 'dashboard' ? (
-            <Suspense fallback={null}>
-              <DashboardView
-                books={activeBooks}
-                readingGoal={readingGoal}
-                settings={dashboardSettings}
-                onSettingsChange={handleDashboardSettingsChange}
-                onSelectBook={handleSelectBook}
-                onUpdateBook={handleSaveBook}
-                onOpenGoalsModal={() => setIsGoalModalOpen(true)}
-                onOpenInsightsModal={() => setIsInsightsOpen(true)}
-                onSeeAllReading={() => handleSelectFilter('reading', 'grid')}
-                showToast={showToast}
-              />
-            </Suspense>
-          ) : viewMode === 'shelves' ? (
-            <BookshelvesView
-              books={filteredBooks}
-              shelves={activeShelves}
-              isFiltered={
-                searchQuery.trim().length > 0 || activeFilterCount > 0 || currentFilter !== 'all'
-              }
-              onSelectBook={handleSelectBook}
-              onFilterChange={handleShelfFilterChange}
-              onAddShelf={handleAddShelf}
-              onToggleBookInShelf={handleToggleBookInShelf}
-              showToast={showToast}
-            />
-          ) : viewMode === 'hubs' ? (
-            <Suspense fallback={null}>
-              <AuthorSeriesHubsView
-                books={filteredBooks}
-                scrollElementRef={mainScrollRef}
-                onSelectAuthor={handleSelectAuthorHub}
-                onSelectSeries={handleSelectSeriesHub}
-                onSelectBook={handleSelectBook}
-              />
-            </Suspense>
-          ) : (
-            <>
+          ) : null}
+
+          {/* Persistent Dashboard panel (mounted once visited, hidden when inactive to preserve scroll & prevent jitter) */}
+          {hasVisitedDashboardRef.current && (
+            <div
+              data-library-panel="dashboard"
+              hidden={viewMode !== 'dashboard'}
+              aria-hidden={viewMode !== 'dashboard' || undefined}
+              className={viewMode === 'dashboard' ? 'workspace-tab-active' : 'workspace-tab-hidden'}
+            >
+              <Suspense fallback={<TabPageSkeleton page="dashboard" inline />}>
+                <DashboardView
+                  books={activeBooks}
+                  readingGoal={readingGoal}
+                  settings={dashboardSettings}
+                  onSettingsChange={handleDashboardSettingsChange}
+                  onSelectBook={handleSelectBook}
+                  onUpdateBook={handleSaveBook}
+                  onOpenGoalsModal={() => setIsGoalModalOpen(true)}
+                  onOpenInsightsModal={() => setIsInsightsOpen(true)}
+                  onSeeAllCompleted={() => {
+                    setSortBy('finish');
+                    handleSelectFilter('completed', 'grid');
+                  }}
+                  showToast={showToast}
+                />
+              </Suspense>
+            </div>
+          )}
+
+          {/* Persistent Library panel (mounted once visited, hidden while on Dashboard or empty/seeding state) */}
+          {hasVisitedLibraryRef.current && (() => {
+            const showEmptyOrSeeding =
+              (isSeedingLibrary && filteredBooks.length === 0 && viewMode !== 'shelves' && viewMode !== 'hubs' && viewMode !== 'dashboard') ||
+              (filteredBooks.length === 0 &&
+                viewMode !== 'dashboard' &&
+                (searchQuery.trim().length > 0 ||
+                  activeFilterCount > 0 ||
+                  currentFilter !== 'all' ||
+                  (viewMode !== 'shelves' && viewMode !== 'hubs')));
+            const hideLibraryPanel = viewMode === 'dashboard' || showEmptyOrSeeding;
+            return (
+            <div
+              data-library-panel="library"
+              hidden={hideLibraryPanel}
+              aria-hidden={hideLibraryPanel || undefined}
+              className={!hideLibraryPanel ? 'workspace-tab-active' : 'workspace-tab-hidden'}
+            >
+              {viewMode === 'shelves' ? (
+                <BookshelvesView
+                  books={filteredBooks}
+                  shelves={activeShelves}
+                  totalPagesRead={completedPagesCount}
+                  isFiltered={
+                    searchQuery.trim().length > 0 || activeFilterCount > 0 || currentFilter !== 'all'
+                  }
+                  onSelectBook={handleSelectBook}
+                  onFilterChange={handleShelfFilterChange}
+                  onAddShelf={handleAddShelf}
+                  onToggleBookInShelf={handleToggleBookInShelf}
+                  showToast={showToast}
+                />
+              ) : viewMode === 'hubs' ? (
+                <Suspense fallback={<TabPageSkeleton page="hubs" inline />}>
+                  <AuthorSeriesHubsView
+                    books={filteredBooks}
+                    scrollElementRef={mainScrollRef}
+                    onSelectAuthor={handleSelectAuthorHub}
+                    onSelectSeries={handleSelectSeriesHub}
+                    onSelectBook={handleSelectBook}
+                  />
+                </Suspense>
+              ) : viewMode !== 'dashboard' ? (
+                <>
               {viewMode === 'grid' ? (
                 <VirtualizedCollection
                   items={activeBooks.length > 60 ? filteredBooks : displayedBooks}
@@ -3267,8 +3378,11 @@ function PustakHubAppContent() {
                   </span>
                 </div>
               )}
-            </>
-          )}
+                </>
+              ) : null}
+            </div>
+            );
+          })()}
           </div>
         </main>
         {(viewMode === 'grid' || viewMode === 'list') &&

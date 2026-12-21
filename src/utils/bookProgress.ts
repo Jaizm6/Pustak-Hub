@@ -1,5 +1,7 @@
 import type { Book, BookStatus, ProgressLogEntry } from '../types/book';
 import {
+  isValidLocalDateKey,
+  parseLocalDateKey,
   recordReadingActivityDelta,
   revertReadingActivityDelta,
   toLocalDateKey,
@@ -63,6 +65,28 @@ export function getBookProgressPercent(
     ? book.progressPercent
     : 0;
   return Math.max(0, Math.min(100, Math.round(pct)));
+}
+
+/** Returns epoch ms for sorting finished books by finishDate newest first, falling back to updatedAt. */
+export function getBookFinishTimestamp(
+  book: Pick<Book, 'finishDate' | 'updatedAt'>
+): number {
+  const fd = typeof book.finishDate === 'string' ? book.finishDate.trim() : '';
+  if (fd) {
+    if (isValidLocalDateKey(fd)) {
+      return parseLocalDateKey(fd).getTime();
+    }
+    const parsed = Date.parse(fd);
+    if (Number.isFinite(parsed)) return parsed;
+  }
+  if (typeof book.updatedAt === 'number' && Number.isFinite(book.updatedAt)) {
+    return book.updatedAt;
+  }
+  if (typeof book.updatedAt === 'string') {
+    const parsed = Date.parse(book.updatedAt);
+    if (Number.isFinite(parsed)) return parsed;
+  }
+  return 0;
 }
 
 export function captureProgressSnapshot(book: Book): BookProgressUndoSnapshot {

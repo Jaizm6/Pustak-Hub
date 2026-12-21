@@ -236,8 +236,9 @@ describe('VirtualizedCollection & responsive layout helpers', () => {
 });
 
 describe('bundle size budget guard', () => {
-  it('enforces the 450 kB hard ceiling and checks built assets when present', () => {
-    expect(MAX_MAIN_CHUNK_BYTES).toBe(450 * 1024);
+  it('enforces the tightened 360 kB hard ceiling and zero heavy cold-start preloads', async () => {
+    const { assertNoHeavyColdStartPreloads } = await import('../../scripts/checkBundleSize.mjs');
+    expect(MAX_MAIN_CHUNK_BYTES).toBe(360 * 1024);
     expect(TARGET_MAIN_CHUNK_BYTES).toBe(350 * 1024);
 
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pustak-bundle-test-'));
@@ -246,8 +247,8 @@ describe('bundle size budget guard', () => {
       fs.writeFileSync(okFile, Buffer.alloc(300 * 1024));
       expect(assertMainChunkWithinBudget(tmpDir).size).toBe(300 * 1024);
 
-      fs.writeFileSync(okFile, Buffer.alloc(460 * 1024));
-      expect(() => assertMainChunkWithinBudget(tmpDir)).toThrow(/exceeding the 450 kB budget/i);
+      fs.writeFileSync(okFile, Buffer.alloc(370 * 1024));
+      expect(() => assertMainChunkWithinBudget(tmpDir)).toThrow(/exceeding the 360 kB budget/i);
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
@@ -257,6 +258,11 @@ describe('bundle size budget guard', () => {
       const built = assertMainChunkWithinBudget(distAssets);
       expect(built.size).toBeLessThanOrEqual(MAX_MAIN_CHUNK_BYTES);
       expect(built.size).toBeLessThan(TARGET_MAIN_CHUNK_BYTES);
+    }
+    const distIndex = path.resolve(process.cwd(), 'dist', 'index.html');
+    if (fs.existsSync(distIndex)) {
+      const preloads = assertNoHeavyColdStartPreloads(distIndex);
+      expect(preloads.length).toBeGreaterThan(0);
     }
   });
 });

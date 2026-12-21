@@ -380,5 +380,92 @@ describe('createDeckSettleController WAAPI cancellation & strict haptic gating',
     expect(computeDeckPreviewOffset(-200, 1)).toBe(-14);
     expect(computeDeckPreviewOffset(10, 1)).toBeCloseTo(2.8);
   });
+
+  it('keeps Sidebar as one vertical scroll container with 25 lists, 2x2 quick actions, and no duplicate view switcher', async () => {
+    const React = await import('react');
+    const { renderToStaticMarkup } = await import('react-dom/server');
+    const { Sidebar } = await import('../components/Sidebar');
+    const { shouldDrawerCaptureMove } = await import('../components/Drawer');
+
+    // Vertical and slightly diagonal scrolls inside an open drawer MUST never close it
+    expect(shouldDrawerCaptureMove({ dx: 0, dy: -40, startedFromEdge: false, startedFromClosed: false, onStackedDeck: false })).toBe('ignore');
+    expect(shouldDrawerCaptureMove({ dx: -12, dy: -20, startedFromEdge: false, startedFromClosed: false, onStackedDeck: false })).toBe('ignore');
+    expect(shouldDrawerCaptureMove({ dx: -15, dy: 12, startedFromEdge: false, startedFromClosed: false, onStackedDeck: false })).toBe('ignore');
+    // Clearly horizontal left swipe closes the open drawer
+    expect(shouldDrawerCaptureMove({ dx: -40, dy: 6, startedFromEdge: false, startedFromClosed: false, onStackedDeck: false })).toBe('capture');
+    // Right swipe inside an open drawer is ignored
+    expect(shouldDrawerCaptureMove({ dx: 30, dy: 0, startedFromEdge: false, startedFromClosed: false, onStackedDeck: false })).toBe('ignore');
+
+    const shelves25 = Array.from({ length: 25 }, (_, i) => ({
+      id: `shelf_${i + 1}`,
+      name: `List ${i + 1}`,
+      icon: '📚',
+      createdAt: 1000,
+    }));
+
+    const renderSidebar = (favorites: Array<{ id: string; title: string; author: string; genre: string; totalPages: number; pagesRead: number; status: 'completed'; rating: number; notes: string; addedAt: number; isFavorite: boolean }>) =>
+      renderToStaticMarkup(
+        React.createElement(Sidebar, {
+          currentFilter: 'all',
+          onFilterChange: () => {},
+          counts: { all: 834, reading: 100, planned: 312, completed: 319, paused: 103, favorites: favorites.length },
+          genres: { Fiction: 10 },
+          readingGoal: { year: 2026, targetBooks: 50, targetPages: 15000 },
+          shelves: shelves25,
+          readingBooks: [],
+          favoriteBooks: favorites,
+          onOpenAddModal: () => {},
+          onOpenGoalModal: () => {},
+          onOpenQuotesHub: () => {},
+          onOpenVocab: () => {},
+          quotesCount: 12,
+          isOpen: true,
+          onToggleSidebar: () => {},
+          pinned: true,
+        })
+      );
+
+    // 0 favorites -> compact empty row
+    const html0 = renderSidebar([]);
+    expect(html0).toContain('data-sidebar-scroll="true"');
+    expect(html0).toContain('overflow-y-auto overscroll-contain touch-pan-y');
+    expect(html0).toContain('data-sidebar-quick-actions="true"');
+    expect(html0).toContain('Quotes');
+    expect(html0).toContain('Vocab');
+    expect(html0).toContain('Goal 2026');
+    expect(html0).toContain('Add Book');
+    expect(html0).toContain('See all 25');
+    expect(html0).toContain('Favorites · none yet');
+    expect(html0).not.toContain('data-deck-variant="favorites"');
+    // New bottom bar order: Dashboard, Library, Cards, Curated, Genre
+    const idxDash = html0.indexOf('>Dashboard<');
+    const idxLib = html0.indexOf('>Library<');
+    const idxCur = html0.indexOf('>Curated<');
+    const idxGen = html0.indexOf('>Genre<');
+    expect(idxDash).toBeGreaterThan(-1);
+    expect(idxLib).toBeGreaterThan(idxDash);
+    expect(idxCur).toBeGreaterThan(idxLib);
+    expect(idxGen).toBeGreaterThan(idxCur);
+
+    // 1 favorite -> stacked card without counter/chevrons
+    const fav1 = [
+      { id: 'f1', title: 'Fav One', author: 'A', genre: 'Fiction', totalPages: 200, pagesRead: 200, status: 'completed' as const, rating: 5, notes: '', addedAt: 1, isFavorite: true },
+    ];
+    const html1 = renderSidebar(fav1);
+    expect(html1).toContain('data-deck-variant="favorites"');
+    expect(html1).not.toContain('data-deck-counter="true"');
+
+    // Many favorites -> stacked card with 1/3 counter and chevrons
+    const fav3 = [
+      ...fav1,
+      { id: 'f2', title: 'Fav Two', author: 'B', genre: 'Fiction', totalPages: 200, pagesRead: 200, status: 'completed' as const, rating: 5, notes: '', addedAt: 2, isFavorite: true },
+      { id: 'f3', title: 'Fav Three', author: 'C', genre: 'Fiction', totalPages: 200, pagesRead: 200, status: 'completed' as const, rating: 4, notes: '', addedAt: 3, isFavorite: true },
+    ];
+    const html3 = renderSidebar(fav3);
+    expect(html3).toContain('data-deck-variant="favorites"');
+    expect(html3).toContain('1/3');
+    expect(html3).toContain('Previous favorite book');
+    expect(html3).toContain('Next favorite book');
+  });
 });
 

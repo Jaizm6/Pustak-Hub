@@ -187,7 +187,7 @@
     --m3-spring-spatial-slow: var(--ease-spring-overshoot);
     --m3-spring-effects: cubic-bezier(0.2, 0, 0, 1);
     --motion-duration-press: 160ms;
-    --motion-duration-tab: 160ms;
+    --motion-duration-tab: 140ms;
     --motion-duration-book-tab: 160ms;
     --motion-duration-panel-open: 260ms;
     --motion-duration-panel-close: 230ms;
@@ -511,7 +511,12 @@ blockquote.font-serif-title {
   animation: m3StarPop 180ms var(--ease-spring-overshoot) both;
 }
 .workspace-tab-active {
-  animation: m3TabEnter var(--motion-duration-tab, 160ms) var(--ease-spring-soft) both;
+  animation: m3TabEnter var(--motion-duration-tab, 140ms) var(--ease-spring-soft) both;
+}
+.workspace-tab-outgoing {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--motion-duration-tab, 140ms) ease-out;
 }
 
 /* Smooth expand/collapse without height layout animation (grid-template-rows 0fr/1fr trick) */
@@ -545,10 +550,15 @@ blockquote.font-serif-title {
   .m3-animate-in,
   .m3-list-item-enter,
   .m3-list-stagger-item,
-  .workspace-tab-active,
   .book-tab-panel:not([hidden]) {
     animation: m3ReducedFade var(--motion-duration-reduced-fade, 100ms) ease-out both !important;
     animation-delay: 0ms !important;
+    transform: none !important;
+  }
+  .workspace-tab-active,
+  .workspace-tab-outgoing {
+    animation: none !important;
+    transition: none !important;
     transform: none !important;
   }
   .m3-star-pop {
@@ -741,11 +751,15 @@ blockquote.font-serif-title {
 [data-perf="lite"] .m3-animate-in,
 [data-perf="lite"] .m3-list-item-enter,
 [data-perf="lite"] .m3-list-stagger-item,
-[data-perf="lite"] .workspace-tab-active,
 [data-perf="lite"] .book-tab-panel:not([hidden]) {
   animation-duration: var(--motion-duration-perf-lite, 150ms) !important;
   animation-timing-function: ease-out !important;
   animation-delay: 0ms !important;
+}
+[data-perf="lite"] .workspace-tab-active,
+[data-perf="lite"] .workspace-tab-outgoing {
+  animation: none !important;
+  transition: none !important;
 }
 [data-perf="lite"] .m3-star-pop {
   animation: none !important;

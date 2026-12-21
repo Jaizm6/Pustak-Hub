@@ -2,21 +2,40 @@ import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import {
+  BOTTOM_TAB_ORDER,
   BottomTabId,
+  migrateLegacyBottomTabId,
   resolvePageForBottomTab,
   shouldRenderHomeView,
   WorkspacePage,
   WorkspaceViewport,
 } from './bottomTabNav';
 
-describe('bottomTabNav: selecting each bottom tab never flashes Home', () => {
+describe('bottomTabNav: order, legacy tab migration, and zero Home flash', () => {
   const nonHomeTabs: Array<{ tab: BottomTabId; page: Exclude<WorkspacePage, 'library'> }> = [
     { tab: 'vocab', page: 'vocab' },
     { tab: 'curated', page: 'curated' },
     { tab: 'genres', page: 'genres' },
   ];
 
-  it('maps each bottom tab to the expected workspace page', () => {
+  it('uses the new bottom bar order: Dashboard, Library, Cards, Curated, Genre', () => {
+    expect(BOTTOM_TAB_ORDER).toEqual(['dashboard', 'library', 'vocab', 'curated', 'genres']);
+  });
+
+  it('migrates legacy tab IDs safely without resetting user settings', () => {
+    expect(migrateLegacyBottomTabId('all')).toEqual({ tab: 'library' });
+    expect(migrateLegacyBottomTabId('reading')).toEqual({ tab: 'library', filter: 'reading' });
+    expect(migrateLegacyBottomTabId('dashboard')).toEqual({ tab: 'dashboard' });
+    expect(migrateLegacyBottomTabId('library')).toEqual({ tab: 'library' });
+    expect(migrateLegacyBottomTabId('vocab')).toEqual({ tab: 'vocab' });
+    expect(migrateLegacyBottomTabId('curated')).toEqual({ tab: 'curated' });
+    expect(migrateLegacyBottomTabId('genres')).toEqual({ tab: 'genres' });
+    expect(migrateLegacyBottomTabId('unknown-legacy')).toEqual({ tab: 'library' });
+  });
+
+  it('maps each bottom tab (current and legacy) to the expected workspace page', () => {
+    expect(resolvePageForBottomTab('dashboard')).toBe('library');
+    expect(resolvePageForBottomTab('library')).toBe('library');
     expect(resolvePageForBottomTab('all')).toBe('library');
     expect(resolvePageForBottomTab('reading')).toBe('library');
     expect(resolvePageForBottomTab('vocab')).toBe('vocab');
@@ -70,8 +89,8 @@ describe('bottomTabNav: selecting each bottom tab never flashes Home', () => {
     expect(homeRenderEvents).toEqual([]);
   });
 
-  it('renders Home only for library tabs (all / reading)', () => {
-    for (const tab of ['all', 'reading'] as BottomTabId[]) {
+  it('renders Home only for library tabs (dashboard / library)', () => {
+    for (const tab of ['dashboard', 'library'] as BottomTabId[]) {
       const page = resolvePageForBottomTab(tab);
       const html = renderToStaticMarkup(
         <WorkspaceViewport

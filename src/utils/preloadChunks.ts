@@ -1,5 +1,7 @@
 let bookDetailPagePromise: Promise<typeof import('../components/BookDetailPage')> | null = null;
 let addBookModalPromise: Promise<typeof import('../components/AddBookModal')> | null = null;
+let dashboardViewPromise: Promise<typeof import('../components/DashboardView')> | null = null;
+let authorSeriesHubsViewPromise: Promise<typeof import('../components/AuthorSeriesHubsView')> | null = null;
 let vocabPagePromise: Promise<typeof import('../components/VocabPage')> | null = null;
 let quotesHubPagePromise: Promise<typeof import('../components/QuotesHubPage')> | null = null;
 let curatedPagePromise: Promise<typeof import('../components/CuratedPage')> | null = null;
@@ -18,6 +20,20 @@ export function preloadAddBookModal(): Promise<typeof import('../components/AddB
     addBookModalPromise = import('../components/AddBookModal');
   }
   return addBookModalPromise;
+}
+
+export function preloadDashboardView(): Promise<typeof import('../components/DashboardView')> {
+  if (!dashboardViewPromise) {
+    dashboardViewPromise = import('../components/DashboardView');
+  }
+  return dashboardViewPromise;
+}
+
+export function preloadAuthorSeriesHubsView(): Promise<typeof import('../components/AuthorSeriesHubsView')> {
+  if (!authorSeriesHubsViewPromise) {
+    authorSeriesHubsViewPromise = import('../components/AuthorSeriesHubsView');
+  }
+  return authorSeriesHubsViewPromise;
 }
 
 export function preloadVocabPage(): Promise<typeof import('../components/VocabPage')> {
@@ -55,10 +71,16 @@ export function preloadBinPage(): Promise<typeof import('../components/BinPage')
   return binPagePromise;
 }
 
-export type PreloadableWorkspaceTab = 'vocab' | 'quotes' | 'curated' | 'genres' | 'bin';
+export type PreloadableWorkspaceTab = 'dashboard' | 'hubs' | 'vocab' | 'quotes' | 'curated' | 'genres' | 'bin';
 
 export function preloadWorkspaceTab(tab: PreloadableWorkspaceTab): void {
   switch (tab) {
+    case 'dashboard':
+      void preloadDashboardView();
+      break;
+    case 'hubs':
+      void preloadAuthorSeriesHubsView();
+      break;
     case 'vocab':
       void preloadVocabPage();
       break;
@@ -78,6 +100,8 @@ export function preloadWorkspaceTab(tab: PreloadableWorkspaceTab): void {
 }
 
 export function preloadAllBottomTabChunks(): void {
+  void preloadDashboardView();
+  void preloadAuthorSeriesHubsView();
   void preloadVocabPage();
   void preloadCuratedPage();
   void preloadGenresPage();

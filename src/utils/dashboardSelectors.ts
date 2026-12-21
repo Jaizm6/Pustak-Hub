@@ -6,8 +6,10 @@
  */
 
 import type { Book, ReadingActivityEntry, ReadingGoal } from '../types/book';
-import { getBookProgressPercent } from './bookProgress';
+import { getBookFinishTimestamp, getBookProgressPercent } from './bookProgress';
 import { addLocalDays, diffLocalDays, isValidLocalDateKey, parseLocalDateKey, toLocalDateKey } from './readingActivity';
+
+export { getBookFinishTimestamp };
 
 export type ActivityMap = Readonly<Record<string, ReadingActivityEntry>>;
 
@@ -137,6 +139,7 @@ export interface DashboardSnapshot {
   streak: StreakResult;
   heatmap: HeatmapResult;
   pace: ReadingPaceResult;
+  recentlyCompleted: Book[];
   recentlyAdded: Book[];
   discoverUnread: Book | null;
   breakdown: LibraryBreakdown;
@@ -459,7 +462,7 @@ export function selectHighlightOfDay(
   }
   if (pool.length === 0) return null;
   // Sort deterministically so array order changes don't jitter today's pick
-  pool.sort((a, b) => a.id.localeCompare(b.id));
+  pool.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   const seed = hashString(`${todayKey}#${salt}`);
   return pool[seed % pool.length];
 }
@@ -478,7 +481,11 @@ export function selectPickForMe(
         (b.pagesRead || 0) === 0 &&
         getBookProgressPercent(b) === 0
     )
-    .sort((a, b) => (a.addedAt || 0) - (b.addedAt || 0) || a.id.localeCompare(b.id));
+    .sort(
+      (a, b) =>
+        (a.addedAt || 0) - (b.addedAt || 0) ||
+        (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
+    );
 
   if (unread.length === 0) return null;
 
@@ -503,7 +510,11 @@ export function selectSeriesNextUp(books: ReadonlyArray<Book>): SeriesNextUpItem
   map.forEach((groupBooks, seriesName) => {
     const sorted = groupBooks
       .slice()
-      .sort((a, b) => (a.seriesIndex ?? 9999) - (b.seriesIndex ?? 9999) || a.title.localeCompare(b.title));
+      .sort(
+        (a, b) =>
+          (a.seriesIndex ?? 9999) - (b.seriesIndex ?? 9999) ||
+          (a.title < b.title ? -1 : a.title > b.title ? 1 : 0)
+      );
 
     let readCount = 0;
     let pagesRead = 0;
@@ -552,7 +563,7 @@ export function selectSeriesNextUp(books: ReadonlyArray<Book>): SeriesNextUpItem
     const aReading = a.nextUpBook.status === 'reading' ? 0 : 1;
     const bReading = b.nextUpBook.status === 'reading' ? 0 : 1;
     if (aReading !== bReading) return aReading - bReading;
-    return b.totalCount - a.totalCount || a.seriesName.localeCompare(b.seriesName);
+    return b.totalCount - a.totalCount || (a.seriesName < b.seriesName ? -1 : a.seriesName > b.seriesName ? 1 : 0);
   });
 }
 
@@ -647,6 +658,40 @@ export function selectYearlyGoalProgress(
   };
 }
 
+export function getBookDisplayFinishDate(
+  book: Pick<Book, 'finishDate'>,
+  referenceYear: number
+): string | null {
+  const fd = typeof book.finishDate === 'string' ? book.finishDate.trim() : '';
+  if (!fd) return null;
+  let dt: Date | null = null;
+  if (isValidLocalDateKey(fd)) {
+    dt = parseLocalDateKey(fd);
+  } else {
+    const parsed = Date.parse(fd);
+    if (Number.isFinite(parsed)) dt = new Date(parsed);
+  }
+  if (!dt) return null;
+  const base = `${dt.getDate()} ${MONTH_SHORT[dt.getMonth()]}`;
+  return dt.getFullYear() !== referenceYear ? `${base} ${dt.getFullYear()}` : base;
+}
+
+export function selectRecentlyCompleted(
+  books: ReadonlyArray<Book>,
+  limit = 6,
+  excludeIds?: ReadonlySet<string>
+): Book[] {
+  return books
+    .filter((b) => {
+      if (b.deletedAt || b.purgedAt) return false;
+      if (excludeIds && excludeIds.has(b.id)) return false;
+      const st = String(b.status || '').toLowerCase();
+      return st === 'completed' || st === 'finished';
+    })
+    .sort((a, b) => getBookFinishTimestamp(b) - getBookFinishTimestamp(a))
+    .slice(0, Math.max(0, limit));
+}
+
 export function selectRecentlyAdded(books: ReadonlyArray<Book>, limit = 10): Book[] {
   return books
     .filter((b) => !b.deletedAt && !b.purgedAt)
@@ -663,7 +708,7 @@ export function selectDiscoverUnread(
     (b) => !b.deletedAt && !b.purgedAt && b.status === 'planned' && (b.pagesRead || 0) === 0
   );
   if (pool.length === 0) return null;
-  pool.sort((a, b) => a.id.localeCompare(b.id));
+  pool.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   return pool[hashString(`discover:${todayKey}:${salt}`) % pool.length];
 }
 
@@ -733,10 +778,12 @@ export function buildDashboardSnapshot(params: {
 }): DashboardSnapshot {
   const todayKey = params.todayKey ?? toLocalDateKey(Date.now());
   const currentYear = parseLocalDateKey(todayKey).getFullYear();
+  const currentlyReading = selectCurrentlyReading(params.books);
+  const readingIds = new Set(currentlyReading.map((b) => b.id));
 
   return {
     todayKey,
-    currentlyReading: selectCurrentlyReading(params.books),
+    currentlyReading,
     highlightOfDay: selectHighlightOfDay(params.books, todayKey, params.highlightSalt ?? 0),
     pickForMe: selectPickForMe(params.books, todayKey, params.pickSalt ?? 0),
     seriesNextUp: selectSeriesNextUp(params.books),
@@ -745,6 +792,7 @@ export function buildDashboardSnapshot(params: {
     streak: computeStreaks(params.activityMap, todayKey),
     heatmap: buildHeatmapWeeks(params.activityMap, todayKey, HEATMAP_DEFAULT_WEEKS),
     pace: computeReadingPace(params.activityMap, todayKey, PACE_WINDOW_DAYS, PACE_MIN_ACTIVE_DAYS),
+    recentlyCompleted: selectRecentlyCompleted(params.books, 6, readingIds),
     recentlyAdded: selectRecentlyAdded(params.books, 10),
     discoverUnread: selectDiscoverUnread(params.books, todayKey, params.discoverSalt ?? 0),
     breakdown: selectLibraryBreakdown(params.books),

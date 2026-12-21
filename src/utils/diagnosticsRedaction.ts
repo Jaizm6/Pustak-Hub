@@ -148,8 +148,13 @@ const BLOCKED_DETAIL_KEYS = new Set([
 const SAFE_DETAIL_KEY_PATTERN =
   /^(id|bookId|shelfId|count|total|totalCount|booksCount|shelvesCount|vocabCount|migratedCount|bytes|sizeBytes|kb|sizeKb|mainChunkBytes|mainChunkKb|startupMs|firstBookOpenMs|perfMode|effectivePerf|durationMs|delayMs|ageMs|chars|percent|status|code|area|backend|provider|screen|activeScreen|phase|step|attempt|retry|persisted|available|passCount|failCount|warnCount|version|kind|format|type|method|line|col|quotaBytes|usageBytes)$/i;
 
+interface SensitiveTermEntry {
+  lower: string;
+  regex: RegExp | null;
+}
+
 // Registry of active sensitive terms (book titles, authors, note snippets, etc.) to scrub if accidentally interpolated into errors
-const registeredSensitiveTerms = new Set<string>();
+const registeredSensitiveTerms = new Map<string, SensitiveTermEntry>();
 const MAX_REGISTERED_TERMS = 1200;
 
 export function registerSensitiveDiagnosticTerms(terms: Array<string | null | undefined>): void {
@@ -157,12 +162,14 @@ export function registerSensitiveDiagnosticTerms(terms: Array<string | null | un
     if (typeof raw !== 'string') continue;
     const trimmed = raw.trim();
     if (trimmed.length < 5) continue;
+    const lower = trimmed.toLowerCase();
+    if (registeredSensitiveTerms.has(lower)) continue;
     if (registeredSensitiveTerms.size >= MAX_REGISTERED_TERMS) {
       // Drop oldest entry to keep memory bounded
-      const first = registeredSensitiveTerms.values().next().value;
+      const first = registeredSensitiveTerms.keys().next().value;
       if (first !== undefined) registeredSensitiveTerms.delete(first);
     }
-    registeredSensitiveTerms.add(trimmed);
+    registeredSensitiveTerms.set(lower, { lower, regex: null });
   }
 }
 
@@ -235,10 +242,15 @@ export function redactDiagnosticString(input: unknown, maxLen = 240): string {
   );
 
   // 7. Redact any registered book titles / authors / notes / quotes
-  if (registeredSensitiveTerms.size > 0) {
-    for (const term of registeredSensitiveTerms) {
-      if (text.toLowerCase().includes(term.toLowerCase())) {
-        text = text.replace(new RegExp(escapeRegExp(term), 'gi'), '[redacted-text]');
+  if (registeredSensitiveTerms.size > 0 && text.length >= 5) {
+    let lowerText = text.toLowerCase();
+    for (const entry of registeredSensitiveTerms.values()) {
+      if (lowerText.includes(entry.lower)) {
+        if (!entry.regex) {
+          entry.regex = new RegExp(escapeRegExp(entry.lower), 'gi');
+        }
+        text = text.replace(entry.regex, '[redacted-text]');
+        lowerText = text.toLowerCase();
       }
     }
   }

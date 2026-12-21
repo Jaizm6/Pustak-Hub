@@ -43,3 +43,73 @@ Audit date: 2026-12-19
 - **Single Source of Truth**: Shared pure selectors in `src/utils/dashboardSelectors.ts` drive both `DashboardView` and `ReadingInsightsModal`, removing hardcoded streak (`5`), fake weekly minutes, and hardcoded `~240 WPM`.
 - **Data Integrity**: New IDB v2 `reading_activity` store (`YYYY-MM-DD`) records only inside `updateBookProgress`, supports exact Undo reversal, performs a snapshot→verify→flag-last one-time backfill marked `estimated: true`, merges per-day across sync/backups, and keeps legacy `Book[]` imports & JivanLekh exchange untouched.
 - **Settings Isolation**: Card order and visibility (`pustak_dashboard_settings_v1`) live in `localStorage` only, never inside library records or sync payloads.
+
+---
+
+## Dashboard: Replace "Continue Reading" with "Recently Completed"
+
+Audit date: 2026-12-20
+
+- **Card Swap (`src/components/DashboardView.tsx`)**: Left the top **Currently Reading** swipe carousel (chevrons, Update progress, Open) completely untouched. Replaced the lower **Continue Reading** card (`continue_reading`) with **Recently Completed** (`recently_completed`) keeping the same `CardShell`, spacing, 6-book cap, row height, cover thumb, and **See all** button.
+- **Data & Sort (`src/utils/bookProgress.ts`, `src/utils/dashboardSelectors.ts`)**: Shared `getBookFinishTimestamp` helper sorts finished books (`completed`/`finished`) by `finishDate` newest first with `updatedAt` (number or ISO string) fallback. `selectRecentlyCompleted` caps at 6 and excludes any ID present in `currentlyReading` (which strictly contains `status === 'reading'`, so zero overlap). Finish date renders as a compact right-aligned label (e.g. `12 Dec`, with year for prior years) without covering the title; empty state reads `"No finished books yet"`.
+- **See All Navigation (`src/App.tsx`, `src/components/FilterPanel.tsx`)**: Added `Sort: Finish Date` (`finish`) reusing the shared `getBookFinishTimestamp` comparator inside the memoized `baseTabBuckets` pipeline. **See all** switches directly to the existing Library **Completed** status tab sorted by finish date newest first (no new screen).
+- **Safe Migration (`src/utils/dashboardSettings.ts`)**: `normalizeDashboardSettings` maps legacy `continue_reading` IDs in place to `recently_completed` across both `cardOrder` and `hiddenCards` (deduplicating cleanly), preserving saved layout order and visibility without resetting user settings. No data or sync schema changes.
+- **No Feature Lost**: Books sorted by last progress update remain directly reachable in the top **Currently Reading** carousel (`selectCurrentlyReading` already sorts strictly by latest progress timestamp).
+
+---
+
+## Side Panel, Library Header & Bottom Bar Cleanup
+
+Audit date: 2026-12-20
+
+- **Single Vertical Scroll Container (`src/components/Drawer.tsx`, `src/components/Sidebar.tsx`)**: Added `min-h-0 overflow-hidden` to both pinned and overlay `<aside>` shells, made the panel body one `flex-1 min-h-0 overflow-y-auto overscroll-contain touch-pan-y` scroll container, changed the card stack wrapper from `flex-1` to `shrink-0`, and exported `shouldDrawerCaptureMove` with a strict `maxSlope = 0.65` for open-panel close swipes so vertical/slightly diagonal scrolling (including 25 Curated Lists on small phones) never gets blocked or closes the drawer.
+- **Removed Duplicate View Switcher (`src/components/Sidebar.tsx`)**: Removed the collapsible `"Shelves 834"` header and its `Shelves / Poster / List / Hubs` row from the side panel. Kept the page's compact view pill/switcher on the status tab row (`ViewMenuSheet` popover on mobile, 5-mode switcher on `sm+`) showing the active view name on every library view.
+- **Top 2×2 Quick Actions (`src/components/Sidebar.tsx`)**: Hoisted **Quotes (count)**, **Vocab**, **Goal {year} (%)**, and accent **+ Add Book** into a compact 2×2 grid (`min-h-[44px]` targets) directly below the brand/sync card. Existing Add Book FAB on the bottom bar stays unchanged.
+- **Favorites Stack (`src/components/Sidebar.tsx`)**: Reuses the exact same `StackedDeckCard` component as Reading Now (opaque single card, vertical thumb swipe, chevrons, `1/N` counter, haptics) when 1+ favorites exist; compact `"Favorites · none yet"` row when empty.
+- **Merged Stats into Status Tabs (`src/utils/libraryCounts.ts`, `src/App.tsx`, `src/components/BookshelvesView.tsx`)**: Extracted shared memoized `computeLibraryCounts` selector returning both `counts` and `totalPagesRead`. Deleted the separate `<StatsBar>` stats line. Status tab counts are the single source of truth; total pages display as a compact subtitle in `BookshelvesView` (`"N shelves · M books · X pages"`).
+- **Bottom Bar Reorder & Safe Migration (`src/utils/bottomTabNav.tsx`, `src/components/Sidebar.tsx`, `src/App.tsx`)**: Order updated to **Dashboard, Library, Cards, Curated, Genre** (+ Add FAB). `All` replaced by `Dashboard`; `Reading` removed (covered by Reading status tab); `Library` returns to the last non-dashboard view and keeps the last used status tab. `migrateLegacyBottomTabId` maps `'all' -> { tab: 'library' }` and `'reading' -> { tab: 'library', filter: 'reading' }` safely without resetting settings.
+- **Reachability Audit (Zero Features Lost)**: View modes → page view pill / `sm+` switcher; status filters → status tab row + Quick Status chips; Quotes, Vocab, Goals, Add Book → sidebar 2×2 top grid (+ Add FAB); Curated Lists → sidebar card (`See all N`) + bottom bar; Genres → Quick Status + bottom bar; Insights/Sync/Theme/Bin → sidebar header/dock; Settings → Topbar gear on Library + sidebar dock button on sub-pages where header gear is absent.
+
+---
+
+## Root-Cause Bug Fixes: Side Panel Scroll, Dashboard Flash & Tab Switch Jitter
+
+Audit date: 2026-12-21
+
+### BUG 1 — Curated Lists / Side Panel Scroll Blocked
+- **Root Causes**:
+  1. `StackedDeckCard.tsx` applied `touch-pan-x` even when `count <= 1`. Nested inside `touch-pan-y` ancestors (`Drawer` `<aside>` and `Sidebar` scroll container), CSS `touch-action` intersected to `none`, blocking compositor vertical scrolling whenever a touch began on a single-card Reading/Favorites deck. Its native `touchmove` listener also called `preventDefault()` even for 1-card bounce gestures.
+  2. `Drawer.tsx` `shouldDrawerCaptureMove` used generous open-panel slopes (`0.65` normal / `0.99` on stacked decks), allowing diagonal thumb scrolls to be captured as drawer-close swipes.
+  3. `Sidebar.tsx` placed `overflow-y-auto` directly on a `flex-col` container with `pb-[env(...)]` inside `h-screen` (`100vh`) ancestors — causing WebKit/Android WebView scroll-height clipping on short phone viewports.
+- **Fixes**:
+  - `StackedDeckCard.tsx`: apply `count > 1 ? 'touch-pan-x' : 'touch-pan-y'`; bail out of native non-passive touch listeners immediately when `count <= 1`.
+  - `Drawer.tsx`: tighten open-panel close-swipe slope to strictly horizontal (`0.45` normal, `0.5` stacked deck) and add `h-full max-h-[100dvh]` to overlay `<aside>`.
+  - `Sidebar.tsx` + `App.tsx`: convert `data-sidebar-scroll="true"` to a block-flow scroll container (`flex-1 min-h-0 overflow-y-auto overscroll-contain touch-pan-y no-scrollbar`) wrapping an inner `min-h-full flex flex-col`, and switch root layout to `h-screen supports-[height:100dvh]:h-dvh`.
+
+### BUG 2 — Tapping Dashboard First Shows Library, Then Jumps to Dashboard
+- **Root Causes**:
+  1. `onOpenDashboard` (and `onOpenLibrary`, `handleSelectFilter`, `handleOpenShelvesView`, `handleOpenHubsView`, `handleSelectViewModeFromSidebar`) closed overlay pages (`setIs*Open(false)`) at **urgent synchronous priority** while calling `setViewMode('dashboard')` inside **`startTransition`**. Frame 1 committed `activePage === 'library'` with the old `viewMode`, flashing Library before Dashboard committed.
+  2. The `activeFilterCount > 0` `useEffect` in `App.tsx` ran `resolveSearchViewTransition` unconditionally and could redirect `viewMode` from `'dashboard'` back to `'grid'`.
+- **Fixes**:
+  - Added single synchronous `navigateToLibraryViewSync` in `App.tsx` (and pure `resolveSynchronousLibraryNav` helper in `src/utils/bottomTabNav.tsx`) so closing overlays and setting `viewMode` commit atomically in one render with zero intermediate Library flash.
+  - Guarded the `activeFilterCount > 0` `useEffect` with `if (viewMode === 'dashboard') return;`.
+  - Startup view remains resolved once synchronously in `useState(() => loadDashboardSettings().openOnDashboard ? 'dashboard' : 'shelves')`.
+
+### BUG 3 — Jitter Switching Dashboard ↔ Library & Between Tabs
+- **Root Causes**:
+  1. `DashboardView` and `AuthorSeriesHubsView` were absent from `preloadChunks.ts`, `preloadAllBottomTabChunks()`, `Sidebar` Dashboard press handlers, and `ViewMenuSheet` press handlers.
+  2. `App.tsx` used `<Suspense fallback={null}>` (blank flash) and `TabPageSkeleton.tsx` ran `m3-animate-in` (overshoot bounce).
+  3. Switching Dashboard ↔ Library unmounted and remounted `DashboardView` / `BookshelvesView` / `VirtualizedCollection`, dropping scroll position and rebuilding lists.
+  4. `MOTION_DURATION.tabFade` was `160ms` (`> 150ms`), and `.workspace-tab-active` still animated under `[data-perf="lite"]` and `prefers-reduced-motion: reduce`.
+  5. `MiniCover` in `DashboardView.tsx` lacked explicit `aspect-[5/7]` and `width`/`height` attributes.
+- **Fixes**:
+  - Added memoized `preloadDashboardView()` and `preloadAuthorSeriesHubsView()` to `preloadChunks.ts`, idle preloading, and `onPointerDown`/`onTouchStart` preloads on `Sidebar` Dashboard and `ViewMenuSheet`.
+  - Removed `m3-animate-in` from `TabPageSkeleton.tsx`, added `inline` `dashboard` and `hubs` variants, and replaced blank `fallback={null}` sites in `App.tsx`.
+  - Kept visited `data-library-panel="dashboard"` and `data-library-panel="library"` mounted (`hidden` + `content-visibility: auto`) with separate saved scroll positions (`dashboardScrollTopRef` / `libraryScrollTopRef`).
+  - Added `aspect-[5/7]`, `width={86}`, and `height={120}` to `DashboardView` `MiniCover`.
+  - Lowered tab transition duration to `140ms` (`opacity`/`transform` only) and set `animation: none !important; transition: none !important;` for `.workspace-tab-active` and `.workspace-tab-outgoing` under both `prefers-reduced-motion: reduce` and `[data-perf="lite"]`.
+  - Added dev-only `performance.mark`/`performance.measure` helpers (`markTabSwitchStart`/`recordTabSwitchEnd`) in `src/utils/diagnosticsCapture.ts` logging `TAB_SWITCH` to Diagnostics.
+
+### Prior Speed-Pass Confirmations
+- **(a) Lazy storage serialization & reused IndexedDB connection**: `storage.ts` flushes pending writes synchronously on `visibilitychange` (`hidden`) and `pagehide` (lazy diff serializes on demand); `libraryDb.ts` clears the cached handle on both `onclose` and `onversionchange` so subsequent writes reopen cleanly. Added automated tests in `src/utils/libraryIdb.test.ts` verifying both paths without losing a save.
+- **(b) Removed dead code (`StatsBar.tsx`, `handleStatsFilterChange`, unused `absDx`/`absDy`)**: Zero remaining references in `src/`; all stats/counts remain reachable through the top status tabs and `BookshelvesView` subtitle (`computeLibraryCounts`).

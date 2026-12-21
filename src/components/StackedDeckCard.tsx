@@ -469,11 +469,11 @@ export const StackedDeckCard: React.FC<StackedDeckCardProps> = ({
     [runSettle]
   );
 
-  // Attach native non-passive touch listeners so vertical drags reliably cancel outer sidebar scrolling
-  // while horizontal drags pass straight through to Drawer close-swipe.
+  // Attach native non-passive touch listeners only when count > 1 so multi-card vertical drags
+  // swap inside the deck while single-card decks pass vertical scrolling straight through to the sidebar.
   useEffect(() => {
     const el = viewportRef.current;
-    if (!el) return;
+    if (!el || count <= 1) return;
 
     const handleTouchStart = (e: TouchEvent) => {
       if (e.touches.length !== 1) return;
@@ -627,7 +627,7 @@ export const StackedDeckCard: React.FC<StackedDeckCardProps> = ({
           } catch {}
           endGesture('pointer', e.pointerId, e.clientY, true);
         }}
-        className="relative z-10 h-[66px] touch-pan-x outline-none focus-visible:ring-2 focus-visible:ring-[var(--amber)] rounded-[18px]"
+        className={`relative z-10 h-[66px] ${count > 1 ? 'touch-pan-x' : 'touch-pan-y'} outline-none focus-visible:ring-2 focus-visible:ring-[var(--amber)] rounded-[18px]`}
       >
         <div
           ref={currentCardRef}

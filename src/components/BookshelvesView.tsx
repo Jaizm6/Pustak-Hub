@@ -44,6 +44,7 @@ const ShelfBookCover: React.FC<{ book: Book; colorClass: string }> = ({ book, co
 interface BookshelvesViewProps {
   books: Book[];
   shelves: Shelf[];
+  totalPagesRead?: number;
   isFiltered?: boolean;
   onSelectBook: (book: Book) => void;
   onFilterChange: (filter: string) => void;
@@ -75,6 +76,7 @@ const MAX_SHELF_PREVIEW = 12;
 export const BookshelvesView: React.FC<BookshelvesViewProps> = memo(({
   books,
   shelves,
+  totalPagesRead,
   isFiltered = false,
   onSelectBook,
   onFilterChange,
@@ -236,6 +238,9 @@ export const BookshelvesView: React.FC<BookshelvesViewProps> = memo(({
           </h2>
           <p className="text-[11px] text-[var(--text3)] tabular-nums mt-0.5">
             {shelfRows.length} shelves · {books.length} books
+            {typeof totalPagesRead === 'number'
+              ? ` · ${totalPagesRead.toLocaleString()} pages`
+              : ''}
           </p>
         </div>
 

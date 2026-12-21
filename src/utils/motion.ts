@@ -14,7 +14,7 @@
 export const MOTION_DURATION = {
   micro: 140,
   press: 160,
-  tabFade: 160,
+  tabFade: 140,
   bookTab: 160,
   panelOpen: 260,
   panelClose: 230,

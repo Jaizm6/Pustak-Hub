@@ -115,6 +115,43 @@ export function recordFirstBookOpenIfPending(bookId?: string): number | null {
   return elapsed;
 }
 
+export function markTabSwitchStart(from: string, to: string): void {
+  if (!import.meta.env?.DEV) return;
+  if (typeof performance === 'undefined' || typeof performance.mark !== 'function') return;
+  try {
+    performance.mark(`pustak:tab-switch-start:${from}->${to}`);
+  } catch {
+    // Ignore unsupported performance API errors
+  }
+}
+
+export function recordTabSwitchEnd(from: string, to: string): number | null {
+  if (!import.meta.env?.DEV) return null;
+  if (typeof performance === 'undefined' || typeof performance.mark !== 'function') return null;
+  const startMark = `pustak:tab-switch-start:${from}->${to}`;
+  const endMark = `pustak:tab-switch-end:${from}->${to}`;
+  const measureName = `pustak:tab-switch:${from}->${to}`;
+  try {
+    performance.mark(endMark);
+    let durationMs = 0;
+    if (typeof performance.measure === 'function') {
+      const m = performance.measure(measureName, startMark, endMark);
+      durationMs = Math.max(0, Math.round(m.duration));
+    }
+    performance.clearMarks?.(startMark);
+    performance.clearMarks?.(endMark);
+    performance.clearMeasures?.(measureName);
+    logger.info('perf', 'TAB_SWITCH', `Tab switch ${from} → ${to} (${durationMs} ms)`, {
+      from,
+      to,
+      durationMs,
+    });
+    return durationMs;
+  } catch {
+    return null;
+  }
+}
+
 export function getCapturedPerfMetrics(): {
   mainChunkBytes: number | null;
   mainChunkKb: number | null;

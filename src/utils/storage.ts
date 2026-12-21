@@ -176,6 +176,9 @@ function mergeListsByNewerId<T extends LifecycleItem>(stored: T[], incoming: T[]
       map.set(item.id, item);
       continue;
     }
+    if (existing === item) {
+      continue;
+    }
     const existingPurged = toTimestampMs(existing.purgedAt);
     const incomingPurged = toTimestampMs(item.purgedAt);
     if (existingPurged > 0 || incomingPurged > 0) {
@@ -273,7 +276,7 @@ function formatWriteError(label: string, err: unknown): string {
 type PersistedEntry<T extends LifecycleItem> = {
   item: T;
   lifecycleKey: string;
-  serialized: string;
+  serialized: string | null;
 };
 
 interface PendingStoreWrite<T extends LifecycleItem> {
@@ -349,11 +352,14 @@ function getLifecycleKey(item: LifecycleItem): string {
   return `${toTimestampMs(item.updatedAt)}:${toTimestampMs(item.deletedAt)}:${toTimestampMs(item.purgedAt)}`;
 }
 
-function makePersistedEntry<T extends LifecycleItem>(item: T): PersistedEntry<T> {
+function makePersistedEntry<T extends LifecycleItem>(
+  item: T,
+  precomputedSerialized: string | null = null
+): PersistedEntry<T> {
   return {
     item,
     lifecycleKey: getLifecycleKey(item),
-    serialized: JSON.stringify(item),
+    serialized: precomputedSerialized,
   };
 }
 
@@ -362,9 +368,11 @@ function hydratePersistedMap<T extends LifecycleItem>(
   items: T[]
 ): void {
   map.clear();
-  for (const item of items) {
+  for (let i = 0; i < items.length; i += 1) {
+    const item = items[i];
     if (item && typeof item.id === 'string' && item.id) {
-      map.set(item.id, makePersistedEntry(item));
+      // Lazy serialization: avoids JSON.stringify of thousands of records on cold start
+      map.set(item.id, makePersistedEntry(item, null));
     }
   }
 }
@@ -373,28 +381,49 @@ function computeRecordDiff<T extends LifecycleItem>(
   persistedMap: Map<string, PersistedEntry<T>>,
   nextList: T[],
   replaceAll: boolean
-): { changedRecords: T[]; removedIds: string[] } {
+): { changedRecords: T[]; removedIds: string[]; serializedById: Map<string, string> } {
   const changedRecords: T[] = [];
-  const nextIds = new Set<string>();
-  for (const item of nextList) {
+  const serializedById = new Map<string, string>();
+  const nextIds = replaceAll ? new Set<string>() : null;
+
+  for (let i = 0; i < nextList.length; i += 1) {
+    const item = nextList[i];
     if (!item || typeof item.id !== 'string' || !item.id) continue;
-    nextIds.add(item.id);
+    if (nextIds) nextIds.add(item.id);
     const prev = persistedMap.get(item.id);
+    if (prev && prev.item === item) {
+      const lifecycleKey = getLifecycleKey(item);
+      if (prev.lifecycleKey === lifecycleKey) {
+        continue;
+      }
+    }
     const lifecycleKey = getLifecycleKey(item);
     const serialized = JSON.stringify(item);
-    if (!prev || prev.lifecycleKey !== lifecycleKey || prev.serialized !== serialized) {
+    if (!prev || prev.lifecycleKey !== lifecycleKey) {
       changedRecords.push(item);
+      serializedById.set(item.id, serialized);
+      continue;
+    }
+    if (prev.serialized === null) {
+      prev.serialized = JSON.stringify(prev.item);
+    }
+    if (prev.serialized !== serialized) {
+      changedRecords.push(item);
+      serializedById.set(item.id, serialized);
+    } else {
+      // Update reference so future saves hit the O(1) short-circuit
+      prev.item = item;
     }
   }
   const removedIds: string[] = [];
-  if (replaceAll) {
+  if (nextIds) {
     for (const id of persistedMap.keys()) {
       if (!nextIds.has(id)) {
         removedIds.push(id);
       }
     }
   }
-  return { changedRecords, removedIds };
+  return { changedRecords, removedIds, serializedById };
 }
 
 function broadcastStoreChanges<T extends LifecycleItem>(
@@ -494,7 +523,11 @@ async function flushStoreToIdbUnlocked<T extends LifecycleItem>(
     await createPreChangeSafetySnapshotUnlocked(options.reason || `replace_${label}`);
   }
 
-  let { changedRecords, removedIds } = computeRecordDiff(snapMap, targetList, Boolean(options?.replaceAll));
+  let { changedRecords, removedIds, serializedById } = computeRecordDiff(
+    snapMap,
+    targetList,
+    Boolean(options?.replaceAll)
+  );
   if (changedRecords.length === 0 && removedIds.length === 0) {
     return targetList;
   }
@@ -517,7 +550,9 @@ async function flushStoreToIdbUnlocked<T extends LifecycleItem>(
       (libraryCache as Record<LibraryStoreName, any>)[store] = targetList;
       changedRecords = resolved.filter((rec) => {
         const live = liveMap.get(rec.id);
-        return !live || JSON.stringify(live) !== JSON.stringify(rec);
+        const recJson = serializedById.get(rec.id) ?? JSON.stringify(rec);
+        serializedById.set(rec.id, recJson);
+        return !live || JSON.stringify(live) !== recJson;
       });
     }
   }
@@ -532,7 +567,8 @@ async function flushStoreToIdbUnlocked<T extends LifecycleItem>(
     const readBackMap = await libraryDb.idbGetRecordsByIds<T>(store, writtenIds);
     for (const rec of changedRecords) {
       const readBack = readBackMap.get(rec.id);
-      if (!readBack || JSON.stringify(readBack).length !== JSON.stringify(rec).length) {
+      const recJson = serializedById.get(rec.id) ?? JSON.stringify(rec);
+      if (!readBack || JSON.stringify(readBack).length !== recJson.length) {
         return false;
       }
     }
@@ -585,7 +621,7 @@ async function flushStoreToIdbUnlocked<T extends LifecycleItem>(
     }
 
     for (const rec of changedRecords) {
-      snapMap.set(rec.id, makePersistedEntry(rec));
+      snapMap.set(rec.id, makePersistedEntry(rec, serializedById.get(rec.id) ?? null));
     }
     for (const id of removedIds) {
       snapMap.delete(id);
@@ -655,11 +691,13 @@ function enqueueIdbStoreSave<T extends LifecycleItem>(
   store: LibraryStoreName,
   incoming: T[],
   label: string,
-  options?: SaveListOptions
+  options?: SaveListOptions,
+  alreadyNormalized = false
 ): Promise<T[]> {
-  const currentCache = ((libraryCache[store] as unknown as T[] | null) ?? []).slice();
-  const normalizedIncoming =
-    store === 'books'
+  const currentCache = (libraryCache[store] as unknown as T[] | null) ?? [];
+  const normalizedIncoming = alreadyNormalized
+    ? incoming
+    : store === 'books'
       ? (dedupeBooksById(incoming as unknown as Book[]) as unknown as T[])
       : mergeListsByNewerId([], incoming);
   const protectedIncoming =
@@ -1979,7 +2017,7 @@ export function loadBooks(): Book[] {
 export function saveBooks(books: Book[], options?: SaveListOptions): Promise<Book[]> {
   const normalized = dedupeBooksById(books);
   if (libraryBackend === 'indexeddb') {
-    return enqueueIdbStoreSave('books', normalized, 'books', options);
+    return enqueueIdbStoreSave('books', normalized, 'books', options, true);
   }
   return withLibraryWriteLock(() =>
     saveVerifiedListUnlocked(STORAGE_KEYS.BOOKS, normalized, 'books', options)

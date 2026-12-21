@@ -54,6 +54,61 @@ export function isAlphaSortDescending(sortBy: string): boolean {
   return sortBy === 'title_desc' || sortBy === 'z_to_a' || sortBy === 'author_desc';
 }
 
+const ALPHA_COLLATOR = new Intl.Collator(undefined, {
+  numeric: true,
+  sensitivity: 'base',
+});
+const ALPHA_KEY_CACHE_MAX = 8_000;
+const ALPHA_KEY_CACHE = new Map<string, { key: string; bucket: AlphaBucket; rank: number }>();
+
+function getCachedAlphaMeta(
+  raw: string | null | undefined,
+  field: AlphaSortField
+): { key: string; bucket: AlphaBucket; rank: number } {
+  const safeRaw = raw || '';
+  if (!safeRaw) {
+    return { key: '', bucket: '#', rank: BUCKET_RANK['#'] };
+  }
+  const cacheKey = `${field === 'title' ? 't' : 'a'}:${safeRaw}`;
+  const hit = ALPHA_KEY_CACHE.get(cacheKey);
+  if (hit) return hit;
+
+  // Remove leading punctuation/quotes/dashes before checking for English articles
+  let cleaned = safeRaw.trim().replace(LEADING_PUNCT_RE, '');
+  let key = '';
+  if (cleaned) {
+    // Strip leading English articles BEFORE accent folding so e.g. French "À la recherche" stays under "A"
+    if (field === 'title') {
+      const withoutArticle = cleaned.replace(LEADING_ARTICLE_RE, '');
+      if (withoutArticle.length > 0 && withoutArticle !== cleaned) {
+        cleaned = withoutArticle.replace(LEADING_PUNCT_RE, '') || withoutArticle;
+      }
+    }
+    key = cleaned
+      .normalize('NFD')
+      .replace(COMBINING_MARKS_RE, '')
+      .toLowerCase()
+      .trim();
+  }
+
+  const firstChar = key ? key.charAt(0) : '';
+  const bucket: AlphaBucket =
+    firstChar && ASCII_LETTER_RE.test(firstChar) ? (firstChar.toUpperCase() as AlphaBucket) : '#';
+  const meta = { key, bucket, rank: BUCKET_RANK[bucket] };
+
+  if (ALPHA_KEY_CACHE.size >= ALPHA_KEY_CACHE_MAX) {
+    // Evict oldest chunk to keep memory strictly bounded
+    let dropped = 0;
+    for (const k of ALPHA_KEY_CACHE.keys()) {
+      ALPHA_KEY_CACHE.delete(k);
+      dropped += 1;
+      if (dropped >= 1000) break;
+    }
+  }
+  ALPHA_KEY_CACHE.set(cacheKey, meta);
+  return meta;
+}
+
 /**
  * Normalizes a title or author into a lowercase, accent-folded sort key
  * with leading punctuation removed (and leading "The/A/An" stripped for titles).
@@ -62,25 +117,7 @@ export function getNormalizedAlphaSortKey(
   raw: string | null | undefined,
   field: AlphaSortField = 'title'
 ): string {
-  if (!raw) return '';
-
-  // Remove leading punctuation/quotes/dashes before checking for English articles
-  let cleaned = raw.trim().replace(LEADING_PUNCT_RE, '');
-  if (!cleaned) return '';
-
-  // Strip leading English articles BEFORE accent folding so e.g. French "À la recherche" stays under "A"
-  if (field === 'title') {
-    const withoutArticle = cleaned.replace(LEADING_ARTICLE_RE, '');
-    if (withoutArticle.length > 0 && withoutArticle !== cleaned) {
-      cleaned = withoutArticle.replace(LEADING_PUNCT_RE, '') || withoutArticle;
-    }
-  }
-
-  return cleaned
-    .normalize('NFD')
-    .replace(COMBINING_MARKS_RE, '')
-    .toLowerCase()
-    .trim();
+  return getCachedAlphaMeta(raw, field).key;
 }
 
 /**
@@ -90,13 +127,7 @@ export function getAlphaBucket(
   raw: string | null | undefined,
   field: AlphaSortField = 'title'
 ): AlphaBucket {
-  const key = getNormalizedAlphaSortKey(raw, field);
-  if (!key) return '#';
-  const firstChar = key.charAt(0);
-  if (ASCII_LETTER_RE.test(firstChar)) {
-    return firstChar.toUpperCase() as AlphaBucket;
-  }
-  return '#';
+  return getCachedAlphaMeta(raw, field).bucket;
 }
 
 /**
@@ -109,29 +140,53 @@ export function compareAlphaStrings(
   field: AlphaSortField = 'title',
   descending = false
 ): number {
-  const keyA = getNormalizedAlphaSortKey(rawA, field);
-  const keyB = getNormalizedAlphaSortKey(rawB, field);
-  const bucketA = getAlphaBucket(rawA, field);
-  const bucketB = getAlphaBucket(rawB, field);
+  const metaA = getCachedAlphaMeta(rawA, field);
+  const metaB = getCachedAlphaMeta(rawB, field);
 
-  const rankDiff = BUCKET_RANK[bucketA] - BUCKET_RANK[bucketB];
+  const rankDiff = metaA.rank - metaB.rank;
   if (rankDiff !== 0) {
     return descending ? -rankDiff : rankDiff;
   }
 
-  const keyDiff = keyA.localeCompare(keyB, undefined, {
-    numeric: true,
-    sensitivity: 'base',
-  });
+  const keyDiff = ALPHA_COLLATOR.compare(metaA.key, metaB.key);
   if (keyDiff !== 0) {
     return descending ? -keyDiff : keyDiff;
   }
 
-  const rawDiff = (rawA || '').localeCompare(rawB || '', undefined, {
-    numeric: true,
-    sensitivity: 'base',
-  });
+  const rawDiff = ALPHA_COLLATOR.compare(rawA || '', rawB || '');
   return descending ? -rawDiff : rawDiff;
+}
+
+/**
+ * Schwartzian-transform sort for large lists: resolves normalized sort metadata
+ * once per item instead of on every O(N log N) comparator call.
+ */
+export function sortByAlphaField<T>(
+  items: readonly T[],
+  getValue: (item: T) => string | null | undefined,
+  field: AlphaSortField = 'title',
+  descending = false
+): T[] {
+  const decorated = new Array<{ item: T; key: string; rank: number; raw: string }>(items.length);
+  for (let i = 0; i < items.length; i += 1) {
+    const item = items[i];
+    const raw = getValue(item) || '';
+    const meta = getCachedAlphaMeta(raw, field);
+    decorated[i] = { item, key: meta.key, rank: meta.rank, raw };
+  }
+  const dir = descending ? -1 : 1;
+  decorated.sort((a, b) => {
+    const rankDiff = a.rank - b.rank;
+    if (rankDiff !== 0) return rankDiff * dir;
+    const keyDiff = a.key === b.key ? 0 : a.key < b.key ? -1 : 1;
+    if (keyDiff !== 0) return keyDiff * dir;
+    return ALPHA_COLLATOR.compare(a.raw, b.raw) * dir;
+  });
+  const out = new Array<T>(decorated.length);
+  for (let i = 0; i < decorated.length; i += 1) {
+    out[i] = decorated[i].item;
+  }
+  return out;
 }
 
 export interface AlphaIndexResult {

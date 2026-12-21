@@ -111,18 +111,9 @@ export async function runLightStartupHealthCheck(): Promise<StartupLightHealthRe
   let rawBooks: Array<{ id?: string }> = [];
   let rawShelves: Array<{ id?: string }> = [];
   const backend = getLibraryBackend();
-  if (backend === 'indexeddb' && libraryDb.isLibraryIdbAvailable()) {
-    try {
-      const [idbBooks, idbShelves] = await Promise.all([
-        libraryDb.idbGetAllRecords<{ id?: string }>('books'),
-        libraryDb.idbGetAllRecords<{ id?: string }>('shelves'),
-      ]);
-      rawBooks = idbBooks;
-      rawShelves = idbShelves;
-    } catch {
-      rawBooks = loadBooks();
-      rawShelves = loadShelves();
-    }
+  if (backend === 'indexeddb') {
+    rawBooks = loadBooks();
+    rawShelves = loadShelves();
   } else if (typeof localStorage !== 'undefined') {
     const parseRaw = (key: string): Array<{ id?: string }> => {
       try {

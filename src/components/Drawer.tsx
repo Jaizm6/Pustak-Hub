@@ -32,6 +32,39 @@ export function getDrawerOpenSwipeMaxX(viewportWidth: number): number {
   return Math.min(Math.max(220, Math.round(viewportWidth * 0.6)), 420);
 }
 
+/**
+ * Pure gesture gate deciding whether Drawer should claim a move event.
+ * Inside an open panel, horizontal close-swipes must be clearly horizontal (`maxSlope = 0.45`)
+ * so normal vertical & diagonal scrolling of the sidebar is never intercepted.
+ */
+export function shouldDrawerCaptureMove(params: {
+  dx: number;
+  dy: number;
+  startedFromEdge: boolean;
+  startedFromClosed: boolean;
+  onStackedDeck: boolean;
+}): 'wait' | 'capture' | 'ignore' {
+  const absDx = Math.abs(params.dx);
+  const absDy = Math.abs(params.dy);
+  const axisLockPx = params.startedFromEdge ? EDGE_AXIS_LOCK_PX : INNER_AXIS_LOCK_PX;
+  if (absDx < axisLockPx && absDy < axisLockPx) return 'wait';
+
+  const maxSlope = params.startedFromEdge
+    ? 1.35
+    : params.startedFromClosed
+      ? 0.72
+      : params.onStackedDeck
+        ? 0.5
+        : 0.45;
+
+  if (absDy > absDx * maxSlope) return 'ignore';
+  if (params.startedFromClosed && params.dx <= -axisLockPx) return 'ignore';
+  if (params.startedFromClosed && params.dx <= 0) return 'wait';
+  if (!params.startedFromClosed && params.dx >= axisLockPx) return 'ignore';
+  if (!params.startedFromClosed && params.dx >= 0) return 'wait';
+  return 'capture';
+}
+
 export interface DrawerProps {
   isOpen: boolean;
   onOpenChange: (open: boolean) => void;
@@ -572,44 +605,22 @@ export const Drawer: React.FC<DrawerProps> = ({
       if (!candidate || candidate.source !== params.source || candidate.id !== params.id) return;
       const dx = params.clientX - candidate.startX;
       const dy = params.clientY - candidate.startY;
-      const absDx = Math.abs(dx);
-      const absDy = Math.abs(dy);
       const now = performance.now();
 
       if (!candidate.locked) {
-        const axisLockPx = candidate.startedFromEdge ? EDGE_AXIS_LOCK_PX : INNER_AXIS_LOCK_PX;
-        if (absDx < axisLockPx && absDy < axisLockPx) return;
-        // Edge drags allow a forgiving diagonal thumb arc; inner-screen drags require
-        // clear horizontal intent so vertical scrolling stays untouched; stacked decks
-        // use exact 45-degree split matching lockDeckAxis (|dx| > |dy|).
         const onStackedDeck =
           params.target instanceof Element &&
           Boolean(params.target.closest('[data-stacked-deck="true"]'));
-        const maxSlope = candidate.startedFromEdge
-          ? 1.35
-          : candidate.startedFromClosed
-            ? 0.72
-            : onStackedDeck
-              ? 0.99
-              : 1.1;
-        if (absDy > absDx * maxSlope) {
+        const decision = shouldDrawerCaptureMove({
+          dx,
+          dy,
+          startedFromEdge: candidate.startedFromEdge,
+          startedFromClosed: candidate.startedFromClosed,
+          onStackedDeck,
+        });
+        if (decision === 'wait') return;
+        if (decision === 'ignore') {
           candidate = null;
-          return;
-        }
-        const curPhase = stateRef.current.phase;
-        const curOpen = curPhase === 'open' || curPhase === 'opening';
-        if (candidate.startedFromClosed && dx <= -axisLockPx) {
-          candidate = null;
-          return;
-        }
-        if (candidate.startedFromClosed && dx <= 0) {
-          return;
-        }
-        if (curOpen && !candidate.startedFromClosed && dx >= axisLockPx) {
-          candidate = null;
-          return;
-        }
-        if (curOpen && !candidate.startedFromClosed && dx >= 0) {
           return;
         }
         if (hasHorizontalScrollableAncestor(params.target, dx)) {
@@ -849,7 +860,7 @@ export const Drawer: React.FC<DrawerProps> = ({
         data-drawer-sidebar="true"
         data-pinned="true"
         aria-label={ariaLabel}
-        className={`w-[272px] shrink-0 h-full bg-[var(--bg)] border-r border-[var(--border)] flex flex-col select-none overscroll-contain outline-none pt-[env(safe-area-inset-top,0px)] pl-[env(safe-area-inset-left,0px)] ${panelClassName}`}
+        className={`w-[272px] shrink-0 h-full min-h-0 overflow-hidden bg-[var(--bg)] border-r border-[var(--border)] flex flex-col select-none overscroll-contain outline-none pt-[env(safe-area-inset-top,0px)] pl-[env(safe-area-inset-left,0px)] ${panelClassName}`}
       >
         {children}
       </aside>
@@ -887,7 +898,7 @@ export const Drawer: React.FC<DrawerProps> = ({
         aria-label={ariaLabel}
         aria-hidden={!isOpen}
         tabIndex={-1}
-        className={`fixed inset-y-0 left-0 z-[80] w-[294px] sm:w-[310px] bg-[var(--bg)] border-r border-[var(--border)] flex flex-col select-none touch-pan-y overscroll-contain outline-none will-change-transform ${panelClassName}`}
+        className={`fixed inset-y-0 left-0 z-[80] h-full max-h-[100dvh] w-[294px] sm:w-[310px] min-h-0 overflow-hidden bg-[var(--bg)] border-r border-[var(--border)] flex flex-col select-none touch-pan-y overscroll-contain outline-none will-change-transform ${panelClassName}`}
       >
         {children}
       </aside>

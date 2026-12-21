@@ -1,6 +1,7 @@
 import React, { useCallback, useMemo, useRef, useState } from 'react';
 import {
   BookOpen,
+  CheckCircle2,
   ChevronLeft,
   ChevronRight,
   Compass,
@@ -20,6 +21,7 @@ import { applyProgressUndo, getBookProgressPercent, updateBookProgress } from '.
 import {
   buildDashboardSnapshot,
   estimateFinishDate,
+  getBookDisplayFinishDate,
   getBookPrimaryLink,
 } from '../utils/dashboardSelectors';
 import type { DashboardCardId, DashboardSettings } from '../utils/dashboardSettings';
@@ -40,7 +42,7 @@ export interface DashboardViewProps {
   onUpdateBook: (updated: Book) => void;
   onOpenGoalsModal: () => void;
   onOpenInsightsModal: () => void;
-  onSeeAllReading: () => void;
+  onSeeAllCompleted: () => void;
   showToast: ShowToastFn;
 }
 
@@ -59,12 +61,14 @@ const MiniCover: React.FC<{
   const { src: coverSrc } = useBookCover(book);
   return (
     <div
-      className={`${className} rounded-[8px] overflow-hidden bg-[var(--surface3)] border border-[var(--border)]/60 shrink-0 flex items-center justify-center`}
+      className={`${className} aspect-[5/7] rounded-[8px] overflow-hidden bg-[var(--surface3)] border border-[var(--border)]/60 shrink-0 flex items-center justify-center`}
     >
       {coverSrc ? (
         <img
           src={coverSrc}
           alt={book.title}
+          width={86}
+          height={120}
           loading="lazy"
           decoding="async"
           className="w-full h-full object-cover"
@@ -109,7 +113,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   onUpdateBook,
   onOpenGoalsModal,
   onOpenInsightsModal,
-  onSeeAllReading,
+  onSeeAllCompleted,
   showToast,
 }) => {
   const activityState = useReadingActivityState();
@@ -755,19 +759,20 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         );
       }
 
-      case 'continue_reading': {
-        const list = snapshot.currentlyReading.slice(0, 6);
+      case 'recently_completed': {
+        const list = snapshot.recentlyCompleted;
+        const currentYear = Number(snapshot.todayKey.slice(0, 4));
         return (
           <CardShell
             key={cardId}
             testId={cardId}
-            title="Continue Reading"
-            icon={<BookOpen className="w-4 h-4" />}
+            title="Recently Completed"
+            icon={<CheckCircle2 className="w-4 h-4" />}
             rightSlot={
-              snapshot.currentlyReading.length > 0 ? (
+              list.length > 0 ? (
                 <button
                   type="button"
-                  onClick={onSeeAllReading}
+                  onClick={onSeeAllCompleted}
                   className="m3-press min-h-[36px] px-2 rounded-lg text-[11px] font-semibold text-[var(--amber)] hover:bg-[var(--surface2)] cursor-pointer"
                 >
                   See all
@@ -777,12 +782,12 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           >
             {list.length === 0 ? (
               <p className="py-3 text-[12px] text-[var(--text3)]">
-                Books you mark as Reading will appear here sorted by latest update.
+                No finished books yet
               </p>
             ) : (
               <div className="divide-y divide-[var(--border)]/60">
                 {list.map((book) => {
-                  const pct = getBookProgressPercent(book);
+                  const finishedLabel = getBookDisplayFinishDate(book, currentYear);
                   return (
                     <button
                       key={book.id}
@@ -791,21 +796,20 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                       className="m3-press w-full min-h-[54px] py-2 flex items-center gap-2.5 text-left cursor-pointer"
                     >
                       <MiniCover book={book} className="w-9 h-[50px]" />
-                      <div className="min-w-0 flex-1 space-y-1">
+                      <div className="min-w-0 flex-1 space-y-0.5">
                         <div className="flex items-center justify-between gap-2">
                           <span className="text-[13px] font-bold text-[var(--text)] truncate">
                             {book.title}
                           </span>
-                          <span className="text-[11px] font-mono text-[var(--text3)] shrink-0 tabular-nums">
-                            {pct}%
-                          </span>
+                          {finishedLabel && (
+                            <span className="text-[11px] font-mono text-[var(--text3)] shrink-0 tabular-nums">
+                              {finishedLabel}
+                            </span>
+                          )}
                         </div>
-                        <div className="h-1.5 w-full rounded-full bg-[var(--surface3)] overflow-hidden">
-                          <div
-                            className="h-full w-full origin-left rounded-full bg-[var(--amber)]"
-                            style={{ transform: `scaleX(${toProgressScale(pct)})` }}
-                          />
-                        </div>
+                        <p className="text-[11px] text-[var(--text3)] truncate">
+                          {book.author || 'Unknown author'}
+                        </p>
                       </div>
                     </button>
                   );
