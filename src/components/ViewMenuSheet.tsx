@@ -1,107 +1,176 @@
-import React from 'react';
+import React, { useEffect, useLayoutEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Check, LayoutGrid, Library, List, Users, X } from 'lucide-react';
+import { Check, LayoutGrid, List } from 'lucide-react';
 import type { LibraryViewMode } from './Topbar';
-import { BottomSheet } from './BottomSheet';
-import { preloadAuthorSeriesHubsView } from '../utils/preloadChunks';
+
+export interface ViewMenuOption {
+  id: 'grid' | 'list';
+  label: string;
+  icon: React.ComponentType<{ className?: string }>;
+}
+
+export const LIBRARY_VIEW_OPTIONS: readonly ViewMenuOption[] = [
+  { id: 'grid', label: 'Poster', icon: LayoutGrid },
+  { id: 'list', label: 'List', icon: List },
+] as const;
 
 interface ViewMenuSheetProps {
   isOpen: boolean;
   viewMode: LibraryViewMode;
-  onSelectViewMode: (mode: LibraryViewMode) => void;
+  anchorRef?: React.RefObject<HTMLElement | null>;
+  onSelectViewMode: (mode: 'grid' | 'list') => void;
   onClose: () => void;
 }
 
-const VIEW_OPTIONS: Array<{
-  id: Exclude<LibraryViewMode, 'dashboard'>;
-  label: string;
-  description: string;
-  icon: React.ComponentType<{ className?: string }>;
-}> = [
-  { id: 'shelves', label: 'Shelves', description: 'Grouped wooden reading shelves', icon: Library },
-  { id: 'grid', label: 'Poster', description: 'Compact 5:7 cover grid', icon: LayoutGrid },
-  { id: 'list', label: 'List', description: 'Dense rows with status & progress', icon: List },
-  { id: 'hubs', label: 'Hubs', description: 'Grouped by author & series', icon: Users },
-];
+const DROPDOWN_WIDTH = 152;
+const ESTIMATED_HEIGHT = 104;
+const VIEWPORT_MARGIN = 8;
 
+/**
+ * Compact anchored dropdown (portal to document.body, ~150px wide, no dim overlay,
+ * NOT a bottom sheet). Only exposes Poster & List for the Library page.
+ * Opens downward when space allows, otherwise flips upward.
+ * Closes on selection, outside tap, browser back, or Escape.
+ */
 export const ViewMenuSheet: React.FC<ViewMenuSheetProps> = ({
   isOpen,
   viewMode,
+  anchorRef,
   onSelectViewMode,
   onClose,
 }) => {
-  if (!isOpen || typeof document === 'undefined') return null;
+  const [coords, setCoords] = useState<{
+    top?: number;
+    bottom?: number;
+    right: number;
+    openUp: boolean;
+  } | null>(null);
+
+  useLayoutEffect(() => {
+    if (!isOpen || typeof window === 'undefined') {
+      setCoords(null);
+      return;
+    }
+    const updatePosition = () => {
+      const anchor = anchorRef?.current;
+      if (!anchor) {
+        setCoords({ top: 112, right: 12, openUp: false });
+        return;
+      }
+      const rect = anchor.getBoundingClientRect();
+      const vw = window.innerWidth;
+      const vh = window.innerHeight;
+      const spaceBelow = vh - rect.bottom - VIEWPORT_MARGIN;
+      const openUp = spaceBelow < ESTIMATED_HEIGHT && rect.top - VIEWPORT_MARGIN >= ESTIMATED_HEIGHT;
+      const right = Math.max(VIEWPORT_MARGIN, Math.round(vw - rect.right));
+
+      if (openUp) {
+        setCoords({
+          bottom: Math.max(VIEWPORT_MARGIN, Math.round(vh - rect.top + 6)),
+          right,
+          openUp: true,
+        });
+      } else {
+        setCoords({
+          top: Math.max(VIEWPORT_MARGIN, Math.round(rect.bottom + 6)),
+          right,
+          openUp: false,
+        });
+      }
+    };
+
+    updatePosition();
+    window.addEventListener('resize', updatePosition);
+    window.addEventListener('scroll', updatePosition, true);
+    return () => {
+      window.removeEventListener('resize', updatePosition);
+      window.removeEventListener('scroll', updatePosition, true);
+    };
+  }, [isOpen, anchorRef]);
+
+  useEffect(() => {
+    if (!isOpen || typeof window === 'undefined') return;
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onClose();
+      }
+    };
+
+    const handlePopState = () => {
+      onClose();
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    window.addEventListener('popstate', handlePopState);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('popstate', handlePopState);
+    };
+  }, [isOpen, onClose]);
+
+  if (!isOpen || typeof document === 'undefined' || !coords) return null;
 
   return createPortal(
-    <BottomSheet
-      onClose={onClose}
-      ariaLabel="Choose library view"
-      zIndexClassName="z-[140]"
-      maxWidthClassName="max-w-md"
-      dataAttr={{ 'data-view-menu-sheet': 'true' }}
-    >
+    <>
+      {/* Transparent click-outside layer (no dim overlay) */}
       <div
-        role="dialog"
-        aria-modal="true"
+        aria-hidden="true"
+        data-view-dropdown-backdrop="true"
+        className="fixed inset-0 z-[139] bg-transparent"
+        onMouseDown={(e) => {
+          e.preventDefault();
+          onClose();
+        }}
+        onTouchStart={() => {
+          onClose();
+        }}
+      />
+      <div
+        role="menu"
         aria-label="Library view"
-        className="bg-[var(--surface)] border-t sm:border border-[var(--border)] rounded-t-[24px] sm:rounded-[24px] shadow-2xl overflow-hidden"
+        data-view-menu-dropdown="true"
+        data-open-up={coords.openUp ? 'true' : 'false'}
+        style={{
+          position: 'fixed',
+          top: coords.top,
+          bottom: coords.bottom,
+          right: coords.right,
+          width: `${DROPDOWN_WIDTH}px`,
+          transformOrigin: coords.openUp ? 'bottom right' : 'top right',
+        }}
+        className="view-dropdown-panel z-[140] rounded-[14px] bg-[var(--surface)] border border-[var(--border)] shadow-[0_12px_32px_rgba(0,0,0,0.28)] p-1.5"
       >
-        <div className="px-4 py-3 border-b border-[var(--border)] flex items-center justify-between gap-2">
-          <h2 className="font-serif-title font-bold text-[15px] text-[var(--text)]">Library view</h2>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close view menu"
-            className="m3-press min-w-[44px] min-h-[44px] w-11 h-11 -mr-2 rounded-full text-[var(--text2)] hover:bg-[var(--surface2)] flex items-center justify-center cursor-pointer"
-          >
-            <X className="w-4 h-4" />
-          </button>
-        </div>
-        <div className="p-2.5 space-y-1">
-          {VIEW_OPTIONS.map((opt) => {
-            const Icon = opt.icon;
-            const active = viewMode === opt.id;
-            return (
-              <button
-                key={opt.id}
-                type="button"
-                aria-pressed={active}
-                onPointerDown={() => {
-                  if (opt.id === 'hubs') void preloadAuthorSeriesHubsView();
-                }}
-                onTouchStart={() => {
-                  if (opt.id === 'hubs') void preloadAuthorSeriesHubsView();
-                }}
-                onClick={() => {
-                  onSelectViewMode(opt.id);
-                  onClose();
-                }}
-                className={`m3-press w-full min-h-[48px] px-3 py-2 rounded-[14px] flex items-center justify-between gap-3 text-left cursor-pointer border ${
-                  active
-                    ? 'bg-[var(--surface2)] border-[var(--amber)]/50 text-[var(--amber)]'
-                    : 'bg-transparent border-transparent hover:bg-[var(--surface2)] text-[var(--text)]'
-                }`}
-              >
-                <span className="flex items-center gap-3 min-w-0">
-                  <span
-                    className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
-                      active ? 'bg-[var(--amber)]/15 text-[var(--amber)]' : 'bg-[var(--surface2)] text-[var(--text2)]'
-                    }`}
-                  >
-                    <Icon className="w-4 h-4" />
-                  </span>
-                  <span className="min-w-0">
-                    <span className="block text-[13px] font-bold leading-tight">{opt.label}</span>
-                    <span className="block text-[11px] text-[var(--text3)] truncate">{opt.description}</span>
-                  </span>
-                </span>
-                {active && <Check className="w-4 h-4 text-[var(--amber)] shrink-0" />}
-              </button>
-            );
-          })}
-        </div>
+        {LIBRARY_VIEW_OPTIONS.map((opt) => {
+          const Icon = opt.icon;
+          const active = viewMode === opt.id;
+          return (
+            <button
+              key={opt.id}
+              type="button"
+              role="menuitemradio"
+              aria-checked={active}
+              onClick={() => {
+                onSelectViewMode(opt.id);
+                onClose();
+              }}
+              className={`m3-press w-full min-h-[42px] px-2.5 py-2 rounded-[10px] flex items-center justify-between gap-2 text-left cursor-pointer ${
+                active
+                  ? 'bg-[var(--surface2)] text-[var(--amber)]'
+                  : 'text-[var(--text)] hover:bg-[var(--surface2)]'
+              }`}
+            >
+              <span className="flex items-center gap-2 min-w-0">
+                <Icon className="w-4 h-4 shrink-0" />
+                <span className="text-[13px] font-semibold truncate">{opt.label}</span>
+              </span>
+              {active && <Check className="w-4 h-4 text-[var(--amber)] shrink-0" />}
+            </button>
+          );
+        })}
       </div>
-    </BottomSheet>,
+    </>,
     document.body
   );
 };

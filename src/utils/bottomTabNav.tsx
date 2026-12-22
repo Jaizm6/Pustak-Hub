@@ -4,12 +4,20 @@ import { MOTION_DURATION, resolveMotionConfig } from './motion';
 import { markTabSwitchStart, recordTabSwitchEnd } from './diagnosticsCapture';
 
 export type WorkspacePage = 'library' | 'vocab' | 'quotes' | 'curated' | 'genres' | 'bin';
-export type BottomTabId = 'dashboard' | 'library' | 'vocab' | 'curated' | 'genres';
-export type LegacyBottomTabId = 'all' | 'reading';
+export type BottomTabId = 'dashboard' | 'library' | 'shelves' | 'hubs' | 'vocab';
+export type LegacyBottomTabId = 'all' | 'reading' | 'curated' | 'genre' | 'genres';
 
 export interface MigratedBottomTab {
-  tab: BottomTabId;
+  tab: BottomTabId | 'curated' | 'genres';
+  page: WorkspacePage;
+  viewMode?: 'dashboard' | 'shelves' | 'hubs' | 'grid' | 'list';
   filter?: string;
+}
+
+export interface MigratedLibraryViewMode {
+  page: 'library';
+  viewMode: 'dashboard' | 'shelves' | 'hubs' | 'grid' | 'list';
+  libraryDisplayMode: 'grid' | 'list';
 }
 
 export interface LibraryNavFlags {
@@ -51,71 +59,123 @@ export function resolveSynchronousLibraryNav<TViewMode extends string>(
 export const BOTTOM_TAB_ORDER: readonly BottomTabId[] = [
   'dashboard',
   'library',
+  'shelves',
+  'hubs',
   'vocab',
-  'curated',
-  'genres',
 ] as const;
 
 /**
  * Computes the active slot index (0..4) for the icon-only bottom bar sliding pill:
- * 0 = Dashboard, 1 = Library, 2 = Cards/Vocab, 3 = Curated, 4 = Genre, -1 = none.
+ * 0 = Dashboard, 1 = Library, 2 = Shelves, 3 = Hubs, 4 = Cards/Vocab, -1 = none.
+ * Curated, Genre, Quotes, and Bin intentionally return -1 (no bottom bar highlight).
  */
 export function getActiveBottomTabIndex(params: {
   activePage: WorkspacePage;
   currentViewMode: string;
-  currentFilter: string;
+  currentFilter?: string;
   hasVocabAction?: boolean;
 }): number {
-  const { activePage, currentViewMode, currentFilter, hasVocabAction = true } = params;
-  if (activePage === 'library' && currentViewMode === 'dashboard') return 0;
-  if (activePage === 'vocab' || (!hasVocabAction && activePage === 'library' && currentFilter === 'planned')) return 2;
-  if (activePage === 'curated' || (activePage === 'library' && currentFilter.startsWith('shelf:'))) return 3;
-  if (activePage === 'genres' || (activePage === 'library' && currentFilter.startsWith('genre:'))) return 4;
-  if (
-    activePage === 'library' &&
-    currentViewMode !== 'dashboard' &&
-    !currentFilter.startsWith('shelf:') &&
-    !currentFilter.startsWith('genre:')
-  ) {
-    return 1;
-  }
+  const { activePage, currentViewMode } = params;
+  if (activePage === 'vocab') return 4;
+  if (activePage !== 'library') return -1;
+  if (currentViewMode === 'dashboard') return 0;
+  if (currentViewMode === 'shelves') return 2;
+  if (currentViewMode === 'hubs') return 3;
+  if (currentViewMode === 'grid' || currentViewMode === 'list') return 1;
   return -1;
 }
 
 /**
+ * Pure decision helper for tapping the Library bottom-bar button:
+ * - Always opens Library with status = 'all' and clears genre/shelf/list/search/panel filters.
+ * - Keeps sortBy and the chosen Library display mode ('grid' Poster or 'list' List).
+ * - If ALREADY on Library ('grid'/'list') with NO filters active, preserves scroll position.
+ * - Otherwise resets filters and scrolls to top.
+ */
+export function resolveLibraryTapAction(params: {
+  activePage: WorkspacePage;
+  currentViewMode: string;
+  lastLibraryDisplayMode: 'grid' | 'list';
+  currentFilter: string;
+  searchQuery: string;
+  activeFilterCount: number;
+}): {
+  targetViewMode: 'grid' | 'list';
+  shouldResetFilters: boolean;
+  shouldScrollToTop: boolean;
+} {
+  const isOnLibraryList =
+    params.activePage === 'library' &&
+    (params.currentViewMode === 'grid' || params.currentViewMode === 'list');
+  const hasFilters =
+    params.currentFilter !== 'all' ||
+    params.searchQuery.trim().length > 0 ||
+    params.activeFilterCount > 0;
+  const targetViewMode: 'grid' | 'list' = isOnLibraryList
+    ? (params.currentViewMode as 'grid' | 'list')
+    : params.lastLibraryDisplayMode === 'list'
+      ? 'list'
+      : 'grid';
+
+  if (isOnLibraryList && !hasFilters) {
+    return {
+      targetViewMode,
+      shouldResetFilters: false,
+      shouldScrollToTop: false,
+    };
+  }
+  return {
+    targetViewMode,
+    shouldResetFilters: true,
+    shouldScrollToTop: true,
+  };
+}
+
+/**
  * Safely migrates legacy bottom-tab IDs without resetting user settings:
- * - 'all' -> 'library' (keeps last used status tab)
+ * - 'all' -> 'library'
  * - 'reading' -> 'library' with status filter 'reading'
+ * - 'curated' -> opens Curated page
+ * - 'genre' / 'genres' -> opens Genre page
  */
 export function migrateLegacyBottomTabId(rawId: unknown): MigratedBottomTab {
-  if (rawId === 'all') return { tab: 'library' };
-  if (rawId === 'reading') return { tab: 'library', filter: 'reading' };
-  if (
-    rawId === 'dashboard' ||
-    rawId === 'library' ||
-    rawId === 'vocab' ||
-    rawId === 'curated' ||
-    rawId === 'genres'
-  ) {
-    return { tab: rawId };
+  if (rawId === 'all') return { tab: 'library', page: 'library' };
+  if (rawId === 'reading') return { tab: 'library', page: 'library', filter: 'reading' };
+  if (rawId === 'curated') return { tab: 'curated', page: 'curated' };
+  if (rawId === 'genre' || rawId === 'genres') return { tab: 'genres', page: 'genres' };
+  if (rawId === 'dashboard') return { tab: 'dashboard', page: 'library', viewMode: 'dashboard' };
+  if (rawId === 'shelves') return { tab: 'shelves', page: 'library', viewMode: 'shelves' };
+  if (rawId === 'hubs') return { tab: 'hubs', page: 'library', viewMode: 'hubs' };
+  if (rawId === 'vocab') return { tab: 'vocab', page: 'vocab' };
+  return { tab: 'library', page: 'library' };
+}
+
+/**
+ * Migrates old saved Library viewMode values without losing user intent:
+ * - 'shelves' -> opens Shelves page; Library's own display mode falls back to Poster ('grid')
+ * - 'hubs' -> opens Hubs page; Library's own display mode falls back to Poster ('grid')
+ * - 'dashboard' -> opens Dashboard page; Library's own display mode falls back to Poster ('grid')
+ * - 'list' -> opens Library in List mode
+ * - 'grid' / unknown -> opens Library in Poster ('grid') mode
+ */
+export function migrateLegacyLibraryViewMode(rawMode: unknown): MigratedLibraryViewMode {
+  if (rawMode === 'shelves') {
+    return { page: 'library', viewMode: 'shelves', libraryDisplayMode: 'grid' };
   }
-  return { tab: 'library' };
+  if (rawMode === 'hubs') {
+    return { page: 'library', viewMode: 'hubs', libraryDisplayMode: 'grid' };
+  }
+  if (rawMode === 'dashboard') {
+    return { page: 'library', viewMode: 'dashboard', libraryDisplayMode: 'grid' };
+  }
+  if (rawMode === 'list') {
+    return { page: 'library', viewMode: 'list', libraryDisplayMode: 'list' };
+  }
+  return { page: 'library', viewMode: 'grid', libraryDisplayMode: 'grid' };
 }
 
 export function resolvePageForBottomTab(tab: BottomTabId | LegacyBottomTabId): WorkspacePage {
-  const migrated = migrateLegacyBottomTabId(tab).tab;
-  switch (migrated) {
-    case 'vocab':
-      return 'vocab';
-    case 'curated':
-      return 'curated';
-    case 'genres':
-      return 'genres';
-    case 'dashboard':
-    case 'library':
-    default:
-      return 'library';
-  }
+  return migrateLegacyBottomTabId(tab).page;
 }
 
 export function shouldRenderHomeView(activePage: WorkspacePage): boolean {

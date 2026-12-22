@@ -528,6 +528,20 @@ blockquote.font-serif-title {
 .bottom-nav-tooltip {
   transition: opacity 150ms ease-out, transform 150ms ease-out;
 }
+@keyframes viewDropdownIn {
+  from {
+    opacity: 0;
+    transform: scale(0.94);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+.view-dropdown-panel {
+  animation: viewDropdownIn 120ms ease-out both;
+  will-change: transform, opacity;
+}
 
 /* Smooth expand/collapse without height layout animation (grid-template-rows 0fr/1fr trick) */
 .motion-collapse {
@@ -573,7 +587,8 @@ blockquote.font-serif-title {
   }
   .bottom-nav-pill,
   .bottom-nav-icon,
-  .bottom-nav-tooltip {
+  .bottom-nav-tooltip,
+  .view-dropdown-panel {
     transition: none !important;
     animation: none !important;
   }
@@ -779,7 +794,8 @@ blockquote.font-serif-title {
 }
 [data-perf="lite"] .bottom-nav-pill,
 [data-perf="lite"] .bottom-nav-icon,
-[data-perf="lite"] .bottom-nav-tooltip {
+[data-perf="lite"] .bottom-nav-tooltip,
+[data-perf="lite"] .view-dropdown-panel {
   transition: none !important;
   animation: none !important;
 }

@@ -434,19 +434,21 @@ describe('createDeckSettleController WAAPI cancellation & strict haptic gating',
     expect(html0).toContain('Quotes');
     expect(html0).toContain('Vocab');
     expect(html0).toContain('Goal 2026');
-    expect(html0).toContain('Add Book');
+    expect(html0).toContain('data-sidebar-genre-btn="true"');
     expect(html0).toContain('See all 25');
     expect(html0).toContain('Favorites · none yet');
     expect(html0).not.toContain('data-deck-variant="favorites"');
-    // New icon-only bottom bar order: Dashboard, Library, Cards, Curated, Genre
+    // New icon-only bottom bar order: Dashboard, Library, Shelves, Hubs, Cards
     const idxDash = html0.indexOf('aria-label="Dashboard"');
     const idxLib = html0.indexOf('aria-label="Library"');
-    const idxCur = html0.indexOf('aria-label="Curated"');
-    const idxGen = html0.indexOf('aria-label="Genre"');
+    const idxShelves = html0.indexOf('aria-label="Shelves"');
+    const idxHubs = html0.indexOf('aria-label="Hubs"');
+    const idxCards = html0.indexOf('aria-label="Cards"');
     expect(idxDash).toBeGreaterThan(-1);
     expect(idxLib).toBeGreaterThan(idxDash);
-    expect(idxCur).toBeGreaterThan(idxLib);
-    expect(idxGen).toBeGreaterThan(idxCur);
+    expect(idxShelves).toBeGreaterThan(idxLib);
+    expect(idxHubs).toBeGreaterThan(idxShelves);
+    expect(idxCards).toBeGreaterThan(idxHubs);
     expect(html0).toContain('data-bottom-nav-pill="true"');
     expect(html0).toContain('min-h-[48px] min-w-[48px]');
     expect(html0).not.toContain('Quick Status');

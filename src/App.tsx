@@ -115,6 +115,7 @@ import {
   Search,
   X,
   AlertTriangle,
+  ChevronDown,
 } from 'lucide-react';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import {
@@ -163,7 +164,11 @@ import {
   preloadQuotesHubPage,
   preloadVocabPage,
 } from './utils/preloadChunks';
-import { WorkspacePage, WorkspaceViewport } from './utils/bottomTabNav';
+import {
+  WorkspacePage,
+  WorkspaceViewport,
+  resolveLibraryTapAction,
+} from './utils/bottomTabNav';
 import { TabPageSkeleton } from './components/TabPageSkeleton';
 import { resolveSearchViewTransition } from './utils/librarySearch';
 import {
@@ -306,6 +311,7 @@ function PustakHubAppContent() {
   const [genreFilter, setGenreFilter] = useState<string>('all');
   const [isFilterPanelOpen, setIsFilterPanelOpen] = useState<boolean>(false);
   const [isViewMenuOpen, setIsViewMenuOpen] = useState<boolean>(false);
+  const viewButtonRef = useRef<HTMLButtonElement>(null);
 
   // Pagination Batching
   const [visibleCount, setVisibleCount] = useState<number>(24);
@@ -1205,11 +1211,11 @@ function PustakHubAppContent() {
   }, []);
 
   const preSearchViewModeRef = useRef<LibraryViewMode | null>(null);
-  const lastNonDashboardViewModeRef = useRef<Exclude<LibraryViewMode, 'dashboard'>>(
-    viewMode === 'dashboard' ? 'shelves' : viewMode
+  const lastLibraryDisplayModeRef = useRef<'grid' | 'list'>(
+    viewMode === 'list' ? 'list' : 'grid'
   );
-  if (viewMode !== 'dashboard') {
-    lastNonDashboardViewModeRef.current = viewMode;
+  if (viewMode === 'grid' || viewMode === 'list') {
+    lastLibraryDisplayModeRef.current = viewMode;
   }
   const navStateRef = useRef({
     currentFilter,
@@ -2339,12 +2345,62 @@ function PustakHubAppContent() {
   const handleToggleSidebar = useCallback(() => setIsSidebarOpen((o) => !o), []);
 
   const handleOpenShelvesView = useCallback(() => {
+    setIsViewMenuOpen(false);
     navigateToLibraryViewSync('shelves');
   }, [navigateToLibraryViewSync]);
 
   const handleOpenHubsView = useCallback(() => {
+    setIsViewMenuOpen(false);
     navigateToLibraryViewSync('hubs');
   }, [navigateToLibraryViewSync]);
+
+  const handleOpenLibrary = useCallback(() => {
+    const snap = navStateRef.current;
+    const currentActivePage: WorkspacePage = isBinOpen
+      ? 'bin'
+      : isCuratedPageOpen
+        ? 'curated'
+        : isGenresPageOpen
+          ? 'genres'
+          : isQuotesHubOpen
+            ? 'quotes'
+            : isVocabOpen
+              ? 'vocab'
+              : 'library';
+    const action = resolveLibraryTapAction({
+      activePage: currentActivePage,
+      currentViewMode: snap.viewMode,
+      lastLibraryDisplayMode: lastLibraryDisplayModeRef.current,
+      currentFilter: snap.currentFilter,
+      searchQuery: snap.searchQuery,
+      activeFilterCount: activeFilterCountRef.current,
+    });
+    setIsViewMenuOpen(false);
+    if (action.shouldResetFilters) {
+      preSearchViewModeRef.current = null;
+      setSearchQuery('');
+      setPersonalRatingFilter('all');
+      setGoodreadsRatingFilter('all');
+      setYearFilter('all');
+      setGenreFilter('all');
+      libraryScrollTopRef.current = 0;
+      navigateToLibraryViewSync(action.targetViewMode, 'all');
+      if (action.shouldScrollToTop && typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
+        window.requestAnimationFrame(() => {
+          if (mainScrollRef.current) mainScrollRef.current.scrollTop = 0;
+        });
+      }
+      return;
+    }
+    navigateToLibraryViewSync(action.targetViewMode);
+  }, [
+    isBinOpen,
+    isCuratedPageOpen,
+    isGenresPageOpen,
+    isQuotesHubOpen,
+    isVocabOpen,
+    navigateToLibraryViewSync,
+  ]);
 
   const handleSelectViewModeFromSidebar = useCallback((mode: LibraryViewMode) => {
     const snap = navStateRef.current;
@@ -2634,13 +2690,10 @@ function PustakHubAppContent() {
         onOpenShelvesView={handleOpenShelvesView}
         onOpenHubsView={handleOpenHubsView}
         onOpenDashboard={() => {
+          setIsViewMenuOpen(false);
           navigateToLibraryViewSync('dashboard');
         }}
-        onOpenLibrary={() => {
-          const target =
-            viewMode === 'dashboard' ? lastNonDashboardViewModeRef.current : viewMode;
-          navigateToLibraryViewSync(target);
-        }}
+        onOpenLibrary={handleOpenLibrary}
         onSelectViewMode={handleSelectViewModeFromSidebar}
         currentViewMode={viewMode}
         binCount={trashedBooks.length + trashedShelves.length}
@@ -3064,61 +3117,27 @@ function PustakHubAppContent() {
               })}
             </div>
 
-            {/* Mobile (< sm): single compact 44x44 view menu button on the same row */}
-            <button
-              type="button"
-              onClick={() => setIsViewMenuOpen(true)}
-              aria-label={`Choose view (current: ${viewMode})`}
-              aria-haspopup="dialog"
-              aria-expanded={isViewMenuOpen}
-              title={`View: ${viewMode} — Tap to choose`}
-              className="sm:hidden m3-press min-w-[44px] min-h-[44px] px-2 rounded-[var(--rad-md,12px)] bg-[var(--surface)] border border-[var(--border)] text-[var(--amber)] flex items-center justify-center gap-1 shrink-0 cursor-pointer"
-            >
-              {viewMode === 'dashboard' && <LayoutDashboard className="w-4 h-4" />}
-              {viewMode === 'shelves' && <Library className="w-4 h-4" />}
-              {viewMode === 'grid' && <LayoutGrid className="w-4 h-4" />}
-              {viewMode === 'list' && <List className="w-4 h-4" />}
-              {viewMode === 'hubs' && <Users className="w-4 h-4" />}
-              <span className="text-[11px] font-semibold capitalize">
-                {viewMode === 'grid' ? 'Poster' : viewMode}
-              </span>
-            </button>
-
-            {/* Tablet/Desktop (sm+): 4-Mode Layout Switcher (Dashboard lives in bottom bar only) */}
-            <div className="hidden sm:flex items-center gap-0.5 bg-[var(--surface)] border border-[var(--border)] px-0.5 rounded-[var(--rad-md,12px)] shrink-0">
-              {(
-                [
-                  { id: 'shelves', label: 'Shelves', icon: Library },
-                  { id: 'grid', label: 'Poster', icon: LayoutGrid },
-                  { id: 'list', label: 'List', icon: List },
-                  { id: 'hubs', label: 'Hubs', icon: Users },
-                ] as const
-              ).map((m) => {
-                const Icon = m.icon;
-                const isActive = viewMode === m.id;
-                return (
-                  <button
-                    key={m.id}
-                    type="button"
-                    onClick={() => handleViewModeChange(m.id)}
-                    aria-label={`${m.label} view`}
-                    aria-pressed={isActive}
-                    className="m3-press min-h-[44px] px-0.5 flex items-center cursor-pointer"
-                  >
-                    <span
-                      className={`px-2 py-1.5 rounded-[var(--rad-xs,8px)] text-[11px] font-semibold flex items-center gap-1 whitespace-nowrap transition-colors ${
-                        isActive
-                          ? 'bg-[var(--surface3)] text-[var(--amber)] shadow-2xs'
-                          : 'text-[var(--text2)] hover:text-[var(--text)]'
-                      }`}
-                    >
-                      <Icon className="w-3.5 h-3.5" />
-                      <span className="hidden md:inline">{m.label}</span>
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
+            {/* Library-only compact View Dropdown trigger (icon + chevron, no text label) */}
+            {(viewMode === 'grid' || viewMode === 'list') && (
+              <button
+                ref={viewButtonRef}
+                type="button"
+                data-view-menu-trigger="true"
+                onClick={() => setIsViewMenuOpen((open) => !open)}
+                aria-label={`Choose view (current: ${viewMode === 'list' ? 'List' : 'Poster'})`}
+                aria-haspopup="menu"
+                aria-expanded={isViewMenuOpen}
+                title={`View: ${viewMode === 'list' ? 'List' : 'Poster'}`}
+                className="m3-press min-w-[44px] min-h-[44px] px-2 rounded-[var(--rad-md,12px)] bg-[var(--surface)] border border-[var(--border)] text-[var(--amber)] flex items-center justify-center gap-0.5 shrink-0 cursor-pointer"
+              >
+                {viewMode === 'list' ? (
+                  <List className="w-4 h-4" />
+                ) : (
+                  <LayoutGrid className="w-4 h-4" />
+                )}
+                <ChevronDown className="w-3.5 h-3.5 opacity-80" />
+              </button>
+            )}
           </div>
 
           {/* Active Search Results Summary Bar */}
@@ -3906,12 +3925,13 @@ function PustakHubAppContent() {
         </ErrorBoundary>
       )}
 
-      {/* Mobile View Picker Bottom Sheet */}
-      {isViewMenuOpen && (
+      {/* Library View Dropdown (anchored portal, Poster & List only) */}
+      {isViewMenuOpen && activePage === 'library' && (viewMode === 'grid' || viewMode === 'list') && (
         <Suspense fallback={null}>
           <ViewMenuSheet
             isOpen={isViewMenuOpen}
             viewMode={viewMode}
+            anchorRef={viewButtonRef}
             onSelectViewMode={handleViewModeChange}
             onClose={() => setIsViewMenuOpen(false)}
           />

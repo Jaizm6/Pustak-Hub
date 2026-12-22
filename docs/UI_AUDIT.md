@@ -160,3 +160,44 @@ Audit date: 2026-12-21
 
 - **No Data or Sync Schema Changes**: All edits are UI, pure helpers, diagnostics, tests, and documentation only.
 
+---
+
+## Navigation Cleanup: Bottom Bar, Anchored View Dropdown & Side Panel 2×2 (2026-12-21)
+
+### Decisions
+- **Bottom Bar (`src/components/Sidebar.tsx`, `src/utils/bottomTabNav.tsx`)**:
+  - Exactly 5 icon-only buttons (`>= 48px`, `aria-label`, `title`, long-press tooltip, GPU sliding pill) in order: **Dashboard** (`LayoutDashboard`), **Library** (`Library`), **Shelves** (`Rows3`), **Hubs** (`Users`), **Cards** (`GraduationCap`), plus the detached **Add Book FAB** (`Plus`).
+  - `Shelves` opens the existing `BookshelvesView` (`viewMode === 'shelves'`). `Hubs` opens the existing `AuthorSeriesHubsView` (`viewMode === 'hubs'`). Zero component/logic rewrite.
+  - `Curated` and `Genre` removed from the bottom bar. When viewing `Curated`, `Genre`, `Quotes`, or `Bin`, `getActiveBottomTabIndex` returns `-1` and the sliding pill fades out (`opacity: 0`).
+- **Library Tap = All Books (`src/App.tsx`, `resolveLibraryTapAction`)**:
+  - Tapping **Library** always resets status to `'all'` and clears `searchQuery`, `personalRatingFilter`, `goodreadsRatingFilter`, `yearFilter`, and `genreFilter` while preserving `sortBy` and the chosen Library display mode (`Poster`/`List`).
+  - If already on Library (`grid`/`list`) with no filters active, scroll position is preserved; otherwise filters reset and the list scrolls to top. Replaces the prior "keep last status tab" rule.
+- **Anchored View Dropdown (`src/components/ViewMenuSheet.tsx`, `src/App.tsx`, `src/index.css`)**:
+  - Trigger on the right end of the status tab row shows **icon + chevron only** (no text label) and renders **ONLY** on the Library page (`viewMode === 'grid' || viewMode === 'list'`). Hidden on Dashboard, Shelves, Hubs, Cards, Genre, and Curated.
+  - Replaced the dimmed bottom sheet and the `sm+` 4-mode layout switcher with a single compact right-aligned portal dropdown (`152px` wide, no dim overlay) containing **only 2 options**: **Poster** (`LayoutGrid`) and **List** (`List`) with a check on the active mode.
+  - Flips upward when space below is tight (`transform-origin: bottom right` vs `top right`), closes on selection, outside tap, browser back (`popstate`), and `Escape`. Animates `opacity` + `transform: scale(...)` over `120ms ease-out` (disabled under `prefers-reduced-motion: reduce` and `[data-perf="lite"]`).
+- **Side Panel 2×2 Quick Actions (`src/components/Sidebar.tsx`)**:
+  - Replaced **"+ Add Book"** with **"Genre"** (`Shapes` icon, opens Genre page). Quotes, Vocab, and Goal stay.
+  - The floating **Add Book FAB** stays mounted outside `<Drawer>` across every main page including Dashboard, Library, Shelves, Hubs, Cards, Genre, Curated, Quotes, and Bin.
+- **Distinct Icon Map (`lucide-react`)**:
+  - Dashboard: `LayoutDashboard` · Library: `Library` · Shelves: `Rows3` · Hubs: `Users` · Cards: `GraduationCap` · Genre: `Shapes` · Poster view: `LayoutGrid` · List view: `List` · Curated Lists: `BookMarked` · Add Book FAB: `Plus`. No navigation items share similar icons.
+- **Migrations (Zero Settings Reset)**:
+  - `migrateLegacyBottomTabId`: `'curated'` → Curated page, `'genre'`/`'genres'` → Genre page, `'all'` → Library, `'reading'` → Library filtered to `'reading'`.
+  - `migrateLegacyLibraryViewMode`: `'shelves'` → Shelves page (Library display mode falls back to Poster `'grid'`), `'hubs'` → Hubs page (Library display mode falls back to Poster `'grid'`). `"Open on Dashboard"` setting unchanged.
+
+### Reachability Audit (Every Moved Function Reachable Once)
+| Function | Where Reachable Now |
+| --- | --- |
+| **Dashboard** | Bottom bar slot 0 (`LayoutDashboard`) + `"Open on Dashboard"` setting |
+| **Library (All Books)** | Bottom bar slot 1 (`Library`) — resets filters & scrolls top unless already unfiltered |
+| **Shelves** | Bottom bar slot 2 (`Rows3`) |
+| **Hubs** | Bottom bar slot 3 (`Users`) |
+| **Cards (Vocab)** | Bottom bar slot 4 (`GraduationCap`) & side panel 2×2 `Vocab` |
+| **Curated** | Side panel `Curated Lists >` header & `See all N` row |
+| **Genre** | Side panel 2×2 `Genre` button (`Shapes`) |
+| **Add Book** | Floating circular **Add Book FAB** on every main page (including Dashboard) |
+| **View modes (Poster / List)** | Library-only compact icon + chevron dropdown (status tab row, right end) |
+
+- **No Data or Sync Schema Changes**: All updates are strictly navigation/UI, pure helpers, tests, and docs.
+
+
