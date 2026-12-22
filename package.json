@@ -20,6 +20,7 @@
     "@capacitor/filesystem": "^6",
     "@capacitor/share": "^6",
     "@capgo/capacitor-social-login": "6.0.1",
+    "@fontsource/roboto-condensed": "^5.3.1",
     "@google/genai": "^2.4.0",
     "@tailwindcss/vite": "^4.3.3",
     "@tanstack/react-virtual": "^3.15.3",

@@ -33,6 +33,7 @@ import {
 import { getActiveBottomTabIndex } from '../utils/bottomTabNav';
 import { Drawer } from './Drawer';
 import { StackedDeckCard } from './StackedDeckCard';
+import { ClockCard } from './ClockCard';
 
 interface SidebarProps {
   currentFilter: string;
@@ -286,6 +287,11 @@ export const Sidebar: React.FC<SidebarProps> = memo(({
                 </button>
               )}
             </div>
+          </div>
+
+          {/* Digital Clock Card directly below brand logo header */}
+          <div className="shrink-0">
+            <ClockCard live={isOpen || pinned} />
           </div>
 
           <div className="flex flex-col gap-1.5 shrink-0">

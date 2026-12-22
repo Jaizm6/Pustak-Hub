@@ -257,13 +257,15 @@ describe('Task B: Notes Count, Filtering & Side Panel Restructure', () => {
     expect(html).not.toContain('Quick Status');
     expect(html).toContain('42');
 
+    const idxClock = html.indexOf('data-clock-card="true"');
     const idxQuick = html.indexOf('data-sidebar-quick-actions="true"');
     const idxReading = html.indexOf('data-deck-variant="reading"');
     const idxFav = html.indexOf('data-deck-variant="favorites"');
     const idxNotes = html.indexOf('data-sidebar-notes-btn="true"');
     const idxCurated = html.indexOf('data-curated-lists-card="true"');
 
-    expect(idxQuick).toBeGreaterThan(-1);
+    expect(idxClock).toBeGreaterThan(-1);
+    expect(idxQuick).toBeGreaterThan(idxClock);
     expect(idxReading).toBeGreaterThan(idxQuick);
     expect(idxFav).toBeGreaterThan(idxReading);
     expect(idxNotes).toBeGreaterThan(idxFav);
