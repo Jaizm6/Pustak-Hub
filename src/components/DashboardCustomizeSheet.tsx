@@ -60,7 +60,11 @@ export const DashboardCustomizeSheet: React.FC<DashboardCustomizeSheetProps> = (
               type="button"
               onClick={() => {
                 const defaults = getDefaultDashboardSettings();
-                onChange({ ...defaults, openOnDashboard: settings.openOnDashboard });
+                onChange({
+                  ...defaults,
+                  startPage: settings.startPage,
+                  openOnDashboard: settings.openOnDashboard,
+                });
               }}
               aria-label="Reset dashboard layout"
               title="Reset order & visibility"

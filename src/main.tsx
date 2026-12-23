@@ -9,6 +9,8 @@ import {
 } from './utils/diagnosticsCapture';
 import { logger } from './utils/logger';
 import { initializeLibraryStorage } from './utils/storage';
+import { loadDashboardSettings } from './utils/dashboardSettings';
+import { preloadDashboardView } from './utils/preloadChunks';
 
 const BOOT_START_MS =
   typeof performance !== 'undefined' && typeof performance.now === 'function'
@@ -17,6 +19,11 @@ const BOOT_START_MS =
 
 installGlobalDiagnosticsCapture();
 void logger.load();
+
+// Preload Dashboard chunk immediately in parallel with IndexedDB startup when starting on Dashboard
+if (loadDashboardSettings().startPage === 'dashboard') {
+  void preloadDashboardView();
+}
 
 function StorageBootGate({ children }: { children: React.ReactNode }) {
   const [ready, setReady] = useState(false);

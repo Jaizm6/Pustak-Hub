@@ -399,7 +399,8 @@ describe('backfill migration, sync merge, old backup import & Undo reversal', ()
 describe('dashboard settings normalization', () => {
   it('toggles visibility and reorders cards cleanly', () => {
     const s0 = normalizeDashboardSettings(null);
-    expect(s0.openOnDashboard).toBe(false);
+    expect(s0.startPage).toBe('dashboard');
+    expect(s0.openOnDashboard).toBe(true);
     expect(s0.cardOrder[0]).toBe('currently_reading');
 
     const s1 = toggleDashboardCard(s0, 'pick_for_me');
@@ -416,6 +417,7 @@ describe('dashboard settings normalization', () => {
       cardOrder: ['yearly_goal', 'continue_reading', 'currently_reading'],
       hiddenCards: ['continue_reading', 'pick_for_me'],
     });
+    expect(legacy.startPage).toBe('dashboard');
     expect(legacy.openOnDashboard).toBe(true);
     expect(legacy.cardOrder[0]).toBe('yearly_goal');
     expect(legacy.cardOrder[1]).toBe('recently_completed');

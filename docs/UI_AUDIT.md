@@ -200,4 +200,28 @@ Audit date: 2026-12-21
 
 - **No Data or Sync Schema Changes**: All updates are strictly navigation/UI, pure helpers, tests, and docs.
 
+---
+
+## Dashboard as Default Start Page (2026-12-22)
+
+### Decisions
+- **Single-Pass Startup Resolution (`src/utils/dashboardSettings.ts`, `src/App.tsx`)**:
+  - Added `startPage: 'dashboard' | 'library'` (default `'dashboard'`) and pure `resolveStartPage` / `resolveStartupTarget` helpers.
+  - Resolved **once** inside `useState(() => ...)` before the first render — zero Library first-render flash, zero redirect `useEffect`. `hasVisitedDashboardRef` starts `true` and `hasVisitedLibraryRef` starts `false` when launching on Dashboard.
+  - Legacy migration keeps every other setting (`cardOrder`, `hiddenCards`) intact: old `openOnDashboard: false` → `'library'`; `openOnDashboard: true`, unset, or invalid values → `'dashboard'`. `openOnDashboard` stays mirrored for backward compatibility.
+- **Earliest Preload & Same-Size Skeleton (`src/main.tsx`, `src/components/TabPageSkeleton.tsx`)**:
+  - `main.tsx` calls `void preloadDashboardView()` immediately before `createRoot(...)` when `startPage === 'dashboard'`, overlapping chunk fetch with IndexedDB startup.
+  - Added a dedicated `dashboard` skeleton variant in `TabPageSkeleton` matching `DashboardView`'s `max-w-3xl mx-auto space-y-3 pb-6` layout, header, and card stack sizes (no `backdrop-filter`, no bounce animation).
+- **Settings UI (`src/components/SettingsModal.tsx`, `src/components/DashboardCustomizeSheet.tsx`)**:
+  - Replaced `"Open on Dashboard"` toggle with a `"Start page"` radio selector (`Dashboard` | `Library`, default `Dashboard`, `min-h-[44px]` targets). Resetting card layout preserves `startPage`.
+- **Android Back Button & Root Back Arrow (`src/utils/bottomTabNav.tsx`, `src/App.tsx`)**:
+  - Added pure `resolveRootViewMode` and `resolveBackNavigationAction`. `canGoBackTopbar` checks `viewMode !== rootViewMode` so the root Dashboard shows **no back arrow**.
+  - On native Android, back exits when on the Start page root with no open drawer/modal/history/filters; from any other bottom-bar page or overlay page it returns to Start page first, then exits on the next press.
+- **Deep Links / Share Intents / Opened Files**:
+  - `resolveStartupTarget` detects explicit flags and query/hash intents (`?share=`, `?book=`, `?view=`, `?openFile=`, `#/book/`, etc.) and flags `overrideApplied: true` so they ignore Start page.
+- **Empty Library on Dashboard (`src/components/DashboardView.tsx`)**:
+  - When `books.length === 0`, Dashboard displays real zero counts (`0 reading · 0 finished · 0d streak`, no fake numbers) and a clear `"Add book"` CTA wired to `handleOpenAddManual`.
+- **No Data or Sync Schema Changes**: Strictly local settings (`pustak_dashboard_settings_v1`), navigation/UI, skeleton, tests, and docs.
+
+
 

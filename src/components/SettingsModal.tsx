@@ -128,6 +128,8 @@ interface SettingsModalProps {
   onMergeDuplicates?: (keepId: string, mergeIds: string[]) => Promise<void> | void;
   densityMode?: DensityMode;
   onDensityChange?: (mode: DensityMode) => void;
+  startPage?: 'dashboard' | 'library';
+  onStartPageChange?: (page: 'dashboard' | 'library') => void;
   openOnDashboard?: boolean;
   onOpenOnDashboardChange?: (enabled: boolean) => void;
 }
@@ -502,7 +504,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onMergeDuplicates,
   densityMode = 'compact',
   onDensityChange,
-  openOnDashboard = false,
+  startPage,
+  onStartPageChange,
+  openOnDashboard = true,
   onOpenOnDashboardChange,
 }) => {
   const activeLogo = useAppLogo();
@@ -1520,41 +1524,63 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     </SettingsCard>
                   )}
 
-                  {/* Startup View: Open on Dashboard (default OFF) */}
-                  {onOpenOnDashboardChange && (
-                    <SettingsCard caption="Start Screen">
-                      <button
-                        type="button"
-                        role="switch"
-                        aria-checked={openOnDashboard}
-                        data-open-on-dashboard-toggle="true"
-                        onClick={() => {
-                          const next = !openOnDashboard;
-                          onOpenOnDashboardChange(next);
-                          showToast(next ? 'App will open on Dashboard' : 'App will open on Library Shelves');
-                        }}
-                        className="m3-press w-full min-h-[52px] px-3.5 py-2.5 flex items-center justify-between gap-3 text-left cursor-pointer hover:bg-[var(--surface2)]/60 transition-colors"
-                      >
-                        <div className="min-w-0">
-                          <div className="text-[13px] font-bold text-[var(--text)]">Open on Dashboard</div>
-                          <div className="text-[11px] text-[var(--text3)] leading-snug">
-                            Launch into your streak, pace &amp; reading picks instead of Shelves
+                  {/* Startup View: Start page (Dashboard or Library, default Dashboard) */}
+                  {(onStartPageChange || onOpenOnDashboardChange) && (() => {
+                    const effectiveStartPage: 'dashboard' | 'library' =
+                      startPage ?? (openOnDashboard === false ? 'library' : 'dashboard');
+                    const selectStartPage = (next: 'dashboard' | 'library') => {
+                      if (next === effectiveStartPage) return;
+                      if (onStartPageChange) {
+                        onStartPageChange(next);
+                      } else if (onOpenOnDashboardChange) {
+                        onOpenOnDashboardChange(next === 'dashboard');
+                      }
+                      showToast(
+                        next === 'dashboard'
+                          ? 'Start page set to Dashboard'
+                          : 'Start page set to Library'
+                      );
+                    };
+                    return (
+                      <SettingsCard caption="Start page">
+                        <div className="px-3.5 py-3 space-y-2.5">
+                          <div className="min-w-0">
+                            <div className="text-[13px] font-bold text-[var(--text)]">Start page</div>
+                            <div className="text-[11px] text-[var(--text3)] leading-snug">
+                              Choose which page opens first on cold start
+                            </div>
+                          </div>
+                          <div
+                            role="radiogroup"
+                            aria-label="Start page"
+                            data-start-page-control="true"
+                            className="grid grid-cols-2 gap-1.5 p-1 rounded-[14px] bg-[var(--surface2)] border border-[var(--border)]"
+                          >
+                            {(['dashboard', 'library'] as const).map((option) => {
+                              const selected = effectiveStartPage === option;
+                              return (
+                                <button
+                                  key={option}
+                                  type="button"
+                                  role="radio"
+                                  aria-checked={selected}
+                                  data-start-page-option={option}
+                                  onClick={() => selectStartPage(option)}
+                                  className={`m3-press min-h-[44px] px-3 rounded-[10px] text-[12.5px] font-bold transition-colors cursor-pointer ${
+                                    selected
+                                      ? 'bg-[var(--amber)] text-[var(--amber-contrast)] shadow-xs'
+                                      : 'text-[var(--text2)] hover:text-[var(--text)] hover:bg-[var(--surface)]/70'
+                                  }`}
+                                >
+                                  {option === 'dashboard' ? 'Dashboard' : 'Library'}
+                                </button>
+                              );
+                            })}
                           </div>
                         </div>
-                        <span
-                          className={`relative w-11 h-6 rounded-full shrink-0 transition-colors ${
-                            openOnDashboard ? 'bg-[var(--amber)]' : 'bg-[var(--surface3)]'
-                          }`}
-                        >
-                          <span
-                            className={`absolute top-0.5 left-0.5 w-5 h-5 rounded-full bg-[var(--bg)] shadow-sm transition-transform duration-150 ${
-                              openOnDashboard ? 'translate-x-5' : 'translate-x-0'
-                            }`}
-                          />
-                        </span>
-                      </button>
-                    </SettingsCard>
-                  )}
+                      </SettingsCard>
+                    );
+                  })()}
 
                   {/* App Logo & Brand Accent Card */}
                   <SettingsCard caption="App Logo & Brand Accent">

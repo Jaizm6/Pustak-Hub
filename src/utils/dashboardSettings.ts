@@ -50,7 +50,11 @@ function resolveCardId(rawId: unknown): DashboardCardId | null {
 
 export const DASHBOARD_SETTINGS_KEY = 'pustak_dashboard_settings_v1';
 
+export type StartPage = 'dashboard' | 'library';
+
 export interface DashboardSettings {
+  startPage: StartPage;
+  /** Kept in sync with startPage === 'dashboard' for backward compatibility. */
   openOnDashboard: boolean;
   cardOrder: DashboardCardId[];
   hiddenCards: DashboardCardId[];
@@ -58,9 +62,98 @@ export interface DashboardSettings {
 
 export function getDefaultDashboardSettings(): DashboardSettings {
   return {
-    openOnDashboard: false,
+    startPage: 'dashboard',
+    openOnDashboard: true,
     cardOrder: [...DEFAULT_DASHBOARD_CARD_ORDER],
     hiddenCards: [],
+  };
+}
+
+/**
+ * Resolves the effective Start Page from raw saved settings:
+ * - Explicit valid `startPage` ('dashboard' | 'library') wins.
+ * - Legacy `openOnDashboard === false` migrates to 'library'.
+ * - Legacy `openOnDashboard === true`, unset, or invalid values default to 'dashboard'.
+ */
+export function resolveStartPage(raw: unknown): StartPage {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return 'dashboard';
+  }
+  const rec = raw as Record<string, unknown>;
+  if (rec.startPage === 'dashboard' || rec.startPage === 'library') {
+    return rec.startPage;
+  }
+  if (rec.openOnDashboard === false) {
+    return 'library';
+  }
+  return 'dashboard';
+}
+
+export interface StartupTargetResult {
+  startPage: StartPage;
+  initialViewMode: 'dashboard' | 'shelves';
+  overrideApplied: boolean;
+  overrideReason?: 'share' | 'deep-link' | 'file';
+}
+
+function detectUrlOverride(search?: string, hash?: string): 'share' | 'deep-link' | 'file' | null {
+  const s = (search ?? '').trim();
+  const h = (hash ?? '').trim();
+  if (s) {
+    const params = new URLSearchParams(s.startsWith('?') ? s.slice(1) : s);
+    if (params.has('share') || params.has('shared') || params.has('text') || params.has('title')) {
+      return 'share';
+    }
+    if (params.has('file') || params.has('openFile') || params.has('import')) {
+      return 'file';
+    }
+    if (params.has('book') || params.has('view') || params.has('tab') || params.has('shelf') || params.has('genre')) {
+      return 'deep-link';
+    }
+  }
+  if (h && /^#\/?(book|view|tab|share|file|shelf|genre|vocab|quotes|curated|hubs|shelves|library)/i.test(h)) {
+    if (/^#\/?share/i.test(h)) return 'share';
+    if (/^#\/?file/i.test(h)) return 'file';
+    return 'deep-link';
+  }
+  return null;
+}
+
+/**
+ * Resolves the initial cold-start view ONCE before the first render.
+ * Share intents, deep links, and opened files override the saved Start page.
+ */
+export function resolveStartupTarget(params: {
+  settings: DashboardSettings;
+  hasShareIntent?: boolean;
+  hasDeepLink?: boolean;
+  hasOpenedFile?: boolean;
+  search?: string;
+  hash?: string;
+}): StartupTargetResult {
+  const startPage = resolveStartPage(params.settings);
+  const urlOverride = detectUrlOverride(params.search, params.hash);
+  const overrideReason = params.hasShareIntent
+    ? 'share'
+    : params.hasOpenedFile
+      ? 'file'
+      : params.hasDeepLink
+        ? 'deep-link'
+        : urlOverride ?? undefined;
+
+  if (overrideReason) {
+    return {
+      startPage,
+      initialViewMode: startPage === 'dashboard' ? 'dashboard' : 'shelves',
+      overrideApplied: true,
+      overrideReason,
+    };
+  }
+
+  return {
+    startPage,
+    initialViewMode: startPage === 'dashboard' ? 'dashboard' : 'shelves',
+    overrideApplied: false,
   };
 }
 
@@ -70,7 +163,8 @@ export function normalizeDashboardSettings(raw: unknown): DashboardSettings {
     return defaults;
   }
   const rec = raw as Record<string, unknown>;
-  const openOnDashboard = rec.openOnDashboard === true;
+  const startPage = resolveStartPage(rec);
+  const openOnDashboard = startPage === 'dashboard';
 
   const seen = new Set<DashboardCardId>();
   const cardOrder: DashboardCardId[] = [];
@@ -96,6 +190,7 @@ export function normalizeDashboardSettings(raw: unknown): DashboardSettings {
   }
 
   return {
+    startPage,
     openOnDashboard,
     cardOrder,
     hiddenCards: Array.from(hiddenSet),

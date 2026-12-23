@@ -8,6 +8,7 @@ import {
   ExternalLink,
   Flame,
   Layers,
+  Plus,
   Quote as QuoteIcon,
   RefreshCw,
   SlidersHorizontal,
@@ -43,6 +44,7 @@ export interface DashboardViewProps {
   onOpenGoalsModal: () => void;
   onOpenInsightsModal: () => void;
   onSeeAllCompleted: () => void;
+  onOpenAddBook?: () => void;
   showToast: ShowToastFn;
 }
 
@@ -114,6 +116,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   onOpenGoalsModal,
   onOpenInsightsModal,
   onSeeAllCompleted,
+  onOpenAddBook,
   showToast,
 }) => {
   const activityState = useReadingActivityState();
@@ -931,6 +934,37 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           <span className="text-[12px] font-semibold">Customize</span>
         </button>
       </div>
+
+      {/* Empty Library Welcome CTA (real zero counts, clear Add book action) */}
+      {books.length === 0 && (
+        <div
+          data-dashboard-empty-library="true"
+          className="rounded-[18px] bg-[var(--surface)] border border-[var(--border)] p-5 text-center space-y-2.5"
+        >
+          <div className="w-10 h-10 mx-auto rounded-full bg-[var(--amber)]/15 text-[var(--amber)] flex items-center justify-center">
+            <BookOpen className="w-5 h-5" />
+          </div>
+          <div className="space-y-1">
+            <h3 className="font-serif-title font-bold text-[15px] text-[var(--text)]">
+              Your library is empty
+            </h3>
+            <p className="text-[12px] text-[var(--text3)] max-w-sm mx-auto">
+              Add your first book to start tracking progress, goals, and reading streaks.
+            </p>
+          </div>
+          {onOpenAddBook && (
+            <button
+              type="button"
+              data-dashboard-add-book="true"
+              onClick={onOpenAddBook}
+              className="m3-press inline-flex items-center justify-center gap-1.5 min-h-[44px] px-4 rounded-[12px] bg-[var(--amber)] text-[var(--amber-contrast)] text-[12.5px] font-bold cursor-pointer"
+            >
+              <Plus className="w-4 h-4" />
+              <span>Add book</span>
+            </button>
+          )}
+        </div>
+      )}
 
       {/* Cards Stack */}
       {visibleOrder.length === 0 ? (

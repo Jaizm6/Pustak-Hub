@@ -167,12 +167,15 @@ import {
 import {
   WorkspacePage,
   WorkspaceViewport,
+  resolveBackNavigationAction,
   resolveLibraryTapAction,
+  resolveRootViewMode,
 } from './utils/bottomTabNav';
 import { TabPageSkeleton } from './components/TabPageSkeleton';
 import { resolveSearchViewTransition } from './utils/librarySearch';
 import {
   loadDashboardSettings,
+  resolveStartupTarget,
   saveDashboardSettings,
   type DashboardSettings,
 } from './utils/dashboardSettings';
@@ -250,15 +253,26 @@ function PustakHubAppContent() {
   const [currentFilter, setCurrentFilter] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const deferredSearchQuery = useDeferredValue(searchQuery);
-  const [dashboardSettings, setDashboardSettings] = useState<DashboardSettings>(() =>
-    loadDashboardSettings()
+  // Resolve saved Start page and initial startup target ONCE before the first render (no flash, no effect redirect)
+  const [initialStartup] = useState(() => {
+    const settings = loadDashboardSettings();
+    const target = resolveStartupTarget({
+      settings,
+      search: typeof window !== 'undefined' ? window.location.search : '',
+      hash: typeof window !== 'undefined' ? window.location.hash : '',
+    });
+    return { settings, target };
+  });
+  const [dashboardSettings, setDashboardSettings] = useState<DashboardSettings>(
+    () => initialStartup.settings
   );
   const handleDashboardSettingsChange = useCallback((next: DashboardSettings) => {
     setDashboardSettings(next);
     saveDashboardSettings(next);
   }, []);
-  const [viewMode, setViewMode] = useState<LibraryViewMode>(() =>
-    loadDashboardSettings().openOnDashboard ? 'dashboard' : 'shelves'
+  const rootViewMode = resolveRootViewMode(dashboardSettings.startPage);
+  const [viewMode, setViewMode] = useState<LibraryViewMode>(
+    () => initialStartup.target.initialViewMode
   );
   const [sortBy, setSortBy] = useState<string>('added');
   const [navHistory, setNavHistory] = useState<
@@ -2281,7 +2295,7 @@ function PustakHubAppContent() {
     navHistory.length > 0 ||
     currentFilter !== 'all' ||
     searchQuery.trim().length > 0 ||
-    viewMode !== 'shelves' ||
+    viewMode !== rootViewMode ||
     isFilterPanelOpen ||
     activeFilterCount > 0;
 
@@ -2307,9 +2321,9 @@ function PustakHubAppContent() {
       setGoodreadsRatingFilter('all');
       setYearFilter('all');
       setGenreFilter('all');
-      setViewMode('shelves');
+      setViewMode(rootViewMode);
     });
-  }, []);
+  }, [rootViewMode]);
 
   const handleOpenAddManual = useCallback(() => {
     setEditingBook(null);
@@ -2583,6 +2597,95 @@ function PustakHubAppContent() {
           : isBinOpen
             ? 'bin'
             : 'library';
+
+  // Keep latest navigation state in refs for the native Android hardware back button handler
+  const backStateRef = useRef({
+    startPage: dashboardSettings.startPage,
+    activePage,
+    viewMode,
+    navHistoryLength: navHistory.length,
+    currentFilter,
+    searchQuery,
+    activeFilterCount,
+    isFilterPanelOpen,
+    isSidebarOpen,
+    anyModalOpen,
+  });
+  backStateRef.current = {
+    startPage: dashboardSettings.startPage,
+    activePage,
+    viewMode,
+    navHistoryLength: navHistory.length,
+    currentFilter,
+    searchQuery,
+    activeFilterCount,
+    isFilterPanelOpen,
+    isSidebarOpen,
+    anyModalOpen,
+  };
+
+  useEffect(() => {
+    if (!Capacitor.isNativePlatform()) return;
+    let disposed = false;
+    let removeHandle: (() => void) | null = null;
+    let appMod: typeof import('@capacitor/app')['App'] | null = null;
+
+    void import('@capacitor/app')
+      .then(({ App }) => {
+        appMod = App;
+        return App.addListener('backButton', () => {
+          if (disposed) return;
+          const s = backStateRef.current;
+          // Let open drawer or modals/sheets handle their own back press
+          if (s.isSidebarOpen || s.anyModalOpen) return;
+
+          const decision = resolveBackNavigationAction({
+            startPage: s.startPage,
+            activePage: s.activePage,
+            viewMode: s.viewMode,
+            navHistoryLength: s.navHistoryLength,
+            currentFilter: s.currentFilter,
+            searchQuery: s.searchQuery,
+            activeFilterCount: s.activeFilterCount,
+            isFilterPanelOpen: s.isFilterPanelOpen,
+          });
+
+          if (decision.type === 'exit') {
+            void appMod?.exitApp();
+            return;
+          }
+          if (decision.type === 'pop_history') {
+            handleGoBackTopbar();
+            return;
+          }
+          if (decision.type === 'close_overlay' || decision.type === 'go_start') {
+            preSearchViewModeRef.current = null;
+            setSearchQuery('');
+            setIsFilterPanelOpen(false);
+            setPersonalRatingFilter('all');
+            setGoodreadsRatingFilter('all');
+            setYearFilter('all');
+            setGenreFilter('all');
+            navigateToLibraryViewSync(decision.targetViewMode, 'all');
+          }
+        });
+      })
+      .then((handle) => {
+        if (disposed) {
+          void handle.remove();
+        } else {
+          removeHandle = () => {
+            void handle.remove();
+          };
+        }
+      })
+      .catch(() => {});
+
+    return () => {
+      disposed = true;
+      removeHandle?.();
+    };
+  }, [handleGoBackTopbar, navigateToLibraryViewSync]);
 
   useEffect(() => {
     let screen = `${activePage}:${viewMode}`;
@@ -3320,6 +3423,7 @@ function PustakHubAppContent() {
                     setSortBy('finish');
                     handleSelectFilter('completed', 'grid');
                   }}
+                  onOpenAddBook={handleOpenAddManual}
                   showToast={showToast}
                 />
               </Suspense>
@@ -3831,9 +3935,21 @@ function PustakHubAppContent() {
               onThemeChange={setTheme}
               densityMode={densityMode}
               onDensityChange={setDensityMode}
+              startPage={dashboardSettings.startPage}
+              onStartPageChange={(nextStartPage) =>
+                handleDashboardSettingsChange({
+                  ...dashboardSettings,
+                  startPage: nextStartPage,
+                  openOnDashboard: nextStartPage === 'dashboard',
+                })
+              }
               openOnDashboard={dashboardSettings.openOnDashboard}
               onOpenOnDashboardChange={(enabled) =>
-                handleDashboardSettingsChange({ ...dashboardSettings, openOnDashboard: enabled })
+                handleDashboardSettingsChange({
+                  ...dashboardSettings,
+                  startPage: enabled ? 'dashboard' : 'library',
+                  openOnDashboard: enabled,
+                })
               }
               appLogoId={appLogoId}
               onAppLogoChange={setAppLogoId}

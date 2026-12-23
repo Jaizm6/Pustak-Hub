@@ -182,6 +182,52 @@ export function shouldRenderHomeView(activePage: WorkspacePage): boolean {
   return activePage === 'library';
 }
 
+export function resolveRootViewMode(startPage: 'dashboard' | 'library'): 'dashboard' | 'shelves' {
+  return startPage === 'dashboard' ? 'dashboard' : 'shelves';
+}
+
+export type BackNavigationAction =
+  | { type: 'pop_history' }
+  | { type: 'close_overlay'; targetViewMode: 'dashboard' | 'shelves' }
+  | { type: 'go_start'; targetViewMode: 'dashboard' | 'shelves' }
+  | { type: 'exit' };
+
+/**
+ * Pure Android back-button / root back-arrow resolver:
+ * - On the configured Start page root (Dashboard or Library/Shelves) with no history/filters/overlays: exit.
+ * - On any overlay page (Vocab, Quotes, Curated, Genres, Bin): close overlay back to Start page.
+ * - With navigation history: pop the top snapshot.
+ * - On any other bottom-bar page or filtered view: return to Start page first, then next back exits.
+ */
+export function resolveBackNavigationAction(params: {
+  startPage: 'dashboard' | 'library';
+  activePage: WorkspacePage;
+  viewMode: string;
+  navHistoryLength: number;
+  currentFilter: string;
+  searchQuery: string;
+  activeFilterCount: number;
+  isFilterPanelOpen: boolean;
+}): BackNavigationAction {
+  const rootViewMode = resolveRootViewMode(params.startPage);
+  if (params.activePage !== 'library') {
+    return { type: 'close_overlay', targetViewMode: rootViewMode };
+  }
+  if (params.navHistoryLength > 0) {
+    return { type: 'pop_history' };
+  }
+  const hasTransientState =
+    params.viewMode !== rootViewMode ||
+    params.currentFilter !== 'all' ||
+    params.searchQuery.trim().length > 0 ||
+    params.activeFilterCount > 0 ||
+    params.isFilterPanelOpen;
+  if (hasTransientState) {
+    return { type: 'go_start', targetViewMode: rootViewMode };
+  }
+  return { type: 'exit' };
+}
+
 interface WorkspaceViewportProps {
   activePage: WorkspacePage;
   renderHome: () => React.ReactNode;
