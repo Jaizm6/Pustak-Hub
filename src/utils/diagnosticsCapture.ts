@@ -12,7 +12,7 @@ import {
 import { ALL_SYNC_PROVIDERS } from './libraryHealthCheck';
 import { loadProviderStatuses } from './syncStorage';
 
-let activeScreenName = 'library:shelves';
+let activeScreenName = 'library:dashboard';
 let startupRecorded = false;
 let globalCaptureInstalled = false;
 let measuredMainChunkBytes: number | null = null;
@@ -167,9 +167,16 @@ export function getCapturedPerfMetrics(): {
   };
 }
 
-export function recordAppStartup(durationMs: number, backend: 'indexeddb' | 'localStorage'): void {
+export function recordAppStartup(
+  durationMs: number,
+  backend: 'indexeddb' | 'localStorage',
+  activeScreen?: string
+): void {
   if (startupRecorded) return;
   startupRecorded = true;
+  if (activeScreen && activeScreen.trim()) {
+    activeScreenName = activeScreen.trim().slice(0, 64);
+  }
   const roundedMs = Math.max(0, Math.round(durationMs));
   recordedStartupMs = roundedMs;
   const chunkBytes = measureMainChunkSizeBytes();
@@ -198,9 +205,13 @@ export function installGlobalDiagnosticsCapture(): () => void {
   }
   globalCaptureInstalled = true;
 
+  const isIgnoredDevWebSocketError = (msg: string): boolean =>
+    Boolean(import.meta.env?.DEV) && /WebSocket closed without opened/i.test(msg);
+
   const handleWindowError = (event: ErrorEvent) => {
     const rawMsg = event?.message || event?.error?.message || 'Uncaught runtime error';
     if (/ResizeObserver loop/i.test(rawMsg)) return;
+    if (isIgnoredDevWebSocketError(rawMsg)) return;
     const isQuota = isQuotaExceededError(event?.error) || isQuotaExceededError(rawMsg);
     logger.error(
       isQuota ? 'storage' : 'ui',
@@ -222,6 +233,7 @@ export function installGlobalDiagnosticsCapture(): () => void {
         : typeof reason === 'string'
           ? reason
           : 'Unhandled promise rejection';
+    if (isIgnoredDevWebSocketError(rawMsg)) return;
     const isQuota = isQuotaExceededError(reason) || isQuotaExceededError(rawMsg);
     logger.error(
       isQuota ? 'storage' : 'ui',
@@ -421,5 +433,5 @@ export function resetDiagnosticsCaptureForTests(): void {
   recordedStartupMs = null;
   pendingBookOpenStartMs = null;
   recordedFirstBookOpenMs = null;
-  activeScreenName = 'library:shelves';
+  activeScreenName = 'library:dashboard';
 }

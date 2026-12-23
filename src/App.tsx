@@ -167,6 +167,7 @@ import {
 import {
   WorkspacePage,
   WorkspaceViewport,
+  formatActiveScreenName,
   resolveBackNavigationAction,
   resolveLibraryTapAction,
   resolveRootViewMode,
@@ -1393,8 +1394,18 @@ function PustakHubAppContent() {
     return () => window.clearTimeout(timer);
   }, []);
 
+  const logOverlaySwitch = useCallback((target: Exclude<WorkspacePage, 'library'>) => {
+    const snap = backStateRef.current;
+    const fromLabel = snap ? formatActiveScreenName(snap.activePage, snap.viewMode) : 'library:dashboard';
+    markTabSwitchStart(fromLabel, target);
+    if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
+      window.requestAnimationFrame(() => recordTabSwitchEnd(fromLabel, target));
+    }
+  }, []);
+
   const handleOpenVocab = useCallback(() => {
     void preloadVocabPage();
+    logOverlaySwitch('vocab');
     startTransition(() => {
       setIsQuotesHubOpen(false);
       setIsCuratedPageOpen(false);
@@ -1402,10 +1413,11 @@ function PustakHubAppContent() {
       setIsBinOpen(false);
       setIsVocabOpen(true);
     });
-  }, []);
+  }, [logOverlaySwitch]);
 
   const handleOpenQuotesHub = useCallback(() => {
     void preloadQuotesHubPage();
+    logOverlaySwitch('quotes');
     startTransition(() => {
       setQuotesHubTarget((prev) => ({ view: 'quotes', entryType: 'all', key: prev.key + 1 }));
       setIsVocabOpen(false);
@@ -1414,10 +1426,11 @@ function PustakHubAppContent() {
       setIsBinOpen(false);
       setIsQuotesHubOpen(true);
     });
-  }, []);
+  }, [logOverlaySwitch]);
 
   const handleOpenNotesHub = useCallback(() => {
     void preloadQuotesHubPage();
+    logOverlaySwitch('quotes');
     startTransition(() => {
       setQuotesHubTarget((prev) => ({ view: 'all_notes', entryType: 'note', key: prev.key + 1 }));
       setIsVocabOpen(false);
@@ -1426,10 +1439,11 @@ function PustakHubAppContent() {
       setIsBinOpen(false);
       setIsQuotesHubOpen(true);
     });
-  }, []);
+  }, [logOverlaySwitch]);
 
   const handleOpenCurated = useCallback((shelfId?: string) => {
     void preloadCuratedPage();
+    logOverlaySwitch('curated');
     startTransition(() => {
       setIsVocabOpen(false);
       setIsQuotesHubOpen(false);
@@ -1438,10 +1452,11 @@ function PustakHubAppContent() {
       setCuratedInitialShelfId(shelfId ?? null);
       setIsCuratedPageOpen(true);
     });
-  }, []);
+  }, [logOverlaySwitch]);
 
   const handleOpenGenres = useCallback((genre?: string) => {
     void preloadGenresPage();
+    logOverlaySwitch('genres');
     startTransition(() => {
       setIsVocabOpen(false);
       setIsQuotesHubOpen(false);
@@ -1450,10 +1465,11 @@ function PustakHubAppContent() {
       setGenresInitialGenre(genre ?? null);
       setIsGenresPageOpen(true);
     });
-  }, []);
+  }, [logOverlaySwitch]);
 
   const handleOpenBin = useCallback(() => {
     void preloadBinPage();
+    logOverlaySwitch('bin');
     startTransition(() => {
       setIsVocabOpen(false);
       setIsQuotesHubOpen(false);
@@ -1461,7 +1477,7 @@ function PustakHubAppContent() {
       setIsGenresPageOpen(false);
       setIsBinOpen(true);
     });
-  }, []);
+  }, [logOverlaySwitch]);
 
   const handleUpdateShelf = (updated: Shelf) => {
     const stamped: Shelf = { ...updated, updatedAt: new Date().toISOString() };
@@ -2342,6 +2358,11 @@ function PustakHubAppContent() {
   }, []);
 
   const handleOpenGoalModal = useCallback(() => setIsGoalModalOpen(true), []);
+  const handleOpenInsightsModal = useCallback(() => setIsInsightsOpen(true), []);
+  const handleSeeAllCompleted = useCallback(() => {
+    setSortBy('finish');
+    handleSelectFilter('completed', 'grid');
+  }, [handleSelectFilter]);
   const handleOpenInsights = useCallback(() => {
     setSettingsInitialScreen('report');
     setIsSettingsOpen(true);
@@ -2688,7 +2709,7 @@ function PustakHubAppContent() {
   }, [handleGoBackTopbar, navigateToLibraryViewSync]);
 
   useEffect(() => {
-    let screen = `${activePage}:${viewMode}`;
+    let screen = formatActiveScreenName(activePage, viewMode);
     if (isSettingsOpen) screen = 'modal:settings';
     else if (isAddModalOpen) screen = 'modal:add-book';
     else if (selectedBook) screen = 'modal:book-detail';
@@ -2941,6 +2962,7 @@ function PustakHubAppContent() {
       <div ref={mainWorkspaceRef} className="flex-1 flex flex-col h-full min-w-0 overflow-hidden relative">
         <WorkspaceViewport
           activePage={activePage}
+          suppressSwitchLog
           renderHome={() => (
             <ErrorBoundary screenName={`tab:library:${viewMode}`} variant="panel">
             <>
@@ -3417,12 +3439,9 @@ function PustakHubAppContent() {
                   onSettingsChange={handleDashboardSettingsChange}
                   onSelectBook={handleSelectBook}
                   onUpdateBook={handleSaveBook}
-                  onOpenGoalsModal={() => setIsGoalModalOpen(true)}
-                  onOpenInsightsModal={() => setIsInsightsOpen(true)}
-                  onSeeAllCompleted={() => {
-                    setSortBy('finish');
-                    handleSelectFilter('completed', 'grid');
-                  }}
+                  onOpenGoalsModal={handleOpenGoalModal}
+                  onOpenInsightsModal={handleOpenInsightsModal}
+                  onSeeAllCompleted={handleSeeAllCompleted}
                   onOpenAddBook={handleOpenAddManual}
                   showToast={showToast}
                 />

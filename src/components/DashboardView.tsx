@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo, useRef, useState } from 'react';
+import React, { memo, useCallback, useMemo, useRef, useState } from 'react';
 import {
   BookOpen,
   CheckCircle2,
@@ -106,7 +106,7 @@ const CardShell: React.FC<{
   </section>
 );
 
-export const DashboardView: React.FC<DashboardViewProps> = ({
+export const DashboardView: React.FC<DashboardViewProps> = memo(({
   books,
   readingGoal,
   settings,
@@ -993,4 +993,6 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       />
     </div>
   );
-};
+});
+
+DashboardView.displayName = 'DashboardView';

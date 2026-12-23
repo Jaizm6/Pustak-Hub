@@ -20,6 +20,9 @@ export interface ErrorBoundaryProps {
   onRestoredSnapshot?: () => void;
 }
 
+const MAX_RAPID_RETRIES = 2;
+const RAPID_RETRY_WINDOW_MS = 5000;
+
 interface ErrorBoundaryState {
   hasError: boolean;
   message: string;
@@ -28,6 +31,9 @@ interface ErrorBoundaryState {
   isRestoring: boolean;
   restoreError: string | null;
   snapshotInfo: SafetySnapshotSummary | null;
+  retryKey: number;
+  rapidRetryCount: number;
+  lastRetryAt: number;
 }
 
 export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoundaryState> {
@@ -41,6 +47,9 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
       isRestoring: false,
       restoreError: null,
       snapshotInfo: null,
+      retryKey: 0,
+      rapidRetryCount: 0,
+      lastRetryAt: 0,
     };
   }
 
@@ -67,6 +76,23 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
       })
       .catch(() => {});
   }
+
+  private handleTryAgain = () => {
+    const now = Date.now();
+    const isRapid = this.state.lastRetryAt > 0 && now - this.state.lastRetryAt < RAPID_RETRY_WINDOW_MS;
+    const nextRapidCount = isRapid ? this.state.rapidRetryCount + 1 : 1;
+    if (nextRapidCount > MAX_RAPID_RETRIES) return;
+    this.setState((prev) => ({
+      hasError: false,
+      message: '',
+      copied: false,
+      confirmingRestore: false,
+      restoreError: null,
+      retryKey: prev.retryKey + 1,
+      rapidRetryCount: nextRapidCount,
+      lastRetryAt: now,
+    }));
+  };
 
   private handleReload = () => {
     window.location.reload();
@@ -110,8 +136,12 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
 
   render(): React.ReactNode {
     if (!this.state.hasError) {
-      return this.props.children;
+      return <React.Fragment key={this.state.retryKey}>{this.props.children}</React.Fragment>;
     }
+
+    const canRetry =
+      this.state.rapidRetryCount < MAX_RAPID_RETRIES ||
+      Date.now() - this.state.lastRetryAt >= RAPID_RETRY_WINDOW_MS;
 
     const isFullscreen = this.props.variant !== 'panel';
     const wrapperClass = isFullscreen
@@ -131,6 +161,11 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
             <p className="text-xs text-[var(--text3)] leading-relaxed break-words">
               {this.state.message || 'An unexpected error interrupted this screen.'}
             </p>
+            {!canRetry && (
+              <p className="text-[11px] text-amber-400 pt-1">
+                Repeated crashes detected — please use Reload or Restore snapshot instead.
+              </p>
+            )}
           </div>
 
           {this.state.restoreError && (
@@ -167,10 +202,23 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
             </div>
           ) : (
             <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+              {canRetry && (
+                <button
+                  type="button"
+                  onClick={this.handleTryAgain}
+                  className="px-4 py-2 rounded-full bg-[var(--amber)] text-[var(--amber-contrast)] text-xs font-bold cursor-pointer"
+                >
+                  Try again
+                </button>
+              )}
               <button
                 type="button"
                 onClick={this.handleReload}
-                className="px-4 py-2 rounded-full bg-[var(--amber)] text-[var(--amber-contrast)] text-xs font-bold cursor-pointer"
+                className={`px-4 py-2 rounded-full text-xs cursor-pointer ${
+                  canRetry
+                    ? 'bg-[var(--surface2)] border border-[var(--border)] text-[var(--text)] font-semibold'
+                    : 'bg-[var(--amber)] text-[var(--amber-contrast)] font-bold'
+                }`}
               >
                 Reload
               </button>
@@ -192,7 +240,7 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
                 <button
                   type="button"
                   onClick={() => {
-                    this.setState({ hasError: false, message: '' });
+                    this.setState((prev) => ({ hasError: false, message: '', retryKey: prev.retryKey + 1 }));
                     this.props.onClose?.();
                   }}
                   className="px-3.5 py-2 rounded-full text-xs font-semibold text-[var(--text3)] hover:text-[var(--text)] cursor-pointer"

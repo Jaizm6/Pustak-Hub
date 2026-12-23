@@ -131,9 +131,9 @@ function VirtualizedInner<T>({
     const el = containerRef.current;
     if (!el) return;
     const width = el.clientWidth;
-    if (width > 0) {
-      setContainerWidth((prev) => (Math.abs(prev - width) >= 2 ? width : prev));
-    }
+    // Skip hidden/collapsed containers so switching panels never overwrites cached dimensions with 0
+    if (width <= 0) return;
+    setContainerWidth((prev) => (Math.abs(prev - width) >= 2 ? width : prev));
     const scrollEl = scrollElementRef?.current ?? findScrollParent(el);
     if (scrollEl) {
       const elRect = el.getBoundingClientRect();
@@ -170,23 +170,93 @@ function VirtualizedInner<T>({
 
   const cols = Math.max(1, layout.columns);
   const rowCount = Math.ceil(items.length / cols);
+  const estimatedRowSize = estimateRowHeight + layout.gapY;
 
   const getScrollElement = useCallback(() => {
     if (scrollElementRef?.current) return scrollElementRef.current;
     return findScrollParent(containerRef.current);
   }, [scrollElementRef]);
 
+  const estimateSize = useCallback(() => estimatedRowSize, [estimatedRowSize]);
+
+  const safeMeasureElement = useCallback(
+    (element: Element, _entry: ResizeObserverEntry | undefined, instance: { itemSizeCache: Map<unknown, number>; options: { indexAttribute: string; getItemKey: (index: number) => unknown } }) => {
+      if (!element.isConnected) return estimatedRowSize;
+      const rect = element.getBoundingClientRect();
+      if (rect.height <= 0) {
+        const idxAttr = element.getAttribute(instance.options.indexAttribute);
+        const idx = idxAttr !== null ? Number(idxAttr) : -1;
+        if (Number.isInteger(idx) && idx >= 0) {
+          const key = instance.options.getItemKey(idx);
+          const cached = instance.itemSizeCache.get(key);
+          if (typeof cached === 'number' && cached > 0) return cached;
+        }
+        return estimatedRowSize;
+      }
+      return Math.round(rect.height);
+    },
+    [estimatedRowSize]
+  );
+
   const virtualizer = useVirtualizer({
     count: rowCount,
     getScrollElement,
-    estimateSize: () => estimateRowHeight + layout.gapY,
+    estimateSize,
+    measureElement: safeMeasureElement,
+    useFlushSync: false,
     overscan,
     scrollMargin,
     initialRect: { width: containerWidth, height: 800 },
   });
 
+  // Batch row element measurements onto the next animation frame so React's commit-phase
+  // ref callbacks NEVER trigger synchronous dispatchReducerAction loops.
+  const pendingMeasureNodesRef = useRef<Set<HTMLElement>>(new Set());
+  const measureRafRef = useRef<number | null>(null);
+  const virtualizerRef = useRef(virtualizer);
+  virtualizerRef.current = virtualizer;
+
+  const flushPendingMeasurements = useCallback(() => {
+    measureRafRef.current = null;
+    const nodes = pendingMeasureNodesRef.current;
+    if (nodes.size === 0) return;
+    const batch = Array.from(nodes);
+    nodes.clear();
+    const v = virtualizerRef.current;
+    for (const node of batch) {
+      if (node.isConnected) {
+        v.measureElement(node);
+      }
+    }
+  }, []);
+
+  const rowMeasureRef = useCallback(
+    (node: HTMLElement | null) => {
+      if (!node) return;
+      pendingMeasureNodesRef.current.add(node);
+      if (measureRafRef.current !== null || typeof window === 'undefined') return;
+      measureRafRef.current = window.requestAnimationFrame(flushPendingMeasurements);
+    },
+    [flushPendingMeasurements]
+  );
+
   useEffect(() => {
+    return () => {
+      if (measureRafRef.current !== null && typeof window !== 'undefined') {
+        window.cancelAnimationFrame(measureRafRef.current);
+        measureRafRef.current = null;
+      }
+      pendingMeasureNodesRef.current.clear();
+    };
+  }, []);
+
+  const prevColsRef = useRef(cols);
+  useEffect(() => {
+    if (prevColsRef.current === cols) return;
+    prevColsRef.current = cols;
     const rafId = window.requestAnimationFrame(() => {
+      const el = containerRef.current;
+      if (!el || el.clientWidth <= 0) return;
       virtualizer.measure();
     });
     return () => window.cancelAnimationFrame(rafId);
@@ -231,7 +301,7 @@ function VirtualizedInner<T>({
           <div
             key={virtualRow.key}
             data-index={virtualRow.index}
-            ref={virtualizer.measureElement}
+            ref={rowMeasureRef}
             style={{
               position: 'absolute',
               top: 0,

@@ -1,4 +1,4 @@
-import React, { useMemo, useState, memo } from 'react';
+import React, { useCallback, useMemo, useState, memo } from 'react';
 import { toProgressScale } from '../utils/uiAudit';
 import { User, Layers, Star, CheckCircle2, ChevronRight } from 'lucide-react';
 import { Book } from '../types/book';
@@ -304,6 +304,28 @@ export const AuthorSeriesHubsView: React.FC<AuthorSeriesHubsViewProps> = memo(({
     [seriesHubs, visibleLimit]
   );
 
+  const getHubKey = useCallback((hub: { name: string }) => hub.name, []);
+  const renderAuthorHub = useCallback(
+    (hub: AuthorHubEntry) => (
+      <AuthorHubCard
+        hub={hub}
+        onSelectAuthor={onSelectAuthor}
+        onSelectBook={onSelectBook}
+      />
+    ),
+    [onSelectAuthor, onSelectBook]
+  );
+  const renderSeriesHub = useCallback(
+    (hub: SeriesHubEntry) => (
+      <SeriesHubCard
+        hub={hub}
+        onSelectSeries={onSelectSeries}
+        onSelectBook={onSelectBook}
+      />
+    ),
+    [onSelectSeries, onSelectBook]
+  );
+
   return (
     <div className="space-y-3.5">
       {/* Compact M3 Sub-Navigation */}
@@ -354,14 +376,8 @@ export const AuthorSeriesHubsView: React.FC<AuthorSeriesHubsViewProps> = memo(({
             mode="grid"
             estimateRowHeight={158}
             getLayout={getThreeColCardLayout}
-            getItemKey={(hub) => hub.name}
-            renderItem={(hub) => (
-              <AuthorHubCard
-                hub={hub}
-                onSelectAuthor={onSelectAuthor}
-                onSelectBook={onSelectBook}
-              />
-            )}
+            getItemKey={getHubKey}
+            renderItem={renderAuthorHub}
           />
         ) : (
           <>
@@ -408,14 +424,8 @@ export const AuthorSeriesHubsView: React.FC<AuthorSeriesHubsViewProps> = memo(({
           mode="grid"
           estimateRowHeight={158}
           getLayout={getThreeColCardLayout}
-          getItemKey={(hub) => hub.name}
-          renderItem={(hub) => (
-            <SeriesHubCard
-              hub={hub}
-              onSelectSeries={onSelectSeries}
-              onSelectBook={onSelectBook}
-            />
-          )}
+          getItemKey={getHubKey}
+          renderItem={renderSeriesHub}
         />
       ) : (
         <>

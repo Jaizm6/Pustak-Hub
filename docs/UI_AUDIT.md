@@ -223,5 +223,30 @@ Audit date: 2026-12-21
   - When `books.length === 0`, Dashboard displays real zero counts (`0 reading · 0 finished · 0d streak`, no fake numbers) and a clear `"Add book"` CTA wired to `handleOpenAddManual`.
 - **No Data or Sync Schema Changes**: Strictly local settings (`pustak_dashboard_settings_v1`), navigation/UI, skeleton, tests, and docs.
 
+---
+
+## Diagnostics Log Fixes (2026-12-22)
+
+### Root Causes & Fixes
+1. **`UI_RENDER_CRASH` ("Maximum update depth exceeded") on Hubs (`tab:library:hubs`)**:
+   - **Root cause**: `VirtualizedCollection` passed `ref={virtualizer.measureElement}` straight into JSX. Inside `@tanstack/react-virtual`, `measureElement` invokes `onChange` → `dispatchReducerAction` **synchronously during React's commit phase**; combined with unrounded heights and zero-height hidden containers on Hubs (>60 authors), this triggered an infinite re-render loop and a 486 ms long task.
+   - **Fix**: Replaced direct `ref={virtualizer.measureElement}` in `src/components/VirtualizedCollection.tsx` with rAF-batched `pendingMeasureNodesRef` + `rowMeasureRef`, set `useFlushSync: false`, rounded heights and skipped detached/zero-height nodes (`rect.height <= 0`), guarded `updateMeasurements` (`clientWidth <= 0`), and only re-measured when `cols` changes. Memoized `getHubKey`, `renderAuthorHub`, and `renderSeriesHub` in `src/components/AuthorSeriesHubsView.tsx`. Added a loop-safe `"Try again"` button with `retryKey` remounting (`MAX_RAPID_RETRIES = 2` within 5 s) in `src/components/ErrorBoundary.tsx`.
+2. **Double `TAB_SWITCH` Navigation Events**:
+   - **Root cause**: Both `App.tsx` (`navigateToLibraryViewSync`) and `WorkspaceViewport`'s `useEffect` simultaneously logged `TAB_SWITCH` for the same tap (e.g. `vocab -> dashboard` and `vocab -> library`).
+   - **Fix**: Added `suppressSwitchLog` to `WorkspaceViewport` in `src/utils/bottomTabNav.tsx`, passed it from `App.tsx`, and routed overlay openers (`handleOpenVocab`, `handleOpenQuotesHub`, `handleOpenNotesHub`, `handleOpenCurated`, `handleOpenGenres`, `handleOpenBin`) through a single `logOverlaySwitch` helper so one tap emits exactly one `TAB_SWITCH`.
+3. **Stale `activeScreen` Labels & `APP_START` Screen**:
+   - **Root cause**: `App.tsx` formatted active screen unconditionally as `` `${activePage}:${viewMode}` `` (producing `"vocab:hubs"`), and `diagnosticsCapture.ts` defaulted `activeScreenName` to `'library:shelves'` before `App` mounted.
+   - **Fix**: Exported `formatActiveScreenName(activePage, viewMode)` in `src/utils/bottomTabNav.tsx` (omitting `viewMode` on overlay pages), defaulted `activeScreenName` to `'library:dashboard'`, added optional `activeScreen` parameter to `recordAppStartup`, and updated `src/main.tsx` to resolve `initialStartupTarget` and call `setActiveScreenName(initialActiveScreen)` before `recordAppStartup`.
+4. **Dashboard Long Tasks & Idle Isolation**:
+   - **Root cause**: `buildDashboardSnapshot` recomputed all selectors on every invocation without reference caching, `DashboardView` received inline callback props and wasn't memoized, and `ClockCard` rebuilt `weekDays` on every 1-second tick.
+   - **Fix**: Added a bounded `WeakMap` reference cache to `buildDashboardSnapshot` in `src/utils/dashboardSelectors.ts` (keyed by `books` ref, `activityMap` ref, `todayKey`, goal fields, and salts). Wrapped `DashboardView` and `ClockCard` in `React.memo`, stabilized `DashboardView` callbacks in `src/App.tsx` (`handleOpenGoalModal`, `handleOpenInsightsModal`, `handleSeeAllCompleted`), and cached `ClockCard`'s `weekDays` array per local calendar day.
+5. **Dev-only `"WebSocket closed without opened"` Rejection**:
+   - **Confirmation**: Repo-wide grep for `WebSocket|ws://|wss://` (excluding `node_modules`, `dist`, `.git`, `notionLibrary.json`) returned **0 matches** — zero app code opens a WebSocket.
+   - **Fix**: Ignored `/WebSocket closed without opened/i` inside `handleWindowError` and `handleUnhandledRejection` in `src/utils/diagnosticsCapture.ts` while continuing to log real errors.
+
+### Verification
+- Reproducing test suite `src/utils/diagnosticsFixes.test.tsx` (834 & 5,000 books on Hubs, <50 ms Dashboard snapshot for 834 books, exact cached reference for 2,000 books, single `TAB_SWITCH`, `activeScreen`/`APP_START`, `ClockCard`/`DashboardView` memoization, WebSocket filter).
+- No data or sync schema changes; no features removed; animations remain transform/opacity only with zero `backdrop-filter` on lists.
+
 
 

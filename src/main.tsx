@@ -6,10 +6,12 @@ import { ErrorBoundary } from './components/ErrorBoundary';
 import {
   installGlobalDiagnosticsCapture,
   recordAppStartup,
+  setActiveScreenName,
 } from './utils/diagnosticsCapture';
 import { logger } from './utils/logger';
 import { initializeLibraryStorage } from './utils/storage';
-import { loadDashboardSettings } from './utils/dashboardSettings';
+import { loadDashboardSettings, resolveStartupTarget } from './utils/dashboardSettings';
+import { formatActiveScreenName } from './utils/bottomTabNav';
 import { preloadDashboardView } from './utils/preloadChunks';
 
 const BOOT_START_MS =
@@ -20,8 +22,20 @@ const BOOT_START_MS =
 installGlobalDiagnosticsCapture();
 void logger.load();
 
+// Resolve start page once at module startup so activeScreen, APP_START, and preloading agree
+const initialStartupTarget = resolveStartupTarget({
+  settings: loadDashboardSettings(),
+  search: typeof window !== 'undefined' ? window.location.search : '',
+  hash: typeof window !== 'undefined' ? window.location.hash : '',
+});
+const initialActiveScreen = formatActiveScreenName(
+  'library',
+  initialStartupTarget.initialViewMode
+);
+setActiveScreenName(initialActiveScreen);
+
 // Preload Dashboard chunk immediately in parallel with IndexedDB startup when starting on Dashboard
-if (loadDashboardSettings().startPage === 'dashboard') {
+if (initialStartupTarget.startPage === 'dashboard') {
   void preloadDashboardView();
 }
 
@@ -36,7 +50,7 @@ function StorageBootGate({ children }: { children: React.ReactNode }) {
           typeof performance !== 'undefined' && typeof performance.now === 'function'
             ? performance.now() - BOOT_START_MS
             : 0;
-        recordAppStartup(elapsed, res.backend);
+        recordAppStartup(elapsed, res.backend, initialActiveScreen);
       })
       .catch(() => {})
       .finally(() => {

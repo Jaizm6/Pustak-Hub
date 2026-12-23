@@ -766,7 +766,18 @@ export function selectLibraryBreakdown(books: ReadonlyArray<Book>): LibraryBreak
   };
 }
 
-/** Builds the complete Dashboard snapshot in a single cohesive pass. */
+interface CachedDashboardSnapshot {
+  activityMap: ActivityMap;
+  snapshot: DashboardSnapshot;
+}
+
+const MAX_SNAPSHOT_CACHE_PER_BOOKS = 8;
+const dashboardSnapshotCache = new WeakMap<
+  ReadonlyArray<Book>,
+  Map<string, CachedDashboardSnapshot>
+>();
+
+/** Builds the complete Dashboard snapshot in a single cohesive pass (with reference caching). */
 export function buildDashboardSnapshot(params: {
   books: ReadonlyArray<Book>;
   activityMap: ActivityMap;
@@ -777,15 +788,31 @@ export function buildDashboardSnapshot(params: {
   discoverSalt?: number;
 }): DashboardSnapshot {
   const todayKey = params.todayKey ?? toLocalDateKey(Date.now());
+  const highlightSalt = params.highlightSalt ?? 0;
+  const pickSalt = params.pickSalt ?? 0;
+  const discoverSalt = params.discoverSalt ?? 0;
+  const cacheKey = `${todayKey}|${params.goal?.year ?? 0}|${params.goal?.targetBooks ?? 0}|${params.goal?.targetPages ?? 0}|${highlightSalt}|${pickSalt}|${discoverSalt}`;
+
+  let inner = dashboardSnapshotCache.get(params.books);
+  if (inner) {
+    const hit = inner.get(cacheKey);
+    if (hit && hit.activityMap === params.activityMap) {
+      return hit.snapshot;
+    }
+  } else {
+    inner = new Map<string, CachedDashboardSnapshot>();
+    dashboardSnapshotCache.set(params.books, inner);
+  }
+
   const currentYear = parseLocalDateKey(todayKey).getFullYear();
   const currentlyReading = selectCurrentlyReading(params.books);
   const readingIds = new Set(currentlyReading.map((b) => b.id));
 
-  return {
+  const snapshot: DashboardSnapshot = {
     todayKey,
     currentlyReading,
-    highlightOfDay: selectHighlightOfDay(params.books, todayKey, params.highlightSalt ?? 0),
-    pickForMe: selectPickForMe(params.books, todayKey, params.pickSalt ?? 0),
+    highlightOfDay: selectHighlightOfDay(params.books, todayKey, highlightSalt),
+    pickForMe: selectPickForMe(params.books, todayKey, pickSalt),
     seriesNextUp: selectSeriesNextUp(params.books),
     yourWeek: selectYourWeek(params.books, params.activityMap, todayKey),
     yearlyGoal: selectYearlyGoalProgress(params.books, params.goal, currentYear),
@@ -794,7 +821,14 @@ export function buildDashboardSnapshot(params: {
     pace: computeReadingPace(params.activityMap, todayKey, PACE_WINDOW_DAYS, PACE_MIN_ACTIVE_DAYS),
     recentlyCompleted: selectRecentlyCompleted(params.books, 6, readingIds),
     recentlyAdded: selectRecentlyAdded(params.books, 10),
-    discoverUnread: selectDiscoverUnread(params.books, todayKey, params.discoverSalt ?? 0),
+    discoverUnread: selectDiscoverUnread(params.books, todayKey, discoverSalt),
     breakdown: selectLibraryBreakdown(params.books),
   };
+
+  if (inner.size >= MAX_SNAPSHOT_CACHE_PER_BOOKS) {
+    const oldestKey = inner.keys().next().value;
+    if (oldestKey !== undefined) inner.delete(oldestKey);
+  }
+  inner.set(cacheKey, { activityMap: params.activityMap, snapshot });
+  return snapshot;
 }

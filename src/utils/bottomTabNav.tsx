@@ -186,6 +186,16 @@ export function resolveRootViewMode(startPage: 'dashboard' | 'library'): 'dashbo
   return startPage === 'dashboard' ? 'dashboard' : 'shelves';
 }
 
+/**
+ * Formats an accurate diagnostics activeScreen label:
+ * - On library pages: `library:<viewMode>` (e.g. `library:dashboard`, `library:hubs`)
+ * - On overlay pages: `<activePage>` (e.g. `vocab`, `quotes`, `curated`, `genres`, `bin`)
+ * Never appends stale `viewMode` to overlay pages (fixes `"vocab:hubs"`).
+ */
+export function formatActiveScreenName(activePage: WorkspacePage, viewMode: string): string {
+  return activePage === 'library' ? `library:${viewMode}` : activePage;
+}
+
 export type BackNavigationAction =
   | { type: 'pop_history' }
   | { type: 'close_overlay'; targetViewMode: 'dashboard' | 'shelves' }
@@ -230,6 +240,8 @@ export function resolveBackNavigationAction(params: {
 
 interface WorkspaceViewportProps {
   activePage: WorkspacePage;
+  /** When true, caller (App.tsx) owns TAB_SWITCH logging so one tap emits exactly one event. */
+  suppressSwitchLog?: boolean;
   renderHome: () => React.ReactNode;
   renderWorkspace: (page: Exclude<WorkspacePage, 'library'>, isActive: boolean) => React.ReactNode;
 }
@@ -244,6 +256,7 @@ interface WorkspaceViewportProps {
  */
 export const WorkspaceViewport: React.FC<WorkspaceViewportProps> = ({
   activePage,
+  suppressSwitchLog = false,
   renderHome,
   renderWorkspace,
 }) => {
@@ -259,10 +272,12 @@ export const WorkspaceViewport: React.FC<WorkspaceViewportProps> = ({
     const prev = prevPageRef.current;
     if (prev !== activePage) {
       prevPageRef.current = activePage;
-      markTabSwitchStart(prev, activePage);
+      if (!suppressSwitchLog) {
+        markTabSwitchStart(prev, activePage);
+      }
       const motionCfg = resolveMotionConfig();
       const rafId =
-        typeof window.requestAnimationFrame === 'function'
+        !suppressSwitchLog && typeof window.requestAnimationFrame === 'function'
           ? window.requestAnimationFrame(() => recordTabSwitchEnd(prev, activePage))
           : 0;
       if (motionCfg.profile !== 'full') {
@@ -285,7 +300,7 @@ export const WorkspaceViewport: React.FC<WorkspaceViewportProps> = ({
       };
     }
     return undefined;
-  }, [activePage]);
+  }, [activePage, suppressSwitchLog]);
 
   const effectiveVisited = visitedPages.includes(activePage)
     ? visitedPages

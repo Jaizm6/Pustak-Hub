@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { memo, useEffect, useMemo, useRef, useState } from 'react';
 import '@fontsource/roboto-condensed/700.css';
 import {
   CLOCK_CARD,
@@ -21,8 +21,9 @@ export interface ClockCardProps {
   live?: boolean;
 }
 
-export const ClockCard: React.FC<ClockCardProps> = ({ date, live = true }) => {
+export const ClockCard: React.FC<ClockCardProps> = memo(({ date, live = true }) => {
   const [now, setNow] = useState<Date>(() => date ?? new Date());
+  const cachedWeekRef = useRef<{ dateKey: string; weekDays: ReturnType<typeof formatClockCardData>['weekDays'] } | null>(null);
 
   useEffect(() => {
     if (date) {
@@ -57,7 +58,15 @@ export const ClockCard: React.FC<ClockCardProps> = ({ date, live = true }) => {
   }, [date, live]);
 
   const effectiveDate = date ?? now;
-  const data = useMemo(() => formatClockCardData(effectiveDate), [effectiveDate]);
+  const data = useMemo(() => {
+    const next = formatClockCardData(effectiveDate);
+    const dateKey = `${effectiveDate.getFullYear()}-${effectiveDate.getMonth()}-${effectiveDate.getDate()}`;
+    if (cachedWeekRef.current && cachedWeekRef.current.dateKey === dateKey) {
+      return { ...next, weekDays: cachedWeekRef.current.weekDays };
+    }
+    cachedWeekRef.current = { dateKey, weekDays: next.weekDays };
+    return next;
+  }, [effectiveDate]);
 
   return (
     <div data-clock-card-wrapper="true" className="w-full">
@@ -343,4 +352,6 @@ export const ClockCard: React.FC<ClockCardProps> = ({ date, live = true }) => {
       </svg>
     </div>
   );
-};
+});
+
+ClockCard.displayName = 'ClockCard';
