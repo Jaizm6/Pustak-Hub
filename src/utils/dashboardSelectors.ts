@@ -57,6 +57,10 @@ export interface HeatmapMonthLabel {
 export interface HeatmapResult {
   weeks: HeatmapCell[][];
   monthLabels: HeatmapMonthLabel[];
+  /** Week indices where a new calendar month begins (for subtle gap/separator). */
+  monthStartWeeks: number[];
+  /** Parity (0 | 1) per week column based on month index for subtle alternating tint. */
+  weekMonthParity: Array<0 | 1>;
   maxPages: number;
   activeDaysInRange: number;
   totalPagesInRange: number;
@@ -312,7 +316,11 @@ export function buildHeatmapWeeks(
 
   const weeks: HeatmapCell[][] = [];
   const monthLabels: HeatmapMonthLabel[] = [];
+  const monthStartWeeks: number[] = [];
+  const weekMonthParity: Array<0 | 1> = [];
   let lastLabeledMonth = -1;
+  let lastColMonth = -1;
+  let parity: 0 | 1 = 0;
 
   for (let w = 0; w < safeWeeks; w += 1) {
     const col: HeatmapCell[] = [];
@@ -333,13 +341,33 @@ export function buildHeatmapWeeks(
       });
     }
 
-    const firstInColDt = parseLocalDateKey(col[0].date);
-    const colMonth = firstInColDt.getMonth();
+    // Use the first day of the week column to anchor month boundaries (if a day inside the week is the 1st, prefer that month)
+    const firstInMonthCell = col.find((c) => c.date.endsWith('-01'));
+    const anchorDt = parseLocalDateKey(firstInMonthCell ? firstInMonthCell.date : col[0].date);
+    const colMonth = anchorDt.getMonth();
+
+    if (lastColMonth !== -1 && colMonth !== lastColMonth) {
+      monthStartWeeks.push(w);
+      parity = parity === 0 ? 1 : 0;
+    }
+    lastColMonth = colMonth;
+    weekMonthParity.push(parity);
+
     if (colMonth !== lastLabeledMonth) {
       // Avoid crowding two labels in adjacent columns at the very left edge
       const prev = monthLabels[monthLabels.length - 1];
       if (!prev || w - prev.weekIndex >= 2) {
-        monthLabels.push({ weekIndex: w, label: MONTH_SHORT[colMonth] });
+        const locale =
+          typeof navigator !== 'undefined' && navigator.language ? navigator.language : 'en';
+        let label = MONTH_SHORT[colMonth];
+        if (!/^en($|-)/i.test(locale)) {
+          try {
+            label = new Intl.DateTimeFormat(locale, { month: 'short' }).format(anchorDt);
+          } catch {
+            label = MONTH_SHORT[colMonth];
+          }
+        }
+        monthLabels.push({ weekIndex: w, label });
         lastLabeledMonth = colMonth;
       }
     }
@@ -350,6 +378,8 @@ export function buildHeatmapWeeks(
   return {
     weeks,
     monthLabels,
+    monthStartWeeks,
+    weekMonthParity,
     maxPages,
     activeDaysInRange,
     totalPagesInRange,

@@ -248,5 +248,31 @@ Audit date: 2026-12-21
 - Reproducing test suite `src/utils/diagnosticsFixes.test.tsx` (834 & 5,000 books on Hubs, <50 ms Dashboard snapshot for 834 books, exact cached reference for 2,000 books, single `TAB_SWITCH`, `activeScreen`/`APP_START`, `ClockCard`/`DashboardView` memoization, WebSocket filter).
 - No data or sync schema changes; no features removed; animations remain transform/opacity only with zero `backdrop-filter` on lists.
 
+---
+
+## Calendar Card & Year in Books Analytics (2026-12-23)
+
+### Notes on Reference & Data Store
+- `https://github.com/Jaizm6/JivanOS` was not publicly indexed/readable, so implementation followed the explicit spec cleanly.
+- The daily `reading_activity` store in IndexedDB v2 **already exists** (`src/utils/readingActivity.ts`, keyed by local `YYYY-MM-DD`). When empty, `getEffectiveActivityMap` falls back to pure `buildBackfillActivityEntries(books)` derived from `progressLog`, `startDate`, and `finishDate`, explicitly labeled `"estimated"`.
+
+### Decisions
+- **Task A — Dashboard Calendar Card (`src/components/CalendarCard.tsx`, `src/components/DayDetailInline.tsx`)**:
+  - Kept the existing card ID `'your_week'` so saved Dashboard layouts stay intact.
+  - Header shows `"Dec 2026"` (3-letter month + year), prev/next chevrons, `"Today"` button when away from current period, and compact `Week | Month` toggle (default `Week`).
+  - Added `"Week starts on"` (`Monday` default / `Sunday`) to Settings (`src/components/SettingsModal.tsx`) stored strictly in `localStorage` (`pustak_dashboard_settings_v1`); preserved across Dashboard layout reset.
+  - Week mode: 7 columns, 3-letter weekday, date number, today in filled circle, future dimmed, up to 2 mini covers + page count, dim dot for empty past days, transform-only horizontal swipe navigation, and summary line (total pages, `activeDays/7`, finished this week, delta vs last week).
+  - Month mode: 7-column grid (max 6 rows), intensity tint by pages, finished-book marker dot, today ring, chevron & swipe navigation.
+  - Day tap opens `DayDetailInline` **inline** below the calendar (never a bottom sheet) showing books updated with pages delta / progress range, Started/Finished labels, quotes/highlights/notes created that day, or `"Nothing logged"`.
+- **Task B — Year Card & Lazy-Loaded "Year in Books" (`src/components/YearCard.tsx`, `src/components/YearInBooksModal.tsx`, `src/components/YearHeatmapGrid.tsx`)**:
+  - Added `'year_analytics'` at the **end** of `DEFAULT_DASHBOARD_CARD_ORDER`, visible by default; existing saved `cardOrder` and `hiddenCards` are never reset or reordered.
+  - 12-month block heatmap (`grid-cols-3 sm:grid-cols-4`): each block is a mini calendar (week columns, 7 rows) with 3-letter label top-left, books/pages count top-right, current-month outline, `Less ... More` legend, and inline day detail on tap.
+  - Full-screen `YearInBooksModal` is lazy-loaded (`preloadYearInBooksModal`), linked from `YearCard`, the `Streak & Activity` card, and `ReadingInsightsModal`. Shows totals, 12-month heatmap, `Books | Pages` monthly bar chart (`scaleY`), and a virtualized Year Log (`@tanstack/react-virtual`, `useFlushSync: false`) with current month expanded and older months collapsed.
+  - Finished books without a valid `finishDate` are excluded from monthly counts and grouped under `"Undated"` at the end with `"N finished books have no date"`.
+  - Upgraded the 26-week `Streak & Activity` heatmap with locale-aware 3-letter month labels at each month's first column plus subtle gaps and alternating month tint.
+- **Task C — Performance & Safety**:
+  - Pure DST-safe local `YYYY-MM-DD` selectors in `src/utils/calendarSelectors.ts` (zero 24h ms math) with bounded `WeakMap` reference caching.
+  - Zero data or sync schema changes; animations use `transform`/`opacity` only; zero `backdrop-filter` or `transition-all`.
+
 
 

@@ -64,6 +64,7 @@ export const DashboardCustomizeSheet: React.FC<DashboardCustomizeSheetProps> = (
                   ...defaults,
                   startPage: settings.startPage,
                   openOnDashboard: settings.openOnDashboard,
+                  weekStart: settings.weekStart,
                 });
               }}
               aria-label="Reset dashboard layout"

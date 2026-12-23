@@ -163,6 +163,7 @@ import {
   preloadGenresPage,
   preloadQuotesHubPage,
   preloadVocabPage,
+  preloadYearInBooksModal,
 } from './utils/preloadChunks';
 import {
   WorkspacePage,
@@ -202,6 +203,7 @@ const GenresPage = lazy(() => preloadGenresPage().then((m) => ({ default: m.Genr
 const BinPage = lazy(() => preloadBinPage().then((m) => ({ default: m.BinPage })));
 const AuthModal = lazy(() => import('./components/AuthModal').then((m) => ({ default: m.AuthModal })));
 const IsbnScannerModal = lazy(() => import('./components/IsbnScannerModal').then((m) => ({ default: m.IsbnScannerModal })));
+const YearInBooksModal = lazy(() => preloadYearInBooksModal().then((m) => ({ default: m.YearInBooksModal })));
 
 function PustakHubAppContent() {
   const [books, setBooks] = useState<Book[]>(() => loadBooks());
@@ -362,6 +364,7 @@ function PustakHubAppContent() {
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [settingsInitialScreen, setSettingsInitialScreen] = useState<ScreenView>('main');
   const [isInsightsOpen, setIsInsightsOpen] = useState(false);
+  const [yearInBooksState, setYearInBooksState] = useState<{ isOpen: boolean; year?: number }>({ isOpen: false });
   const [isVocabOpen, setIsVocabOpen] = useState(false);
   const [isQuotesHubOpen, setIsQuotesHubOpen] = useState(false);
   const [quotesHubTarget, setQuotesHubTarget] = useState<{
@@ -2359,6 +2362,13 @@ function PustakHubAppContent() {
 
   const handleOpenGoalModal = useCallback(() => setIsGoalModalOpen(true), []);
   const handleOpenInsightsModal = useCallback(() => setIsInsightsOpen(true), []);
+  const handleOpenYearInBooks = useCallback((year?: number) => {
+    void preloadYearInBooksModal();
+    setYearInBooksState({ isOpen: true, year });
+  }, []);
+  const handleCloseYearInBooks = useCallback(() => {
+    setYearInBooksState((prev) => ({ ...prev, isOpen: false }));
+  }, []);
   const handleSeeAllCompleted = useCallback(() => {
     setSortBy('finish');
     handleSelectFilter('completed', 'grid');
@@ -2601,6 +2611,7 @@ function PustakHubAppContent() {
       isSettingsOpen ||
       isGoalModalOpen ||
       isInsightsOpen ||
+      yearInBooksState.isOpen ||
       isAuthModalOpen ||
       isIsbnScannerOpen
   );
@@ -2718,6 +2729,7 @@ function PustakHubAppContent() {
     else if (linkSheet.isOpen) screen = 'modal:add-link';
     else if (isGoalModalOpen) screen = 'modal:reading-goals';
     else if (isInsightsOpen) screen = 'modal:reading-insights';
+    else if (yearInBooksState.isOpen) screen = 'modal:year-in-books';
     else if (isAuthModalOpen) screen = 'modal:auth';
     else if (isIsbnScannerOpen) screen = 'modal:isbn-scanner';
     setActiveScreenName(screen);
@@ -2732,6 +2744,7 @@ function PustakHubAppContent() {
     linkSheet.isOpen,
     isGoalModalOpen,
     isInsightsOpen,
+    yearInBooksState.isOpen,
     isAuthModalOpen,
     isIsbnScannerOpen,
   ]);
@@ -3441,6 +3454,7 @@ function PustakHubAppContent() {
                   onUpdateBook={handleSaveBook}
                   onOpenGoalsModal={handleOpenGoalModal}
                   onOpenInsightsModal={handleOpenInsightsModal}
+                  onOpenYearInBooks={handleOpenYearInBooks}
                   onSeeAllCompleted={handleSeeAllCompleted}
                   onOpenAddBook={handleOpenAddManual}
                   showToast={showToast}
@@ -3893,6 +3907,25 @@ function PustakHubAppContent() {
               onClose={() => setIsInsightsOpen(false)}
               books={activeBooks}
               onSelectBook={(b) => setSelectedBook(b)}
+              onOpenYearInBooks={handleOpenYearInBooks}
+            />
+          </ErrorBoundary>
+        )}
+
+        {/* Full-screen Year in Books Analytics */}
+        {yearInBooksState.isOpen && (
+          <ErrorBoundary
+            screenName="modal:year-in-books"
+            variant="fullscreen"
+            onClose={handleCloseYearInBooks}
+          >
+            <YearInBooksModal
+              isOpen={yearInBooksState.isOpen}
+              onClose={handleCloseYearInBooks}
+              books={activeBooks}
+              initialYear={yearInBooksState.year}
+              weekStart={dashboardSettings.weekStart}
+              onSelectBook={(b, opts) => handleSelectBook(b, opts)}
             />
           </ErrorBoundary>
         )}
@@ -3968,6 +4001,13 @@ function PustakHubAppContent() {
                   ...dashboardSettings,
                   startPage: enabled ? 'dashboard' : 'library',
                   openOnDashboard: enabled,
+                })
+              }
+              weekStart={dashboardSettings.weekStart}
+              onWeekStartChange={(nextWeekStart) =>
+                handleDashboardSettingsChange({
+                  ...dashboardSettings,
+                  weekStart: nextWeekStart,
                 })
               }
               appLogoId={appLogoId}

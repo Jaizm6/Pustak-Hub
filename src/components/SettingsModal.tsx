@@ -132,6 +132,8 @@ interface SettingsModalProps {
   onStartPageChange?: (page: 'dashboard' | 'library') => void;
   openOnDashboard?: boolean;
   onOpenOnDashboardChange?: (enabled: boolean) => void;
+  weekStart?: 0 | 1;
+  onWeekStartChange?: (weekStart: 0 | 1) => void;
 }
 
 interface SettingsRowDef {
@@ -508,6 +510,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onStartPageChange,
   openOnDashboard = true,
   onOpenOnDashboardChange,
+  weekStart = 1,
+  onWeekStartChange,
 }) => {
   const activeLogo = useAppLogo();
   const [currentScreen, setCurrentScreen] = useState<ScreenView>(initialScreen);
@@ -1581,6 +1585,54 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       </SettingsCard>
                     );
                   })()}
+
+                  {/* Calendar Week Start (Monday default / Sunday) */}
+                  {onWeekStartChange && (
+                    <SettingsCard caption="Calendar week start">
+                      <div className="px-3.5 py-3 space-y-2.5">
+                        <div className="min-w-0">
+                          <div className="text-[13px] font-bold text-[var(--text)]">Week starts on</div>
+                          <div className="text-[11px] text-[var(--text3)] leading-snug">
+                            First day column in Calendar &amp; Year heatmaps
+                          </div>
+                        </div>
+                        <div
+                          role="radiogroup"
+                          aria-label="Week starts on"
+                          data-week-start-control="true"
+                          className="grid grid-cols-2 gap-1.5 p-1 rounded-[14px] bg-[var(--surface2)] border border-[var(--border)]"
+                        >
+                          {([
+                            { value: 1 as const, label: 'Monday' },
+                            { value: 0 as const, label: 'Sunday' },
+                          ]).map((option) => {
+                            const selected = weekStart === option.value;
+                            return (
+                              <button
+                                key={option.value}
+                                type="button"
+                                role="radio"
+                                aria-checked={selected}
+                                data-week-start-option={option.value}
+                                onClick={() => {
+                                  if (weekStart === option.value) return;
+                                  onWeekStartChange(option.value);
+                                  showToast(`Week starts on ${option.label}`);
+                                }}
+                                className={`m3-press min-h-[44px] px-3 rounded-[10px] text-[12.5px] font-bold transition-colors cursor-pointer ${
+                                  selected
+                                    ? 'bg-[var(--amber)] text-[var(--amber-contrast)] shadow-xs'
+                                    : 'text-[var(--text2)] hover:text-[var(--text)] hover:bg-[var(--surface)]/70'
+                                }`}
+                              >
+                                {option.label}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    </SettingsCard>
+                  )}
 
                   {/* App Logo & Brand Accent Card */}
                   <SettingsCard caption="App Logo & Brand Accent">

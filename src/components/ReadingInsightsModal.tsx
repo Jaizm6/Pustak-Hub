@@ -1,6 +1,6 @@
 import React, { useState, useMemo } from 'react';
 import { toProgressScale } from '../utils/uiAudit';
-import { ArrowLeft, X, Flame, Clock, Layers, TrendingUp, ChevronRight, AlertCircle } from 'lucide-react';
+import { ArrowLeft, X, Flame, Clock, Layers, TrendingUp, ChevronRight, AlertCircle, CalendarDays } from 'lucide-react';
 import { Book } from '../types/book';
 import { toLocalDateKey, useReadingActivityState } from '../utils/readingActivity';
 import {
@@ -16,6 +16,7 @@ interface ReadingInsightsModalProps {
   onClose: () => void;
   books: Book[];
   onSelectBook: (book: Book) => void;
+  onOpenYearInBooks?: (year?: number) => void;
 }
 
 export const ReadingInsightsModal: React.FC<ReadingInsightsModalProps> = ({
@@ -23,6 +24,7 @@ export const ReadingInsightsModal: React.FC<ReadingInsightsModalProps> = ({
   onClose,
   books,
   onSelectBook,
+  onOpenYearInBooks,
 }) => {
   const [activeTab, setActiveTab] = useState<'analytics' | 'series'>('analytics');
   const activityState = useReadingActivityState();
@@ -109,6 +111,32 @@ export const ReadingInsightsModal: React.FC<ReadingInsightsModalProps> = ({
         <div className="flex-1 overflow-y-auto p-4 sm:p-6 pb-8 space-y-4">
           {activeTab === 'analytics' ? (
             <>
+              {onOpenYearInBooks && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onOpenYearInBooks();
+                  }}
+                  className="m3-press w-full p-3.5 rounded-xl bg-[var(--surface2)] border border-[var(--border)] hover:border-[var(--amber)]/60 flex items-center justify-between gap-3 text-left cursor-pointer"
+                >
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div className="w-9 h-9 rounded-xl bg-[var(--amber)]/15 text-[var(--amber)] flex items-center justify-center shrink-0">
+                      <CalendarDays className="w-4 h-4" />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="text-[13px] font-bold text-[var(--text)] truncate">
+                        Year in Books
+                      </div>
+                      <div className="text-[11px] text-[var(--text3)] truncate">
+                        12-month heatmap, monthly bars &amp; full reading log
+                      </div>
+                    </div>
+                  </div>
+                  <ChevronRight className="w-4 h-4 text-[var(--text3)] shrink-0" />
+                </button>
+              )}
+
               {/* Real Streak, Logged Time & Pace Banners */}
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div className="p-3.5 rounded-xl bg-[var(--surface2)] border border-[var(--amber)]/35 flex items-center gap-3">

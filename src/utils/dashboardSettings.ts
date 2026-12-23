@@ -13,7 +13,10 @@ export type DashboardCardId =
   | 'streak_heatmap'
   | 'recently_completed'
   | 'recently_added'
-  | 'discover_new';
+  | 'discover_new'
+  | 'year_analytics';
+
+export type WeekStart = 0 | 1; // 0 = Sunday, 1 = Monday
 
 export interface DashboardCardMeta {
   id: DashboardCardId;
@@ -26,12 +29,13 @@ export const DASHBOARD_CARDS: readonly DashboardCardMeta[] = [
   { id: 'highlight_of_day', label: 'Highlight of the Day', description: 'One saved quote, stable all day' },
   { id: 'pick_for_me', label: 'Pick for Me', description: 'Oldest unread book on your shelf' },
   { id: 'your_series', label: 'Your Series', description: 'Next-up volume per series' },
-  { id: 'your_week', label: 'Your Week', description: '7-day strip with updated covers' },
+  { id: 'your_week', label: 'Calendar', description: 'Week & month reading calendar with day details' },
   { id: 'yearly_goal', label: 'Yearly Goal', description: 'Books & pages vs your target' },
   { id: 'streak_heatmap', label: 'Streak & Heatmap', description: '26-week activity grid & streaks' },
   { id: 'recently_completed', label: 'Recently Completed', description: 'Latest finished books by finish date' },
   { id: 'recently_added', label: 'Recently Added', description: 'Newest books in your library' },
   { id: 'discover_new', label: 'Discover Something New', description: 'Random unread pick with reroll' },
+  { id: 'year_analytics', label: 'Year', description: '12-month heatmap & Year in Books' },
 ] as const;
 
 export const DEFAULT_DASHBOARD_CARD_ORDER: DashboardCardId[] = DASHBOARD_CARDS.map((c) => c.id);
@@ -56,14 +60,22 @@ export interface DashboardSettings {
   startPage: StartPage;
   /** Kept in sync with startPage === 'dashboard' for backward compatibility. */
   openOnDashboard: boolean;
+  /** Calendar week start: 1 = Monday (default), 0 = Sunday. */
+  weekStart: WeekStart;
   cardOrder: DashboardCardId[];
   hiddenCards: DashboardCardId[];
+}
+
+export function resolveWeekStart(raw: unknown): WeekStart {
+  if (raw === 0 || raw === '0' || raw === 'sun' || raw === 'sunday') return 0;
+  return 1;
 }
 
 export function getDefaultDashboardSettings(): DashboardSettings {
   return {
     startPage: 'dashboard',
     openOnDashboard: true,
+    weekStart: 1,
     cardOrder: [...DEFAULT_DASHBOARD_CARD_ORDER],
     hiddenCards: [],
   };
@@ -165,6 +177,7 @@ export function normalizeDashboardSettings(raw: unknown): DashboardSettings {
   const rec = raw as Record<string, unknown>;
   const startPage = resolveStartPage(rec);
   const openOnDashboard = startPage === 'dashboard';
+  const weekStart = resolveWeekStart(rec.weekStart);
 
   const seen = new Set<DashboardCardId>();
   const cardOrder: DashboardCardId[] = [];
@@ -192,6 +205,7 @@ export function normalizeDashboardSettings(raw: unknown): DashboardSettings {
   return {
     startPage,
     openOnDashboard,
+    weekStart,
     cardOrder,
     hiddenCards: Array.from(hiddenSet),
   };

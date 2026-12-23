@@ -33,6 +33,8 @@ import type { ShowToastFn } from './UpdateProgressSheet';
 import { toLocalDateKey, useReadingActivityState } from '../utils/readingActivity';
 import { toProgressScale } from '../utils/uiAudit';
 import { DashboardCustomizeSheet } from './DashboardCustomizeSheet';
+import { CalendarCard } from './CalendarCard';
+import { YearCard } from './YearCard';
 
 export interface DashboardViewProps {
   books: Book[];
@@ -44,6 +46,7 @@ export interface DashboardViewProps {
   onOpenGoalsModal: () => void;
   onOpenInsightsModal: () => void;
   onSeeAllCompleted: () => void;
+  onOpenYearInBooks?: (year?: number) => void;
   onOpenAddBook?: () => void;
   showToast: ShowToastFn;
 }
@@ -116,6 +119,7 @@ export const DashboardView: React.FC<DashboardViewProps> = memo(({
   onOpenGoalsModal,
   onOpenInsightsModal,
   onSeeAllCompleted,
+  onOpenYearInBooks,
   onOpenAddBook,
   showToast,
 }) => {
@@ -562,60 +566,29 @@ export const DashboardView: React.FC<DashboardViewProps> = memo(({
       }
 
       case 'your_week': {
-        const week = snapshot.yourWeek;
         return (
-          <CardShell
+          <CalendarCard
             key={cardId}
-            testId={cardId}
-            title="Your Week"
-            icon={<TrendingUp className="w-4 h-4" />}
-            rightSlot={
-              <span className="text-[11px] font-mono font-bold text-[var(--amber)] tabular-nums">
-                {week.weekPagesTotal.toLocaleString()} pages
-              </span>
-            }
-          >
-            <div className="grid grid-cols-7 gap-1.5">
-              {week.days.map((day) => {
-                const topBook = day.books[0];
-                return (
-                  <div
-                    key={day.date}
-                    className={`rounded-[12px] p-1.5 flex flex-col items-center gap-1 border min-w-0 ${
-                      day.isToday
-                        ? 'bg-[var(--surface2)] border-[var(--amber)]'
-                        : 'bg-[var(--surface2)]/50 border-transparent'
-                    }`}
-                  >
-                    <span
-                      className={`text-[11px] font-semibold leading-none ${
-                        day.isToday ? 'text-[var(--amber)]' : 'text-[var(--text3)]'
-                      }`}
-                    >
-                      {day.dayLabel.slice(0, 1)}
-                    </span>
-                    <div className="w-7 h-10 rounded-[5px] overflow-hidden bg-[var(--surface3)]/80 flex items-center justify-center">
-                      {topBook ? (
-                        <MiniCover book={topBook} className="w-7 h-10 border-0 rounded-[5px]" />
-                      ) : (
-                        <span className="text-[11px] font-mono text-[var(--text3)] tabular-nums">
-                          {day.dayNumber}
-                        </span>
-                      )}
-                    </div>
-                    <span className="text-[11px] font-mono text-[var(--text2)] tabular-nums leading-none">
-                      {day.pages > 0 ? day.pages : '·'}
-                    </span>
-                  </div>
-                );
-              })}
-            </div>
-            {week.activeDaysCount === 0 && (
-              <p className="text-[11px] text-[var(--text3)] text-center pt-0.5">
-                Update progress on any book to fill your weekly strip.
-              </p>
-            )}
-          </CardShell>
+            books={books}
+            activityMap={activityState.entries}
+            todayKey={todayKey}
+            weekStart={settings.weekStart ?? 1}
+            onSelectBook={onSelectBook}
+          />
+        );
+      }
+
+      case 'year_analytics': {
+        return (
+          <YearCard
+            key={cardId}
+            books={books}
+            activityMap={activityState.entries}
+            todayKey={todayKey}
+            weekStart={settings.weekStart ?? 1}
+            onOpenYearInBooks={(yr) => onOpenYearInBooks?.(yr)}
+            onSelectBook={onSelectBook}
+          />
         );
       }
 
@@ -678,6 +651,8 @@ export const DashboardView: React.FC<DashboardViewProps> = memo(({
 
       case 'streak_heatmap': {
         const { streak, heatmap, pace } = snapshot;
+        const monthStartSet = new Set(heatmap.monthStartWeeks ?? []);
+        const weekParity = heatmap.weekMonthParity ?? [];
         const totalCols = heatmap.weeks.length;
         return (
           <CardShell
@@ -686,13 +661,24 @@ export const DashboardView: React.FC<DashboardViewProps> = memo(({
             title="Streak & Activity"
             icon={<Flame className="w-4 h-4" />}
             rightSlot={
-              <button
-                type="button"
-                onClick={onOpenInsightsModal}
-                className="m3-press min-h-[36px] px-2 rounded-lg text-[11px] font-semibold text-[var(--amber)] hover:bg-[var(--surface2)] cursor-pointer"
-              >
-                Insights
-              </button>
+              <div className="flex items-center gap-0.5">
+                {onOpenYearInBooks && (
+                  <button
+                    type="button"
+                    onClick={() => onOpenYearInBooks()}
+                    className="m3-press min-h-[36px] px-2 rounded-lg text-[11px] font-semibold text-[var(--text2)] hover:text-[var(--amber)] hover:bg-[var(--surface2)] cursor-pointer"
+                  >
+                    Year
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={onOpenInsightsModal}
+                  className="m3-press min-h-[36px] px-2 rounded-lg text-[11px] font-semibold text-[var(--amber)] hover:bg-[var(--surface2)] cursor-pointer"
+                >
+                  Insights
+                </button>
+              </div>
             }
           >
             <div className="flex items-center justify-between gap-3 px-1">
@@ -712,45 +698,55 @@ export const DashboardView: React.FC<DashboardViewProps> = memo(({
             </div>
 
             <div className="overflow-x-auto pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-              <div className="min-w-[300px] space-y-1">
-                {/* Month labels */}
-                <div
-                  className="grid gap-[3px] text-[10px] text-[var(--text3)] font-mono"
-                  style={{ gridTemplateColumns: `repeat(${totalCols}, minmax(0, 1fr))` }}
-                >
+              <div className="min-w-[340px] space-y-1">
+                {/* Month labels anchored at first column of each month */}
+                <div className="flex items-end text-[10px] text-[var(--text3)] font-semibold">
                   {heatmap.weeks.map((_, wIdx) => {
                     const labelObj = heatmap.monthLabels.find((m) => m.weekIndex === wIdx);
+                    const hasGap = monthStartSet.has(wIdx);
                     return (
-                      <div key={wIdx} className="truncate leading-none">
+                      <div
+                        key={wIdx}
+                        className={`flex-1 min-w-0 leading-none overflow-visible whitespace-nowrap ${
+                          hasGap ? 'ml-[4px]' : 'ml-[2px] first:ml-0'
+                        }`}
+                      >
                         {labelObj ? labelObj.label : ''}
                       </div>
                     );
                   })}
                 </div>
 
-                {/* 26-week grid */}
-                <div
-                  className="grid gap-[3px]"
-                  style={{ gridTemplateColumns: `repeat(${totalCols}, minmax(0, 1fr))` }}
-                >
-                  {heatmap.weeks.map((weekCol, wIdx) => (
-                    <div key={wIdx} className="grid grid-rows-7 gap-[3px]">
-                      {weekCol.map((cell) => (
-                        <div
-                          key={cell.date}
-                          title={
-                            cell.isFuture
-                              ? cell.date
-                              : `${cell.date}: ${cell.pages} pages${cell.estimated ? ' (est.)' : ''}`
-                          }
-                          className={`aspect-square rounded-[2px] ${
-                            cell.isFuture ? 'bg-transparent' : HEATMAP_LEVEL_CLASS[cell.level]
-                          } ${cell.isToday ? 'ring-1 ring-[var(--amber)] ring-offset-1 ring-offset-[var(--surface)]' : ''}`}
-                        />
-                      ))}
-                    </div>
-                  ))}
+                {/* 26-week grid with subtle month gap + alternating tint */}
+                <div className="flex">
+                  {heatmap.weeks.map((weekCol, wIdx) => {
+                    const hasGap = monthStartSet.has(wIdx);
+                    const isAltMonth = weekParity[wIdx] === 1;
+                    return (
+                      <div
+                        key={wIdx}
+                        className={`flex-1 min-w-0 grid grid-rows-7 gap-[3px] rounded-[3px] ${
+                          hasGap ? 'ml-[4px]' : 'ml-[2px] first:ml-0'
+                        } ${isAltMonth ? 'bg-[var(--surface2)]/40' : ''}`}
+                      >
+                        {weekCol.map((cell) => (
+                          <div
+                            key={cell.date}
+                            title={
+                              cell.isFuture
+                                ? cell.date
+                                : `${cell.date}: ${cell.pages} pages${cell.estimated ? ' (est.)' : ''}`
+                            }
+                            className={`aspect-square rounded-[2px] ${
+                              cell.isFuture ? 'bg-transparent' : HEATMAP_LEVEL_CLASS[cell.level]
+                            } ${cell.isToday ? 'ring-1 ring-[var(--amber)] ring-offset-1 ring-offset-[var(--surface)]' : ''}`}
+                          />
+                        ))}
+                      </div>
+                    );
+                  })}
                 </div>
+                <span className="sr-only">{totalCols} weeks displayed</span>
               </div>
             </div>
             {heatmap.activeDaysInRange === 0 && (

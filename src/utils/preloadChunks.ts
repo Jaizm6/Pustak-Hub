@@ -7,6 +7,7 @@ let quotesHubPagePromise: Promise<typeof import('../components/QuotesHubPage')> 
 let curatedPagePromise: Promise<typeof import('../components/CuratedPage')> | null = null;
 let genresPagePromise: Promise<typeof import('../components/GenresPage')> | null = null;
 let binPagePromise: Promise<typeof import('../components/BinPage')> | null = null;
+let yearInBooksModalPromise: Promise<typeof import('../components/YearInBooksModal')> | null = null;
 
 export function preloadBookDetailPage(): Promise<typeof import('../components/BookDetailPage')> {
   if (!bookDetailPagePromise) {
@@ -69,6 +70,13 @@ export function preloadBinPage(): Promise<typeof import('../components/BinPage')
     binPagePromise = import('../components/BinPage');
   }
   return binPagePromise;
+}
+
+export function preloadYearInBooksModal(): Promise<typeof import('../components/YearInBooksModal')> {
+  if (!yearInBooksModalPromise) {
+    yearInBooksModalPromise = import('../components/YearInBooksModal');
+  }
+  return yearInBooksModalPromise;
 }
 
 export type PreloadableWorkspaceTab = 'dashboard' | 'hubs' | 'vocab' | 'quotes' | 'curated' | 'genres' | 'bin';
