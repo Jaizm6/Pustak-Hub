@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { ArrowLeft, X, LogOut, CheckCircle2, ShieldCheck } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { mapGoogleAuthError } from '../lib/googleOAuth';
 import { updateProviderStatus } from '../utils/syncStorage';
 import { PushtakLogo, PushtakBrandWordmark } from './PushtakLogo';
 
@@ -34,8 +35,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, showToast
       }));
       showToast(`Signed in as ${session.email} ✓`);
       onClose();
-    } catch (err: any) {
-      setError(err?.message || 'Google sign in failed');
+    } catch (err: unknown) {
+      setError(mapGoogleAuthError(err));
     }
   };
 

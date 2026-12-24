@@ -191,6 +191,10 @@ export interface CalendarWeekDay {
   coverBooks: Book[];
   bookIds: string[];
   estimated: boolean;
+  hasPagesRead: boolean;
+  hasFinished: boolean;
+  hasQuoteOrNote: boolean;
+  hasStarted: boolean;
 }
 
 export interface WeekCalendarResult {
@@ -235,6 +239,71 @@ export function buildWeekCalendar(params: {
   const headerYear = midDt.getFullYear();
   const headerMonthIndex = midDt.getMonth();
 
+  // Single-pass scan for started books, finished books, and quotes/highlights/notes inside this week
+  const startedDates = new Set<string>();
+  const finishedDates = new Set<string>();
+  const quoteOrNoteDates = new Set<string>();
+  for (const book of params.books) {
+    if (!book || !book.id || book.deletedAt || book.purgedAt) continue;
+
+    if (typeof book.startDate === 'string') {
+      const sk = book.startDate.trim().slice(0, 10);
+      if (sk >= weekStartKey && sk <= weekEndKey && sk <= params.todayKey && isValidLocalDateKey(sk)) {
+        startedDates.add(sk);
+      }
+    }
+
+    if (isBookCompleted(book)) {
+      const fk = getValidFinishDateKey(book);
+      if (fk && fk >= weekStartKey && fk <= weekEndKey && fk <= params.todayKey) {
+        finishedDates.add(fk);
+      }
+    }
+
+    if (Array.isArray(book.progressLog)) {
+      for (const pl of book.progressLog) {
+        if (!pl || typeof pl.at !== 'number' || !Number.isFinite(pl.at)) continue;
+        const pk = toLocalDateKey(pl.at);
+        if (pk < weekStartKey || pk > weekEndKey || pk > params.todayKey) continue;
+        if (pl.from === 0 && pl.to > 0) startedDates.add(pk);
+        if (pl.status === 'completed') finishedDates.add(pk);
+      }
+    }
+
+    if (Array.isArray(book.quotes)) {
+      for (const q of book.quotes) {
+        if (!q || q.deletedAt || q.purgedAt || !q.text?.trim()) continue;
+        if (typeof q.createdAt !== 'number' || !Number.isFinite(q.createdAt)) continue;
+        const qk = toLocalDateKey(q.createdAt);
+        if (qk >= weekStartKey && qk <= weekEndKey && qk <= params.todayKey) {
+          quoteOrNoteDates.add(qk);
+        }
+      }
+    }
+
+    if (Array.isArray(book.highlights)) {
+      for (const h of book.highlights) {
+        if (!h || h.deletedAt || h.purgedAt || !h.text?.trim()) continue;
+        if (typeof h.createdAt !== 'number' || !Number.isFinite(h.createdAt)) continue;
+        const hk = toLocalDateKey(h.createdAt);
+        if (hk >= weekStartKey && hk <= weekEndKey && hk <= params.todayKey) {
+          quoteOrNoteDates.add(hk);
+        }
+      }
+    }
+
+    if (Array.isArray(book.noteItems)) {
+      for (const n of book.noteItems) {
+        if (!n || n.deletedAt || n.purgedAt || !n.text?.trim()) continue;
+        if (typeof n.createdAt !== 'number' || !Number.isFinite(n.createdAt)) continue;
+        const nk = toLocalDateKey(n.createdAt);
+        if (nk >= weekStartKey && nk <= weekEndKey && nk <= params.todayKey) {
+          quoteOrNoteDates.add(nk);
+        }
+      }
+    }
+  }
+
   const days: CalendarWeekDay[] = [];
   let totalPages = 0;
   let activeDays = 0;
@@ -275,6 +344,11 @@ export function buildWeekCalendar(params: {
       finishedCount += finishedIds.length;
     }
 
+    const hasPagesRead = !isFuture && pages > 0;
+    const hasFinished = !isFuture && (finishedIds.length > 0 || finishedDates.has(date));
+    const hasQuoteOrNote = !isFuture && quoteOrNoteDates.has(date);
+    const hasStarted = !isFuture && startedDates.has(date);
+
     days.push({
       date,
       dayOfWeek: dt.getDay(),
@@ -288,6 +362,10 @@ export function buildWeekCalendar(params: {
       coverBooks,
       bookIds: allIds,
       estimated: Boolean(entry?.estimated),
+      hasPagesRead,
+      hasFinished,
+      hasQuoteOrNote,
+      hasStarted,
     });
   }
 

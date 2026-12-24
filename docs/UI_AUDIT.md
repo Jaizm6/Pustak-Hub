@@ -274,5 +274,28 @@ Audit date: 2026-12-21
   - Pure DST-safe local `YYYY-MM-DD` selectors in `src/utils/calendarSelectors.ts` (zero 24h ms math) with bounded `WeakMap` reference caching.
   - Zero data or sync schema changes; animations use `transform`/`opacity` only; zero `backdrop-filter` or `transition-all`.
 
+---
 
+## Calendar Card Restyle & Google Drive Sign-in Help (2026-12-24)
 
+### Task A — Habit-Tracker Calendar Card Restyle (`src/index.css`, `src/utils/calendarSelectors.ts`, `src/components/CalendarCard.tsx`)
+- Kept card ID `'your_week'`, saved layouts, `Week | Month` toggle, `DayDetailInline`, and all pure selectors intact.
+- Added a clickable month/year dropdown picker (`data-calendar-month-picker`) in the header alongside prev/next chevrons, `Today`, and compact `Week | Month` toggle.
+- Extended `CalendarWeekDay` with a single-pass week scan yielding 4 boolean dot flags: `hasPagesRead`, `hasFinished`, `hasQuoteOrNote`, and `hasStarted`.
+- Defined `--cal-card-bg`, `--cal-card-border`, `--cal-selected-bg`, `--cal-selected-fg`, `--cal-today-ring`, `--cal-muted-fg`, `--cal-dot-pages`, `--cal-dot-finished`, `--cal-dot-note`, and `--cal-dot-started` across **all 7 themes** (`dark`, `amoled`, `parchment`, `sage`, `espresso`, `light`, `white`). Zero hardcoded hex colors remain in `CalendarCard.tsx`.
+  - Selected badge white text (`#FFFFFF`) achieves **5.71:1–7.90:1** contrast on every theme's deep primary-700 `--cal-selected-bg` (AA ≥ 4.5:1).
+  - All 4 dot colors achieve **5.06:1–10.34:1** contrast on every theme's `--cal-card-bg` (≥ 3:1). Selected cards place dots inside a compact `--cal-card-bg` pill tray to preserve identical contrast.
+- Material 3 Expressive 8-petal flower badge uses **ONE shared SVG mask path** (`.cal-flower-badge` in `src/index.css`, zero filters/blur). Selection pop animates `transform` only (`scale` + `rotate`, `150ms`). Under `[data-perf="lite"]` and `@media (prefers-reduced-motion: reduce)`, badges fall back to rounded squares (`border-radius: 10px`) with no animation.
+- Month grid shows flower badges **only** for today, the selected day, and days with a finished book (`finishedCount > 0`); `YearHeatmapGrid.tsx` and Dashboard Streak heatmap remain rounded squares with no flowers.
+- Week strip swipe gesture is strictly isolated (`data-calendar-swipe-strip`, `touch-action: pan-y`, horizontal angle lock `Math.abs(dx) > Math.abs(dy) * 1.3`, `stopPropagation` on touch/pointer handlers) so swipes never open the side drawer or move the Dashboard card row.
+
+### Task B — Google Drive Sign-in Diagnosis & "Sign-in help" (`src/lib/googleOAuth.ts`, `src/components/SyncBackupPanel.tsx`, `src/components/AuthModal.tsx`)
+- **No sync logic or schema changes.** Scope remains strictly `https://www.googleapis.com/auth/drive.appdata` only; zero client secrets exist in `src/` or `.env.example`.
+- **Env var names**: `VITE_GOOGLE_WEB_CLIENT_ID` (fallback public web client ID) and `VITE_GOOGLE_ANDROID_CLIENT_ID` (fallback public Android client ID).
+- **Web flow & origins**: Google Identity Services (GIS) OAuth2 Token Client popup (`initTokenClient` / `requestAccessToken`). Origins to authorize in Google Cloud Web client:
+  - `https://ais-dev-wr7q4lx53rbbziodyxff6b-1027081880380.asia-southeast1.run.app`
+  - `https://ais-pre-wr7q4lx53rbbziodyxff6b-1027081880380.asia-southeast1.run.app`
+  - `http://localhost:3000` (local dev)
+  - Note: `https://localhost` is the Capacitor Android WebView origin (`androidScheme: "https"`), but native Android does NOT use Web GIS popup/redirect.
+- **Native Android path**: `@capgo/capacitor-social-login@6.0.1` (`SocialLogin.initialize({ google: { webClientId: GOOGLE_WEB_CLIENT_ID, mode: 'online' } })`). Requires an Android OAuth client in the same Google Cloud project for package `com.jaiz.pustakhub` with the signing keystore SHA-1. Confirmed both `signInWithGoogleOAuth()` and `silentRefreshGoogleToken()` branch on `isNativeCapacitorAndroid()` and never open a WebView popup/redirect.
+- **UI & Error Mapping**: Added exported `getCurrentOrigin()` and `mapGoogleAuthError()` (maps `invalid_client`, `origin_mismatch`, `access_denied`, `popup_closed`, never echoes tokens/secrets) and a collapsible **"Sign-in help"** panel under Google Drive in `SyncBackupPanel.tsx` showing current origin + Copy button, active public client ID, and the 3 plain setup steps.

@@ -1,5 +1,12 @@
-import React, { memo, useCallback, useMemo, useRef, useState } from 'react';
-import { BookOpen, Calendar as CalendarIcon, ChevronLeft, ChevronRight, TrendingDown, TrendingUp } from 'lucide-react';
+import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Calendar as CalendarIcon,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  TrendingDown,
+  TrendingUp,
+} from 'lucide-react';
 import type { Book } from '../types/book';
 import type { BookDetailTab } from '../utils/bookDetailTabSession';
 import type { ActivityMap } from '../utils/dashboardSelectors';
@@ -8,8 +15,9 @@ import {
   buildDayDetail,
   buildMonthCalendar,
   buildWeekCalendar,
+  formatShortMonthName,
+  makeLocalDateKey,
 } from '../utils/calendarSelectors';
-import { useBookCover } from '../utils/fileStore';
 import { addLocalDays, parseLocalDateKey } from '../utils/readingActivity';
 import { DayDetailInline } from './DayDetailInline';
 
@@ -22,35 +30,122 @@ interface CalendarCardProps {
 }
 
 const INTENSITY_BG: Record<0 | 1 | 2 | 3 | 4, string> = {
-  0: 'bg-[var(--surface2)]/60',
+  0: 'bg-[var(--cal-card-bg)]',
   1: 'bg-[var(--amber)]/20',
   2: 'bg-[var(--amber)]/38',
   3: 'bg-[var(--amber)]/62',
   4: 'bg-[var(--amber)]/88',
 };
 
-const CalendarMiniCover: React.FC<{ book: Book; overlap?: boolean }> = ({ book, overlap }) => {
-  const { src } = useBookCover(book);
-  return (
-    <div
-      className={`w-[22px] h-[31px] rounded-[4px] overflow-hidden bg-[var(--surface3)] border border-[var(--surface)] shrink-0 flex items-center justify-center ${
-        overlap ? '-ml-2.5' : ''
-      }`}
-    >
-      {src ? (
-        <img
-          src={src}
-          alt={book.title}
-          width={22}
-          height={31}
-          loading="lazy"
-          decoding="async"
-          className="w-full h-full object-cover"
+const DOT_LEGEND = [
+  { key: 'pages', label: 'Pages read', colorVar: 'var(--cal-dot-pages)' },
+  { key: 'finished', label: 'Finished a book', colorVar: 'var(--cal-dot-finished)' },
+  { key: 'note', label: 'Quote or note added', colorVar: 'var(--cal-dot-note)' },
+  { key: 'started', label: 'Started a book', colorVar: 'var(--cal-dot-started)' },
+] as const;
+
+interface FlowerNumberBadgeProps {
+  dayNumber: number;
+  variant: 'selected' | 'today' | 'finished' | 'default';
+  active?: boolean;
+  size?: 'week' | 'month';
+}
+
+const FlowerNumberBadge: React.FC<FlowerNumberBadgeProps> = ({
+  dayNumber,
+  variant,
+  active,
+  size = 'week',
+}) => {
+  const dimClass = size === 'week' ? 'w-8 h-8' : 'w-7 h-7';
+  const textSize = size === 'week' ? 'text-[12px]' : 'text-[11px]';
+
+  if (variant === 'selected') {
+    return (
+      <span
+        data-cal-flower="selected"
+        className={`relative ${dimClass} flex items-center justify-center shrink-0 cal-flower-selected cal-flower-pop`}
+      >
+        <span
+          aria-hidden="true"
+          className="cal-flower-badge absolute inset-0 bg-[var(--cal-selected-fg)]/85"
         />
-      ) : (
-        <BookOpen className="w-2.5 h-2.5 text-[var(--text3)]" />
-      )}
-    </div>
+        <span
+          aria-hidden="true"
+          className="cal-flower-badge absolute inset-[2px] bg-[var(--cal-selected-bg)]"
+        />
+        <span
+          className={`relative z-10 ${textSize} font-mono font-extrabold tabular-nums leading-none text-[var(--cal-selected-fg)]`}
+        >
+          {dayNumber}
+        </span>
+      </span>
+    );
+  }
+
+  if (variant === 'today') {
+    return (
+      <span
+        data-cal-flower="today"
+        className={`relative ${dimClass} flex items-center justify-center shrink-0`}
+      >
+        <span
+          aria-hidden="true"
+          className="cal-flower-badge absolute inset-0 bg-[var(--cal-today-ring)]"
+        />
+        <span
+          aria-hidden="true"
+          className="cal-flower-badge absolute inset-[2px] bg-[var(--cal-card-bg)]"
+        />
+        <span
+          className={`relative z-10 ${textSize} font-mono font-extrabold tabular-nums leading-none text-[var(--text)]`}
+        >
+          {dayNumber}
+        </span>
+      </span>
+    );
+  }
+
+  if (variant === 'finished') {
+    return (
+      <span
+        data-cal-flower="finished"
+        className={`relative ${dimClass} flex items-center justify-center shrink-0`}
+      >
+        <span
+          aria-hidden="true"
+          className="cal-flower-badge absolute inset-0 bg-[var(--cal-dot-finished)]"
+        />
+        <span
+          aria-hidden="true"
+          className="cal-flower-badge absolute inset-[2px] bg-[var(--cal-card-bg)]"
+        />
+        <span
+          className={`relative z-10 ${textSize} font-mono font-bold tabular-nums leading-none text-[var(--text)]`}
+        >
+          {dayNumber}
+        </span>
+      </span>
+    );
+  }
+
+  return (
+    <span
+      data-cal-flower="default"
+      className={`relative ${dimClass} flex items-center justify-center shrink-0`}
+    >
+      <span
+        aria-hidden="true"
+        className={`cal-flower-badge absolute inset-0 ${
+          active ? 'bg-[var(--cal-selected-bg)]/22' : 'bg-[var(--surface3)]'
+        }`}
+      />
+      <span
+        className={`relative z-10 ${textSize} font-mono font-bold tabular-nums leading-none text-[var(--text)]`}
+      >
+        {dayNumber}
+      </span>
+    </span>
   );
 };
 
@@ -63,12 +158,36 @@ export const CalendarCard: React.FC<CalendarCardProps> = memo(({
 }) => {
   const [mode, setMode] = useState<'week' | 'month'>('week');
   const [anchorDateKey, setAnchorDateKey] = useState<string>(todayKey);
-  const [selectedDateKey, setSelectedDateKey] = useState<string | null>(null);
+  const [selectedDateKey, setSelectedDateKey] = useState<string | null>(todayKey);
   const [swipeOffsetX, setSwipeOffsetX] = useState<number>(0);
-
-  const swipeStartRef = useRef<{ x: number; y: number; lockedAxis: 'x' | 'y' | null } | null>(null);
+  const [pickerOpen, setPickerOpen] = useState(false);
 
   const anchorDt = useMemo(() => parseLocalDateKey(anchorDateKey), [anchorDateKey]);
+  const [pickerYear, setPickerYear] = useState<number>(() => anchorDt.getFullYear());
+
+  const pickerRef = useRef<HTMLDivElement | null>(null);
+  const swipeStartRef = useRef<{ x: number; y: number; lockedAxis: 'x' | 'y' | null } | null>(null);
+
+  useEffect(() => {
+    if (!pickerOpen) return;
+    setPickerYear(anchorDt.getFullYear());
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setPickerOpen(false);
+    };
+    const onPointerDown = (e: MouseEvent | TouchEvent) => {
+      if (pickerRef.current && !pickerRef.current.contains(e.target as Node)) {
+        setPickerOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    document.addEventListener('mousedown', onPointerDown);
+    document.addEventListener('touchstart', onPointerDown, { passive: true });
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      document.removeEventListener('mousedown', onPointerDown);
+      document.removeEventListener('touchstart', onPointerDown);
+    };
+  }, [pickerOpen, anchorDt]);
 
   const weekData = useMemo(
     () =>
@@ -117,27 +236,35 @@ export const CalendarCard: React.FC<CalendarCardProps> = memo(({
         setAnchorDateKey((prev) => {
           const dt = parseLocalDateKey(prev);
           const nextDt = new Date(dt.getFullYear(), dt.getMonth() + dir, 15, 12, 0, 0, 0);
-          const y = nextDt.getFullYear();
-          const m = nextDt.getMonth() + 1;
-          return `${y}-${m < 10 ? `0${m}` : m}-15`;
+          return makeLocalDateKey(nextDt.getFullYear(), nextDt.getMonth(), 15);
         });
       }
     },
     [mode]
   );
 
+  const selectMonthYear = useCallback((year: number, monthIndex: number) => {
+    setAnchorDateKey(makeLocalDateKey(year, monthIndex, 15));
+    setPickerOpen(false);
+  }, []);
+
   const goToToday = useCallback(() => {
     setAnchorDateKey(todayKey);
     setSelectedDateKey(todayKey);
+    setPickerOpen(false);
   }, [todayKey]);
 
+  // Isolated swipe handlers: strictly scoped to the calendar strip so touches never
+  // open the side drawer or drag/scroll the surrounding Dashboard card row.
   const handleTouchStart = useCallback((e: React.TouchEvent) => {
+    e.stopPropagation();
     const t = e.touches[0];
     if (!t) return;
     swipeStartRef.current = { x: t.clientX, y: t.clientY, lockedAxis: null };
   }, []);
 
   const handleTouchMove = useCallback((e: React.TouchEvent) => {
+    e.stopPropagation();
     const st = swipeStartRef.current;
     const t = e.touches[0];
     if (!st || !t) return;
@@ -148,6 +275,7 @@ export const CalendarCard: React.FC<CalendarCardProps> = memo(({
       st.lockedAxis = Math.abs(dx) > Math.abs(dy) * 1.3 ? 'x' : 'y';
     }
     if (st.lockedAxis === 'x') {
+      if (e.cancelable) e.preventDefault();
       const clamped = Math.max(-64, Math.min(64, dx * 0.65));
       setSwipeOffsetX(clamped);
     }
@@ -155,6 +283,7 @@ export const CalendarCard: React.FC<CalendarCardProps> = memo(({
 
   const handleTouchEnd = useCallback(
     (e: React.TouchEvent) => {
+      e.stopPropagation();
       const st = swipeStartRef.current;
       swipeStartRef.current = null;
       setSwipeOffsetX(0);
@@ -168,12 +297,30 @@ export const CalendarCard: React.FC<CalendarCardProps> = memo(({
     [stepPeriod]
   );
 
+  const handleTouchCancel = useCallback((e: React.TouchEvent) => {
+    e.stopPropagation();
+    swipeStartRef.current = null;
+    setSwipeOffsetX(0);
+  }, []);
+
+  const handleStripPointerDown = useCallback((e: React.PointerEvent) => {
+    e.stopPropagation();
+  }, []);
+
   const handleDayToggle = useCallback((dateKey: string) => {
     setSelectedDateKey((prev) => (prev === dateKey ? null : dateKey));
   }, []);
 
-  const headerLabel = mode === 'week' ? weekData.monthYearLabel : (monthData?.monthYearLabel ?? weekData.monthYearLabel);
-  const usingEstimated = mode === 'week' ? weekData.usingEstimatedFallback : Boolean(monthData?.usingEstimatedFallback);
+  const headerLabel =
+    mode === 'week'
+      ? weekData.monthYearLabel
+      : (monthData?.monthYearLabel ?? weekData.monthYearLabel);
+  const usingEstimated =
+    mode === 'week' ? weekData.usingEstimatedFallback : Boolean(monthData?.usingEstimatedFallback);
+
+  const activeHeaderYear = mode === 'week' ? weekData.headerYear : (monthData?.year ?? anchorDt.getFullYear());
+  const activeHeaderMonth =
+    mode === 'week' ? weekData.headerMonthIndex : (monthData?.monthIndex ?? anchorDt.getMonth());
 
   const isCurrentPeriod = useMemo(() => {
     if (mode === 'week') {
@@ -194,18 +341,85 @@ export const CalendarCard: React.FC<CalendarCardProps> = memo(({
       data-calendar-card="true"
       className="rounded-[18px] bg-[var(--surface)] border border-[var(--border)] p-3 sm:p-3.5 space-y-2.5 min-w-0"
     >
-      {/* Header: "Dec 2026", prev/next chevrons, Today, Week | Month */}
+      {/* Header row: date dropdown (month/year picker), prev/next, Today, compact Week | Month */}
       <div className="flex items-center justify-between gap-2 flex-wrap">
-        <div className="flex items-center gap-1 min-w-0">
+        <div className="flex items-center gap-1 min-w-0 relative" ref={pickerRef}>
           <span className="text-[var(--amber)] shrink-0 mr-0.5">
             <CalendarIcon className="w-4 h-4" />
           </span>
-          <h3
-            data-calendar-header-label="true"
-            className="font-serif-title font-bold text-[14px] text-[var(--text)] truncate"
+
+          <button
+            type="button"
+            data-calendar-month-picker="true"
+            aria-haspopup="dialog"
+            aria-expanded={pickerOpen}
+            onClick={() => setPickerOpen((o) => !o)}
+            className="m3-press min-h-[36px] px-2 rounded-lg hover:bg-[var(--surface2)] flex items-center gap-1 cursor-pointer min-w-0"
           >
-            {headerLabel}
-          </h3>
+            <h3
+              data-calendar-header-label="true"
+              className="font-serif-title font-bold text-[14px] text-[var(--text)] truncate"
+            >
+              {headerLabel}
+            </h3>
+            <ChevronDown
+              className={`w-3.5 h-3.5 text-[var(--cal-muted-fg)] shrink-0 transition-transform duration-150 ${
+                pickerOpen ? 'rotate-180' : ''
+              }`}
+            />
+          </button>
+
+          {pickerOpen && (
+            <div
+              role="dialog"
+              aria-label="Choose month and year"
+              data-calendar-picker-dialog="true"
+              className="absolute left-0 top-full mt-1.5 z-40 w-[232px] rounded-[16px] bg-[var(--surface)] border border-[var(--cal-card-border)] p-2.5 shadow-xl space-y-2"
+            >
+              <div className="flex items-center justify-between gap-1">
+                <button
+                  type="button"
+                  aria-label="Previous year"
+                  onClick={() => setPickerYear((y) => y - 1)}
+                  className="m3-press w-8 h-8 rounded-full hover:bg-[var(--surface2)] text-[var(--text2)] flex items-center justify-center cursor-pointer"
+                >
+                  <ChevronLeft className="w-4 h-4" />
+                </button>
+                <span className="font-mono font-bold text-[13px] text-[var(--text)] tabular-nums">
+                  {pickerYear}
+                </span>
+                <button
+                  type="button"
+                  aria-label="Next year"
+                  onClick={() => setPickerYear((y) => y + 1)}
+                  className="m3-press w-8 h-8 rounded-full hover:bg-[var(--surface2)] text-[var(--text2)] flex items-center justify-center cursor-pointer"
+                >
+                  <ChevronRight className="w-4 h-4" />
+                </button>
+              </div>
+              <div className="grid grid-cols-3 gap-1">
+                {Array.from({ length: 12 }, (_, mIdx) => {
+                  const isCurrentSelection =
+                    pickerYear === activeHeaderYear && mIdx === activeHeaderMonth;
+                  return (
+                    <button
+                      key={mIdx}
+                      type="button"
+                      onClick={() => selectMonthYear(pickerYear, mIdx)}
+                      className={`m3-press min-h-[32px] rounded-[9px] text-[11.5px] font-semibold cursor-pointer ${
+                        isCurrentSelection
+                          ? 'bg-[var(--cal-selected-bg)] text-[var(--cal-selected-fg)]'
+                          : 'bg-[var(--cal-card-bg)] text-[var(--text)] hover:bg-[var(--surface3)]'
+                      }`}
+                    >
+                      {formatShortMonthName(mIdx)}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
           <button
             type="button"
             onClick={() => stepPeriod(-1)}
@@ -229,7 +443,7 @@ export const CalendarCard: React.FC<CalendarCardProps> = memo(({
             <button
               type="button"
               onClick={goToToday}
-              className="m3-press min-h-[32px] px-2.5 rounded-lg bg-[var(--surface2)] border border-[var(--border)] text-[11px] font-semibold text-[var(--amber)] hover:bg-[var(--surface3)] cursor-pointer"
+              className="m3-press min-h-[32px] px-2.5 rounded-lg bg-[var(--cal-card-bg)] border border-[var(--cal-card-border)] text-[11px] font-semibold text-[var(--amber)] hover:bg-[var(--surface3)] cursor-pointer"
             >
               Today
             </button>
@@ -237,7 +451,7 @@ export const CalendarCard: React.FC<CalendarCardProps> = memo(({
           <div
             role="tablist"
             aria-label="Calendar view mode"
-            className="flex items-center p-0.5 rounded-[10px] bg-[var(--surface2)] border border-[var(--border)]"
+            className="flex items-center p-0.5 rounded-[10px] bg-[var(--cal-card-bg)] border border-[var(--cal-card-border)]"
           >
             {(['week', 'month'] as const).map((tab) => {
               const active = mode === tab;
@@ -250,8 +464,8 @@ export const CalendarCard: React.FC<CalendarCardProps> = memo(({
                   onClick={() => setMode(tab)}
                   className={`m3-press min-h-[28px] px-2.5 rounded-[7px] text-[11px] font-bold transition-[transform,opacity] cursor-pointer ${
                     active
-                      ? 'bg-[var(--amber)] text-[var(--amber-contrast)]'
-                      : 'text-[var(--text2)] hover:text-[var(--text)]'
+                      ? 'bg-[var(--cal-selected-bg)] text-[var(--cal-selected-fg)]'
+                      : 'text-[var(--cal-muted-fg)] hover:text-[var(--text)]'
                   }`}
                 >
                   {tab === 'week' ? 'Week' : 'Month'}
@@ -262,12 +476,16 @@ export const CalendarCard: React.FC<CalendarCardProps> = memo(({
         </div>
       </div>
 
-      {/* Swipeable Calendar Body (transform-only gesture feedback) */}
+      {/* Isolated Swipeable Calendar Body (transform-only gesture feedback, touch-action: pan-y) */}
       <div
+        data-calendar-swipe-strip="true"
         onTouchStart={handleTouchStart}
         onTouchMove={handleTouchMove}
         onTouchEnd={handleTouchEnd}
+        onTouchCancel={handleTouchCancel}
+        onPointerDown={handleStripPointerDown}
         className="overflow-hidden touch-pan-y"
+        style={{ touchAction: 'pan-y' }}
       >
         <div
           className={swipeOffsetX === 0 ? 'transition-transform duration-150 ease-out' : ''}
@@ -275,65 +493,100 @@ export const CalendarCard: React.FC<CalendarCardProps> = memo(({
         >
           {mode === 'week' ? (
             <div className="space-y-2.5">
-              <div className="grid grid-cols-7 gap-1">
+              <div className="grid grid-cols-7 gap-1.5">
                 {weekData.days.map((day) => {
                   const isSelected = selectedDateKey === day.date;
+                  const dots: Array<{ key: string; label: string; colorVar: string }> = [];
+                  if (day.hasPagesRead) {
+                    dots.push({ key: 'pages', label: 'Pages read', colorVar: 'var(--cal-dot-pages)' });
+                  }
+                  if (day.hasFinished) {
+                    dots.push({ key: 'finished', label: 'Finished a book', colorVar: 'var(--cal-dot-finished)' });
+                  }
+                  if (day.hasQuoteOrNote) {
+                    dots.push({ key: 'note', label: 'Quote or note added', colorVar: 'var(--cal-dot-note)' });
+                  }
+                  if (day.hasStarted) {
+                    dots.push({ key: 'started', label: 'Started a book', colorVar: 'var(--cal-dot-started)' });
+                  }
+
+                  const badgeVariant: FlowerNumberBadgeProps['variant'] = isSelected
+                    ? 'selected'
+                    : day.isToday
+                      ? 'today'
+                      : 'default';
+
                   return (
                     <button
                       key={day.date}
                       type="button"
                       data-calendar-day={day.date}
                       aria-pressed={isSelected}
+                      aria-label={`${day.weekdayLabel} ${day.dayNumber}${day.pages > 0 ? `, ${day.pages} pages` : ''}${day.hasFinished ? ', finished a book' : ''}`}
                       onClick={() => handleDayToggle(day.date)}
-                      className={`m3-press rounded-[12px] py-1.5 px-0.5 flex flex-col items-center gap-1 min-w-0 cursor-pointer border ${
+                      className={`m3-press rounded-[14px] py-2 px-0.5 flex flex-col items-center gap-1.5 min-w-0 cursor-pointer border transition-transform duration-150 ${
                         isSelected
-                          ? 'bg-[var(--surface2)] border-[var(--amber)]'
-                          : 'bg-[var(--surface2)]/45 border-transparent hover:bg-[var(--surface2)]/80'
-                      } ${day.isFuture ? 'opacity-45' : ''}`}
+                          ? 'bg-[var(--cal-selected-bg)] border-[var(--cal-selected-bg)]'
+                          : day.isToday
+                            ? 'bg-[var(--cal-card-bg)] border-[var(--cal-today-ring)]/75 hover:bg-[var(--surface3)]'
+                            : 'bg-[var(--cal-card-bg)] border-[var(--cal-card-border)] hover:bg-[var(--surface3)]'
+                      } ${day.isFuture && !isSelected ? 'opacity-45' : ''}`}
                     >
                       <span
                         className={`text-[10.5px] font-semibold leading-none ${
-                          day.isToday ? 'text-[var(--amber)]' : 'text-[var(--text3)]'
+                          isSelected
+                            ? 'text-[var(--cal-selected-fg)]/90'
+                            : day.isToday
+                              ? 'text-[var(--cal-today-ring)]'
+                              : 'text-[var(--cal-muted-fg)]'
                         }`}
                       >
                         {day.weekdayLabel}
                       </span>
 
-                      <span
-                        className={`w-6 h-6 rounded-full text-[11.5px] font-mono font-bold tabular-nums flex items-center justify-center leading-none ${
-                          day.isToday
-                            ? 'bg-[var(--amber)] text-[var(--amber-contrast)]'
-                            : 'text-[var(--text)]'
-                        }`}
-                      >
-                        {day.dayNumber}
-                      </span>
+                      <FlowerNumberBadge
+                        dayNumber={day.dayNumber}
+                        variant={badgeVariant}
+                        active={day.pages > 0 || day.hasFinished || day.hasQuoteOrNote || day.hasStarted}
+                        size="week"
+                      />
 
-                      <div className="h-[31px] flex items-center justify-center">
-                        {day.coverBooks.length > 0 ? (
-                          <div className="flex items-center justify-center">
-                            {day.coverBooks.map((b, idx) => (
-                              <CalendarMiniCover key={b.id} book={b} overlap={idx > 0} />
+                      <div className="h-[14px] flex items-center justify-center">
+                        {dots.length > 0 ? (
+                          <div
+                            className={`flex items-center justify-center gap-[3px] ${
+                              isSelected ? 'bg-[var(--cal-card-bg)] rounded-full px-1.5 py-[2px]' : ''
+                            }`}
+                          >
+                            {dots.map((d) => (
+                              <span
+                                key={d.key}
+                                data-cal-dot={d.key}
+                                title={d.label}
+                                aria-label={d.label}
+                                className="w-[5.5px] h-[5.5px] rounded-full shrink-0"
+                                style={{ backgroundColor: d.colorVar }}
+                              />
                             ))}
                           </div>
                         ) : !day.isFuture ? (
                           <span
                             aria-hidden="true"
-                            className="w-1.5 h-1.5 rounded-full bg-[var(--text3)]/35"
+                            className={`w-1 h-1 rounded-full ${
+                              isSelected
+                                ? 'bg-[var(--cal-selected-fg)]/45'
+                                : 'bg-[var(--cal-muted-fg)]/35'
+                            }`}
                           />
                         ) : null}
                       </div>
-
-                      <span className="text-[10.5px] font-mono text-[var(--text2)] tabular-nums leading-none min-h-[12px]">
-                        {day.pages > 0 ? day.pages : day.finishedCount > 0 ? '✓' : ''}
-                      </span>
                     </button>
                   );
                 })}
               </div>
 
-              {/* Week Summary Line */}
-              <div className="flex items-center justify-between gap-2 text-[11px] text-[var(--text3)] px-0.5 tabular-nums flex-wrap">
+              {/* Compact dot legend & week summary */}
+              <div className="flex items-center justify-between gap-2 text-[11px] text-[var(--cal-muted-fg)] px-0.5 tabular-nums flex-wrap">
                 <div className="flex items-center gap-2 flex-wrap">
                   <span className="font-mono font-bold text-[var(--text)]">
                     {weekData.totalPages.toLocaleString()}p
@@ -343,7 +596,7 @@ export const CalendarCard: React.FC<CalendarCardProps> = memo(({
                   {weekData.finishedCount > 0 && (
                     <>
                       <span aria-hidden="true">·</span>
-                      <span className="text-[var(--sage)] font-semibold">
+                      <span className="font-semibold" style={{ color: 'var(--cal-dot-finished)' }}>
                         {weekData.finishedCount} finished
                       </span>
                     </>
@@ -359,7 +612,7 @@ export const CalendarCard: React.FC<CalendarCardProps> = memo(({
                 {delta !== 0 && (
                   <span
                     className={`inline-flex items-center gap-0.5 font-mono font-semibold ${
-                      delta > 0 ? 'text-[var(--sage)]' : 'text-[var(--text3)]'
+                      delta > 0 ? 'text-[var(--sage)]' : 'text-[var(--cal-muted-fg)]'
                     }`}
                   >
                     {delta > 0 ? (
@@ -371,6 +624,19 @@ export const CalendarCard: React.FC<CalendarCardProps> = memo(({
                   </span>
                 )}
               </div>
+
+              <div className="flex items-center gap-3 flex-wrap px-0.5 text-[10px] text-[var(--cal-muted-fg)]">
+                {DOT_LEGEND.map((item) => (
+                  <span key={item.key} className="inline-flex items-center gap-1">
+                    <span
+                      aria-hidden="true"
+                      className="w-[5.5px] h-[5.5px] rounded-full shrink-0"
+                      style={{ backgroundColor: item.colorVar }}
+                    />
+                    <span>{item.label}</span>
+                  </span>
+                ))}
+              </div>
             </div>
           ) : (
             monthData && (
@@ -379,7 +645,7 @@ export const CalendarCard: React.FC<CalendarCardProps> = memo(({
                   {monthData.weekdays.map((wd) => (
                     <span
                       key={wd.dow}
-                      className="text-[10.5px] font-semibold text-[var(--text3)] pb-0.5"
+                      className="text-[10.5px] font-semibold text-[var(--cal-muted-fg)] pb-0.5"
                     >
                       {wd.label}
                     </span>
@@ -391,11 +657,21 @@ export const CalendarCard: React.FC<CalendarCardProps> = memo(({
                     <div key={rIdx} className="grid grid-cols-7 gap-1">
                       {row.map((cell) => {
                         const isSelected = selectedDateKey === cell.date;
+                        const hasFinished = cell.inMonth && cell.finishedCount > 0;
+                        // Month grid rule: flower badge ONLY for today, selected day, and finished book days
+                        const useFlower = isSelected || cell.isToday || hasFinished;
+                        const flowerVariant: FlowerNumberBadgeProps['variant'] = isSelected
+                          ? 'selected'
+                          : cell.isToday
+                            ? 'today'
+                            : 'finished';
+
                         const textTone = !cell.inMonth
-                          ? 'text-[var(--text3)]/40'
+                          ? 'text-[var(--cal-muted-fg)]/40'
                           : cell.level >= 3
                             ? 'text-[var(--amber-contrast)] font-bold'
                             : 'text-[var(--text)]';
+
                         return (
                           <button
                             key={cell.date}
@@ -403,26 +679,26 @@ export const CalendarCard: React.FC<CalendarCardProps> = memo(({
                             data-calendar-day={cell.date}
                             aria-pressed={isSelected}
                             onClick={() => handleDayToggle(cell.date)}
-                            className={`m3-press relative min-h-[38px] rounded-[9px] flex flex-col items-center justify-center gap-0.5 cursor-pointer ${
-                              cell.inMonth ? INTENSITY_BG[cell.level] : 'bg-transparent'
-                            } ${cell.isFuture ? 'opacity-45' : ''} ${
-                              isSelected
-                                ? 'ring-2 ring-[var(--text)]'
-                                : cell.isToday
-                                  ? 'ring-2 ring-[var(--amber)]'
-                                  : ''
-                            }`}
+                            className={`m3-press relative min-h-[38px] rounded-[9px] flex flex-col items-center justify-center cursor-pointer ${
+                              useFlower
+                                ? 'bg-transparent'
+                                : cell.inMonth
+                                  ? INTENSITY_BG[cell.level]
+                                  : 'bg-transparent'
+                            } ${cell.isFuture && !isSelected ? 'opacity-45' : ''}`}
                           >
-                            <span className={`text-[11.5px] font-mono tabular-nums leading-none ${textTone}`}>
-                              {cell.dayNumber}
-                            </span>
-                            {cell.finishedCount > 0 && cell.inMonth && (
-                              <span
-                                aria-hidden="true"
-                                className={`w-1.5 h-1.5 rounded-full ${
-                                  cell.level >= 3 ? 'bg-[var(--amber-contrast)]' : 'bg-[var(--sage)]'
-                                }`}
+                            {useFlower ? (
+                              <FlowerNumberBadge
+                                dayNumber={cell.dayNumber}
+                                variant={flowerVariant}
+                                size="month"
                               />
+                            ) : (
+                              <span
+                                className={`text-[11.5px] font-mono tabular-nums leading-none ${textTone}`}
+                              >
+                                {cell.dayNumber}
+                              </span>
                             )}
                           </button>
                         );
@@ -431,7 +707,7 @@ export const CalendarCard: React.FC<CalendarCardProps> = memo(({
                   ))}
                 </div>
 
-                <div className="flex items-center justify-between gap-2 text-[11px] text-[var(--text3)] px-0.5 pt-1 tabular-nums flex-wrap">
+                <div className="flex items-center justify-between gap-2 text-[11px] text-[var(--cal-muted-fg)] px-0.5 pt-1 tabular-nums flex-wrap">
                   <span>
                     <strong className="font-mono text-[var(--text)]">
                       {monthData.totalPages.toLocaleString()}p

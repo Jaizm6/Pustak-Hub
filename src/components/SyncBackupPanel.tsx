@@ -8,6 +8,9 @@ import {
   Lock,
   X,
   User as UserIcon,
+  Copy,
+  Check,
+  HelpCircle,
 } from 'lucide-react';
 import {
   ActiveProviderId,
@@ -19,7 +22,10 @@ import {
 } from '../types/sync';
 import { useAuth } from '../context/AuthContext';
 import {
+  getActiveGoogleClientId,
+  getCurrentOrigin,
   getGoogleNeedsReconnect,
+  mapGoogleAuthError,
   signInWithGoogleOAuth,
   signOutGoogleSession,
 } from '../lib/googleOAuth';
@@ -69,7 +75,10 @@ export const SyncBackupPanel: React.FC<SyncBackupPanelProps> = ({
   const [isBackupRulesOpen, setIsBackupRulesOpen] = useState(false);
   const [connectingProvider, setConnectingProvider] = useState<ActiveProviderId | null>(null);
   const [showAdvancedS3, setShowAdvancedS3] = useState(false);
+  const [showGdriveHelp, setShowGdriveHelp] = useState(false);
+  const [copiedOrigin, setCopiedOrigin] = useState(false);
   const [reconnectState, setReconnectState] = useState(() => getGoogleNeedsReconnect());
+  const [gdriveError, setGdriveError] = useState<string | null>(null);
 
   // Sync Passphrase prompt for E2EE pushtakhub-sync.enc on Google Drive
   const [passphrasePrompt, setPassphrasePrompt] = useState<{
@@ -162,6 +171,7 @@ export const SyncBackupPanel: React.FC<SyncBackupPanelProps> = ({
   const handleConnectProvider = async (id: ActiveProviderId) => {
     if (id === 'gdrive') {
       try {
+        setGdriveError(null);
         showToast('Opening Google OAuth…');
         const session = await signInWithGoogleOAuth({
           includeDriveAppData: true,
@@ -193,8 +203,11 @@ export const SyncBackupPanel: React.FC<SyncBackupPanelProps> = ({
         if (!currentRules.syncPassphrase || currentRules.syncPassphrase.length < 4) {
           setPassphrasePrompt({ value: '', triggerSyncAfter: false });
         }
-      } catch (err: any) {
-        showToast(err?.message || 'Google Drive OAuth cancelled or failed.');
+      } catch (err: unknown) {
+        const friendly = mapGoogleAuthError(err);
+        setGdriveError(friendly);
+        setShowGdriveHelp(true);
+        showToast(friendly);
       }
       return;
     }
@@ -415,20 +428,125 @@ export const SyncBackupPanel: React.FC<SyncBackupPanelProps> = ({
       <div className="space-y-2">
         {primaryProviders.map((descriptor) => {
           const status = providerStatuses[descriptor.id];
+          const currentOrigin = descriptor.id === 'gdrive' ? getCurrentOrigin() : '';
+          const publicClientId = descriptor.id === 'gdrive' ? getActiveGoogleClientId() : '';
           return (
-            <SyncProviderRow
-              key={descriptor.id}
-              descriptor={descriptor}
-              status={status}
-              isActiveAutoSync={syncRules.activeProvider === descriptor.id}
-              onConnect={() => void handleConnectProvider(descriptor.id)}
-              onSyncProvider={() => triggerUnifiedSyncNow(descriptor.id, true)}
-              onBackupProvider={() => triggerUnifiedBackupNow(descriptor.id, true)}
-              onOpenSyncRules={() => setIsSyncRulesOpen(true)}
-              onOpenBackupRules={() => setIsBackupRulesOpen(true)}
-              onRestoreFromCloud={() => void handleRestoreFromCloud(descriptor.id)}
-              onDisconnect={() => void handleDisconnectProvider(descriptor.id)}
-            />
+            <React.Fragment key={descriptor.id}>
+              <SyncProviderRow
+                descriptor={descriptor}
+                status={status}
+                isActiveAutoSync={syncRules.activeProvider === descriptor.id}
+                onConnect={() => void handleConnectProvider(descriptor.id)}
+                onSyncProvider={() => triggerUnifiedSyncNow(descriptor.id, true)}
+                onBackupProvider={() => triggerUnifiedBackupNow(descriptor.id, true)}
+                onOpenSyncRules={() => setIsSyncRulesOpen(true)}
+                onOpenBackupRules={() => setIsBackupRulesOpen(true)}
+                onRestoreFromCloud={() => void handleRestoreFromCloud(descriptor.id)}
+                onDisconnect={() => void handleDisconnectProvider(descriptor.id)}
+              />
+
+              {descriptor.id === 'gdrive' && (
+                <div
+                  data-gdrive-signin-help="true"
+                  className="rounded-xl bg-[var(--surface2)]/65 border border-[var(--border)] overflow-hidden text-[11px]"
+                >
+                  <button
+                    type="button"
+                    aria-expanded={showGdriveHelp}
+                    onClick={() => setShowGdriveHelp((v) => !v)}
+                    className="w-full px-3 py-2 flex items-center justify-between gap-2 text-left font-semibold text-[var(--text2)] hover:bg-[var(--surface2)] cursor-pointer"
+                  >
+                    <span className="inline-flex items-center gap-1.5">
+                      <HelpCircle className="w-3.5 h-3.5 text-[var(--amber)] shrink-0" />
+                      <span>Sign-in help</span>
+                    </span>
+                    {showGdriveHelp ? (
+                      <ChevronUp className="w-3.5 h-3.5 shrink-0" />
+                    ) : (
+                      <ChevronDown className="w-3.5 h-3.5 shrink-0" />
+                    )}
+                  </button>
+
+                  {showGdriveHelp && (
+                    <div className="px-3 pb-3 pt-1 space-y-2.5 border-t border-[var(--border)]/60 text-[var(--text2)]">
+                      {gdriveError && (
+                        <div
+                          role="alert"
+                          className="p-2 rounded-lg bg-red-500/10 border border-red-500/30 text-red-400 text-[10.5px] leading-snug"
+                        >
+                          {gdriveError}
+                        </div>
+                      )}
+
+                      <div className="space-y-1">
+                        <div className="text-[10px] font-semibold text-[var(--text3)]">
+                          Current origin
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                          <code
+                            data-gdrive-current-origin="true"
+                            className="flex-1 min-w-0 truncate px-2 py-1.5 rounded-lg bg-[var(--surface)] border border-[var(--border)] font-mono text-[10px] text-[var(--text)]"
+                          >
+                            {currentOrigin || 'Unavailable'}
+                          </code>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (!currentOrigin) return;
+                              void navigator.clipboard?.writeText(currentOrigin);
+                              setCopiedOrigin(true);
+                              showToast('Origin copied');
+                              setTimeout(() => setCopiedOrigin(false), 1800);
+                            }}
+                            aria-label="Copy current origin"
+                            className="m3-press min-h-[30px] px-2.5 rounded-lg bg-[var(--surface)] hover:bg-[var(--surface3)] border border-[var(--border)] text-[var(--amber)] font-semibold inline-flex items-center gap-1 shrink-0 cursor-pointer"
+                          >
+                            {copiedOrigin ? (
+                              <Check className="w-3 h-3" />
+                            ) : (
+                              <Copy className="w-3 h-3" />
+                            )}
+                            <span>{copiedOrigin ? 'Copied' : 'Copy'}</span>
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="space-y-1">
+                        <div className="text-[10px] font-semibold text-[var(--text3)]">
+                          Public OAuth client ID
+                        </div>
+                        <code
+                          data-gdrive-client-id="true"
+                          className="block truncate px-2 py-1.5 rounded-lg bg-[var(--surface)] border border-[var(--border)] font-mono text-[10px] text-[var(--text)]"
+                        >
+                          {publicClientId}
+                        </code>
+                      </div>
+
+                      <ol className="list-decimal pl-4 space-y-1 text-[10.5px] leading-relaxed text-[var(--text2)]">
+                        <li>
+                          Add this origin to <strong>Authorized JavaScript origins</strong> on your
+                          Web OAuth client in Google Cloud Console.
+                        </li>
+                        <li>
+                          For the Android APK, create an Android OAuth client with package{' '}
+                          <code className="font-mono text-[var(--text)]">com.jaiz.pustakhub</code>{' '}
+                          and your signing SHA-1 in the same project.
+                        </li>
+                        <li>
+                          Add your Google account as a test user (or publish the OAuth consent
+                          screen).
+                        </li>
+                      </ol>
+
+                      <div className="text-[10px] text-[var(--text3)]">
+                        Scope requested: <code className="font-mono">drive.appdata</code> only (hidden app folder).
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+            </React.Fragment>
           );
         })}
 

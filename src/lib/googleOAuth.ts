@@ -121,6 +121,56 @@ export function getActiveGoogleClientId(): string {
   return isNativeCapacitorAndroid() ? GOOGLE_ANDROID_CLIENT_ID : GOOGLE_WEB_CLIENT_ID;
 }
 
+export function getCurrentOrigin(): string {
+  if (typeof window === 'undefined' || !window.location?.origin) return '';
+  return window.location.origin;
+}
+
+/**
+ * Maps Google OAuth error codes/messages to short, plain-English guidance.
+ * Never echoes raw tokens, headers, or secret values.
+ */
+export function mapGoogleAuthError(err: unknown): string {
+  const raw =
+    typeof err === 'string'
+      ? err
+      : err && typeof err === 'object'
+        ? [
+            (err as { error?: unknown }).error,
+            (err as { code?: unknown }).code,
+            (err as { type?: unknown }).type,
+            (err as { message?: unknown }).message,
+          ]
+            .filter((v): v is string => typeof v === 'string')
+            .join(' ')
+        : '';
+  const lower = raw.toLowerCase();
+
+  if (lower.includes('invalid_client') || lower.includes('deleted_client')) {
+    return 'Invalid Google OAuth client. Check your Web client ID in Google Cloud and confirm it is enabled.';
+  }
+  if (lower.includes('origin_mismatch') || lower.includes('redirect_uri_mismatch') || lower.includes('no registered origin')) {
+    return 'This origin is not registered in Google Cloud. Add it to Authorized JavaScript origins (see Sign-in help below).';
+  }
+  if (lower.includes('access_denied')) {
+    return 'Google blocked access. Add your Google account as a test user or publish the OAuth consent screen.';
+  }
+  if (
+    lower.includes('popup_closed') ||
+    lower.includes('popup closed') ||
+    lower.includes('popup_failed_to_open') ||
+    lower.includes('cancelled') ||
+    lower.includes('canceled')
+  ) {
+    return 'Google sign-in popup was closed or blocked. Allow popups and try again.';
+  }
+  if (err instanceof Error && err.message.trim()) {
+    // Avoid exposing bearer tokens or long payloads if ever present
+    return err.message.includes('ya29.') ? 'Google sign-in failed. Please try again.' : err.message;
+  }
+  return 'Google sign-in failed. Open Sign-in help below to check your setup.';
+}
+
 function parseAccessTokenExpiresAt(rawExpires?: string): number {
   if (rawExpires) {
     const parsed = Date.parse(rawExpires);
@@ -505,34 +555,40 @@ export async function signInWithGoogleOAuth(options?: {
       });
       return session;
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Android Google Sign-In failed.';
       logger.warn('sync', 'GDRIVE_SIGNIN_FAIL', 'Android Google Sign-In failed', {
         platform: 'android',
       });
-      throw new Error(msg);
+      throw new Error(mapGoogleAuthError(err));
     }
   }
 
   // Web Google Identity Services (GIS) OAuth2 Token Client flow
-  const tokenResult = await requestWebGisToken({
-    prompt: options?.prompt ?? 'select_account',
-  });
-  const profile = await fetchGoogleUserProfile(tokenResult.accessToken);
-  const session: GoogleUserSession = {
-    uid: profile.uid,
-    email: profile.email,
-    displayName: profile.displayName,
-    photoURL: profile.photoURL,
-    accessToken: tokenResult.accessToken,
-    expiresAt: tokenResult.expiresAt,
-    scopes: tokenResult.scopes,
-    needsReconnect: false,
-  };
-  saveStoredGoogleSession(session);
-  logger.info('sync', 'GDRIVE_SIGNIN_OK', 'Google Drive connected on web', {
-    platform: 'web',
-  });
-  return session;
+  try {
+    const tokenResult = await requestWebGisToken({
+      prompt: options?.prompt ?? 'select_account',
+    });
+    const profile = await fetchGoogleUserProfile(tokenResult.accessToken);
+    const session: GoogleUserSession = {
+      uid: profile.uid,
+      email: profile.email,
+      displayName: profile.displayName,
+      photoURL: profile.photoURL,
+      accessToken: tokenResult.accessToken,
+      expiresAt: tokenResult.expiresAt,
+      scopes: tokenResult.scopes,
+      needsReconnect: false,
+    };
+    saveStoredGoogleSession(session);
+    logger.info('sync', 'GDRIVE_SIGNIN_OK', 'Google Drive connected on web', {
+      platform: 'web',
+    });
+    return session;
+  } catch (err: unknown) {
+    logger.warn('sync', 'GDRIVE_SIGNIN_FAIL', 'Web Google Sign-In failed', {
+      platform: 'web',
+    });
+    throw new Error(mapGoogleAuthError(err));
+  }
 }
 
 export async function signOutGoogleSession(): Promise<void> {

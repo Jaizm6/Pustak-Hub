@@ -23,6 +23,16 @@
     --red: #F07A74;
     --blue: #6EA3EE;
     --purple: #9C7CE8;
+    --cal-card-bg: #1A1E2B;
+    --cal-card-border: #2C3246;
+    --cal-selected-bg: #9A5508;
+    --cal-selected-fg: #FFFFFF;
+    --cal-today-ring: #E8A63E;
+    --cal-muted-fg: #949AAA;
+    --cal-dot-pages: #F2B44B;
+    --cal-dot-finished: #5AC98A;
+    --cal-dot-note: #A98FF2;
+    --cal-dot-started: #6DAEF5;
   }
 
   /* AMOLED Pure Dark */
@@ -47,6 +57,16 @@
     --red: #EC7A6A;
     --blue: #6BA0EC;
     --purple: #9575C8;
+    --cal-card-bg: #161618;
+    --cal-card-border: #2E2E32;
+    --cal-selected-bg: #995506;
+    --cal-selected-fg: #FFFFFF;
+    --cal-today-ring: #F5B84B;
+    --cal-muted-fg: #A3A3A3;
+    --cal-dot-pages: #F5BA4E;
+    --cal-dot-finished: #6BD095;
+    --cal-dot-note: #B196F5;
+    --cal-dot-started: #70B0F6;
   }
 
   /* Warm Parchment */
@@ -71,6 +91,16 @@
     --red: #9B3929;
     --blue: #2B527E;
     --purple: #533979;
+    --cal-card-bg: #EAE0C3;
+    --cal-card-border: #C4B28C;
+    --cal-selected-bg: #7A4409;
+    --cal-selected-fg: #FFFFFF;
+    --cal-today-ring: #7A4409;
+    --cal-muted-fg: #5F5040;
+    --cal-dot-pages: #8F4A06;
+    --cal-dot-finished: #22663D;
+    --cal-dot-note: #5D3196;
+    --cal-dot-started: #1E5088;
   }
 
   /* Forest Sage */
@@ -95,6 +125,16 @@
     --red: #E06A5A;
     --blue: #5C8EC9;
     --purple: #9575C8;
+    --cal-card-bg: #183028;
+    --cal-card-border: #2E5245;
+    --cal-selected-bg: #266A46;
+    --cal-selected-fg: #FFFFFF;
+    --cal-today-ring: #8ED4A6;
+    --cal-muted-fg: #90A89C;
+    --cal-dot-pages: #F0B654;
+    --cal-dot-finished: #6BD695;
+    --cal-dot-note: #B396F5;
+    --cal-dot-started: #70B5F5;
   }
 
   /* Espresso Roast */
@@ -119,6 +159,16 @@
     --red: #D85A4A;
     --blue: #5C8EC9;
     --purple: #9575C8;
+    --cal-card-bg: #28211C;
+    --cal-card-border: #4A3E36;
+    --cal-selected-bg: #944A14;
+    --cal-selected-fg: #FFFFFF;
+    --cal-today-ring: #F0A562;
+    --cal-muted-fg: #B09E90;
+    --cal-dot-pages: #F2AD55;
+    --cal-dot-finished: #7CC78A;
+    --cal-dot-note: #B89AF2;
+    --cal-dot-started: #72AEF0;
   }
 
   /* Crisp Light */
@@ -143,6 +193,16 @@
     --red: #993326;
     --blue: #214E8A;
     --purple: #5A3A8A;
+    --cal-card-bg: #EFE6D6;
+    --cal-card-border: #CFC1AB;
+    --cal-selected-bg: #7F4907;
+    --cal-selected-fg: #FFFFFF;
+    --cal-today-ring: #7F4907;
+    --cal-muted-fg: #5C5045;
+    --cal-dot-pages: #964A06;
+    --cal-dot-finished: #1E653E;
+    --cal-dot-note: #5A3194;
+    --cal-dot-started: #1B4E8A;
   }
 
   /* Pure White */
@@ -167,6 +227,16 @@
     --red: #B91C1C;
     --blue: #1D4ED8;
     --purple: #6D28D9;
+    --cal-card-bg: #EEF1F5;
+    --cal-card-border: #CBD2DC;
+    --cal-selected-bg: #8C4A04;
+    --cal-selected-fg: #FFFFFF;
+    --cal-today-ring: #8C4A04;
+    --cal-muted-fg: #4F5967;
+    --cal-dot-pages: #9E4B04;
+    --cal-dot-finished: #046C4E;
+    --cal-dot-note: #6328C9;
+    --cal-dot-started: #1D4ED8;
   }
 
   /* Material 3 Expressive Core Tokens (Surface, Shape & Motion Physics) */
@@ -839,6 +909,49 @@ blockquote.font-serif-title {
   transition: none !important;
 }
 
+/* Calendar M3 Expressive 8-petal flower badge (single shared SVG mask, zero filters/blur) */
+.cal-flower-badge {
+  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Cpath d='M 50 1.5 C 56.7 1.5, 57.6 10.4, 65.1 13.5 C 72.7 16.6, 79.6 11, 84.3 15.7 C 89 20.4, 83.4 27.3, 86.5 34.9 C 89.6 42.4, 98.5 43.3, 98.5 50 C 98.5 56.7, 89.6 57.6, 86.5 65.1 C 83.4 72.7, 89 79.6, 84.3 84.3 C 79.6 89, 72.7 83.4, 65.1 86.5 C 57.6 89.6, 56.7 98.5, 50 98.5 C 43.3 98.5, 42.4 89.6, 34.9 86.5 C 27.3 83.4, 20.4 89, 15.7 84.3 C 11 79.6, 16.6 72.7, 13.5 65.1 C 10.4 57.6, 1.5 56.7, 1.5 50 C 1.5 43.3, 10.4 42.4, 13.5 34.9 C 16.6 27.3, 11 20.4, 15.7 15.7 C 20.4 11, 27.3 16.6, 34.9 13.5 C 42.4 10.4, 43.3 1.5, 50 1.5 Z' fill='%23000'/%3E%3C/svg%3E");
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Cpath d='M 50 1.5 C 56.7 1.5, 57.6 10.4, 65.1 13.5 C 72.7 16.6, 79.6 11, 84.3 15.7 C 89 20.4, 83.4 27.3, 86.5 34.9 C 89.6 42.4, 98.5 43.3, 98.5 50 C 98.5 56.7, 89.6 57.6, 86.5 65.1 C 83.4 72.7, 89 79.6, 84.3 84.3 C 79.6 89, 72.7 83.4, 65.1 86.5 C 57.6 89.6, 56.7 98.5, 50 98.5 C 43.3 98.5, 42.4 89.6, 34.9 86.5 C 27.3 83.4, 20.4 89, 15.7 84.3 C 11 79.6, 16.6 72.7, 13.5 65.1 C 10.4 57.6, 1.5 56.7, 1.5 50 C 1.5 43.3, 10.4 42.4, 13.5 34.9 C 16.6 27.3, 11 20.4, 15.7 15.7 C 20.4 11, 27.3 16.6, 34.9 13.5 C 42.4 10.4, 43.3 1.5, 50 1.5 Z' fill='%23000'/%3E%3C/svg%3E");
+  -webkit-mask-size: contain;
+  mask-size: contain;
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+  -webkit-mask-position: center;
+  mask-position: center;
+  transition: transform 150ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.cal-flower-selected {
+  transform: scale(1.08) rotate(12deg);
+}
+@keyframes calFlowerPop {
+  0% {
+    transform: scale(0.92) rotate(-8deg);
+  }
+  65% {
+    transform: scale(1.1) rotate(15deg);
+  }
+  100% {
+    transform: scale(1.08) rotate(12deg);
+  }
+}
+.cal-flower-pop {
+  animation: calFlowerPop 150ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+[data-perf="lite"] .cal-flower-badge {
+  -webkit-mask-image: none;
+  mask-image: none;
+  border-radius: 10px;
+  transition: none !important;
+  animation: none !important;
+  transform: none !important;
+}
+[data-perf="lite"] .cal-flower-selected,
+[data-perf="lite"] .cal-flower-pop {
+  animation: none !important;
+  transform: none !important;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .stitch-tab,
   .stitch-chip,
@@ -850,6 +963,19 @@ blockquote.font-serif-title {
   }
   .book-tab-panel:not([hidden]) {
     animation: m3ReducedFade var(--motion-duration-reduced-fade, 100ms) ease-out both !important;
+    transform: none !important;
+  }
+  .cal-flower-badge {
+    -webkit-mask-image: none !important;
+    mask-image: none !important;
+    border-radius: 10px;
+    transition: none !important;
+    animation: none !important;
+    transform: none !important;
+  }
+  .cal-flower-selected,
+  .cal-flower-pop {
+    animation: none !important;
     transform: none !important;
   }
 }
